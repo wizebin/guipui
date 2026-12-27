@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "animator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "crc32fast",
@@ -594,7 +594,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "byte-explorer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-host",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "contacts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-widgets",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "disk-space"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-widgets",
@@ -1952,7 +1952,7 @@ dependencies = [
 
 [[package]]
 name = "guipui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cosmic-text",
  "log",
@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-accesskit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "guipui",
@@ -1973,14 +1973,14 @@ dependencies = [
 
 [[package]]
 name = "guipui-gpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
 ]
 
 [[package]]
 name = "guipui-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-hotkeys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "global-hotkey",
  "guipui",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2009,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-macros",
@@ -2021,7 +2021,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -2032,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-wgpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "guipui",
@@ -2044,14 +2044,14 @@ dependencies = [
 
 [[package]]
 name = "guipui-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
 ]
 
 [[package]]
 name = "guipui-window"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2176,7 +2176,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "home"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-macros",
@@ -2514,7 +2514,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kitchen-sink"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-macros",
@@ -4086,7 +4086,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "screenshot"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -4406,7 +4406,7 @@ dependencies = [
 
 [[package]]
 name = "svg-editor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "guipui",
  "guipui-host",
