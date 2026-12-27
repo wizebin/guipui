@@ -7,9 +7,10 @@ on:
 
 permissions: {}
 
+# An older one still waiting to be approved gives way to the newest.
 concurrency:
   group: website
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   # Runs the build scripts of every dependency, so it's given nothing worth taking.
