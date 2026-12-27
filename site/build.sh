@@ -18,7 +18,7 @@ for app in $examples; do
     cp -R "examples/target/web/$app" "$site/examples/$app"
 done
 
-cp -R site/pages/ "$front/"
+cp -R site/pages/. "$front/"
 cp README.md docs/*.md "$front/llms/"
 # Links from one to another work once they're all in one folder.
 sed -i.old -e 's|](docs/|](|g' -e 's|](\.\./README.md|](README.md|g' \
