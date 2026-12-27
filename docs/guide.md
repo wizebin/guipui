@@ -553,6 +553,42 @@ or to stay in the tray. `Request::Close` closes it without asking. The others ar
 `ClickThrough` (the pointer goes to what's behind) and `Drag` (from a press on your own title bar, moves the window with the
 pointer). `Visit` opens a web page in the user's browser.
 
+### Links into it
+
+A link opens an application at a place in it. `https://example.com/people/3?tab=notes#phone` in a browser and
+`ourapp://people/3?tab=notes#phone` on a desktop come to the same `Link`, and the front page is an empty one:
+
+```rust
+fn link(&mut self, link: &Link, _ui: &mut Ui<Msg>) {
+    let mut place = link.segments();
+    self.open = match (place.next(), place.next()) {
+        (Some("people"), Some(id)) => id.parse().ok(),
+        _ => None,
+    };
+    self.search = link.get("find").unwrap_or_default().to_owned();
+}
+
+fn address(&self) -> Option<Link> {
+    let page = self.open.map_or_else(Link::default, |id| Link::new(&format!("people/{id}")));
+    Some(if self.search.is_empty() { page } else { page.with("find", &self.search) })
+}
+```
+
+`address` says where it is now, which a browser shows. Another path is a step to go back over, and another query or
+fragment only changes the address, so typing in a search leaves no trail. Use the path for which page it is, the query for how
+it's shown, and the fragment for a spot in it, or for what a server shouldn't be sent.
+
+Anyone can make a link, and following one takes a single press. Show things for it, and never do them: `delete/3` may open a
+person with a question, and no more.
+
+- **In a browser**, the host has to give `index.html` for every path that isn't a file, and that page needs `<base href="/">`
+  first in its head, or whichever folder it's in. For a host that can't, set `Window::hash_links`, and addresses are like
+  `example.com/#/people/3`.
+- **On a desktop**, set `Window::scheme` to a name that's only yours, such as `ourapp`, and have the system know of it.
+  On a Mac that's `CFBundleURLTypes` in the bundle's `Info.plist`. On Linux it's a `.desktop` file with
+  `MimeType=x-scheme-handler/ourapp;` and `Exec=ourapp %u`. On Windows an installer writes it to the registry, under
+  `Software\Classes\ourapp`.
+
 ### Several windows
 
 `App::windows` is called whenever something may have changed, to open other windows, change what they show and close them:
@@ -637,6 +673,10 @@ text.select_next = ctrl+d
 
 To have them in `guipui_widgets::shortcuts` beside your own, add `TextCommand::infos()` to its commands. `.on_keys(..)` on an
 element hears each key and the command it ran, as the kitchen sink's Text keys page shows.
+
+While it's typed in, text has first go at a key that's also a command of yours. The code editor takes more than a field does, such
+as Cmd+Enter or Ctrl+Enter for a new line below: give it an `on_submit` to have those, or change either with a `Keymap`.
+A line in the log says so when it happens.
 
 A `Language` says what the code editor colours. Make one from words, or around a parser:
 

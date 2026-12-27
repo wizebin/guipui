@@ -95,7 +95,8 @@ placed against their parent's box. Paint order is document order.
 `.fill()` takes all the room there is, and `.when(so, |element| ..)` changes an element only if something's so.
 
 `.on_layout(|rect| ..)` is told where something was laid out, whenever that changes, and `ui.rect_of("key")` and
-`ui.scroll_of("key")` say when asked. `ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
+`ui.scroll_of("key")` say when asked. `ui.scroll_to_end("key")` and `scroll_to_start` go all the way, as for a log or a chat, and
+`ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
 those near what's showing have been built. For a handler to know, keep a `Place` with `cx.memo` and give it to the element with `.place_in(&place)`.
 Handlers can then read `place.get()`.
 

@@ -40,6 +40,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         extras: Extras::default(),
         plugins: Vec::new(),
         on_change: Callback::Set(source.setter()),
+        on_submit: None,
     });
     column()
         .gap(12)

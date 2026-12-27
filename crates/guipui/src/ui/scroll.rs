@@ -235,6 +235,33 @@ impl<M: Clone> Ui<M> {
         true
     }
 
+    /// Scrolls the region with this key to its end, as for a log or a chat, even where what's there hasn't been built.
+    /// False if nothing with the key scrolls.
+    pub fn scroll_to_end(&mut self, key: &str) -> bool {
+        self.scroll_all(key, 1.0)
+    }
+
+    pub fn scroll_to_start(&mut self, key: &str) -> bool {
+        self.scroll_all(key, -1.0)
+    }
+
+    fn scroll_all(&mut self, key: &str, way: f32) -> bool {
+        // What's built on the way can turn out longer than it was thought to be.
+        for _ in 0..16 {
+            self.refresh();
+            let Some(node) = self.layout.find(key) else { return false };
+            let Some(info) = node.scroll else { return false };
+            let track = (node.id, info.axis);
+            let left = if way > 0.0 { info.max_offset() - info.offset } else { info.offset };
+            self.scrolls.entry(track).or_default().velocity = 0.0;
+            if left < 0.5 {
+                break;
+            }
+            self.scroll_region(track, left * way);
+        }
+        true
+    }
+
     pub fn scroll_into_view(&mut self, id: NodeId) {
         self.reveal(id, |ui, index| ui.layout.nodes[index].rect);
     }

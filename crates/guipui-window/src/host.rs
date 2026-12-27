@@ -64,8 +64,8 @@ use crate::visit::visit;
 #[cfg(target_arch = "wasm32")]
 use crate::web::typing::{Typed, follow, typed};
 use crate::{
-    Between, CloseRequested, Dropped, EachFrame, Hooks, Incoming, OnMessage, OnPads, OnPreferences, OnWindows, Raw,
-    RawInput, Request, RunError, Wake, Window,
+    Between, CloseRequested, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences, OnWindows,
+    Raw, RawInput, Request, RunError, Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
@@ -109,6 +109,7 @@ pub struct Host<M: Clone> {
     on_pads: Option<OnPads<M>>,
     told_pads: Vec<Pad>,
     on_preferences: Option<OnPreferences<M>>,
+    on_link: Option<OnLink<M>>,
     preferences: Option<Preferences>,
     pads_kept: bool,
     #[cfg(target_os = "linux")]
@@ -167,6 +168,7 @@ impl<M: Clone> Host<M> {
             on_pads: hooks.pads,
             told_pads: Vec::new(),
             on_preferences: hooks.preferences,
+            on_link: hooks.link,
             preferences: None,
             pads_kept: false,
             #[cfg(target_os = "linux")]
@@ -819,6 +821,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             Wake::Chosen(chosen) => self.chosen(event_loop, chosen),
             #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
             Wake::Carried(carried) => self.carry(carried),
+            Wake::Link(link) => {
+                if let Some(told) = &mut self.on_link {
+                    told(&mut self.main.ui, &link);
+                    self.main.redraw();
+                }
+            }
             Wake::Do(Request::Close) => event_loop.exit(),
             #[cfg(any(target_os = "macos", windows))]
             Wake::Do(Request::Menus(menus)) => {

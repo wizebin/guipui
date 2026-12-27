@@ -21,6 +21,7 @@ use guipui::ui::Ui;
 use guipui_widgets::theme::Theme;
 use guipui_window::app::{Handle, run_app};
 use guipui_window::dialog::Dialog;
+use guipui_window::link::Link;
 use guipui_window::pad::Pad;
 #[cfg(target_arch = "wasm32")]
 use guipui_window::web::INTER;
@@ -128,6 +129,16 @@ impl guipui_window::app::App for Kitchen {
         if self.seen.open != before.open {
             show_in_sidebar(ui, &self.app);
         }
+    }
+
+    fn link(&mut self, link: &Link, _ui: &mut Ui<Msg>) {
+        self.app.update(link.segment(0).and_then(gallery::find).map_or(Msg::Home, |entry| Msg::Open(entry.id)));
+        self.app.update(Msg::Search(link.get("find").unwrap_or_default().to_owned()));
+    }
+
+    fn address(&self) -> Option<Link> {
+        let page = Link::new(self.app.open.unwrap_or_default());
+        Some(if self.app.search.is_empty() { page } else { page.with("find", &self.app.search) })
     }
 
     fn pads(&mut self, pads: &[Pad], _ui: &mut Ui<Msg>) -> bool {

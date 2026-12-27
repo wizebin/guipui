@@ -113,3 +113,16 @@ fn any_row_can_be_scrolled_to_and_moves_no_further_than_it_must() {
     assert!(!ui.scroll_to_row("list", 1_000_000));
     assert!(!ui.scroll_to_row("nothing", 0));
 }
+
+#[test]
+fn a_long_region_goes_to_its_end_and_back_by_key() {
+    let lines =
+        (0..300).map(|line| text(format!("Line {line}")).key(format!("line-{line}")).height(20.0 + (line % 7) as f32));
+    let mut ui: Ui<()> = Ui::new(Size::new(200.0, 200.0), scroll().key("log").size(200, 200).cull().children(lines));
+    assert!(ui.scroll_to_end("log"));
+    let last = ui.rect("line-299");
+    assert!((last.bottom() - 200.0).abs() < 1.0, "{last:?}");
+    assert!(ui.scroll_to_start("log"));
+    assert_eq!(ui.rect("line-0").y, 0.0);
+    assert!(!ui.scroll_to_end("nothing"));
+}

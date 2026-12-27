@@ -60,6 +60,8 @@ pub struct CodeEditorProps<M> {
     pub extras: Extras,
     pub plugins: Vec<Plugin>,
     pub on_change: Callback<String, M>,
+    /// Given what's written, on Cmd+Enter or Ctrl+Enter. Without one those begin a new line below.
+    pub on_submit: Option<Callback<String, M>>,
 }
 
 impl<M> Clone for CodeEditorProps<M> {
@@ -73,6 +75,7 @@ impl<M> Clone for CodeEditorProps<M> {
             extras: self.extras,
             plugins: self.plugins.clone(),
             on_change: self.on_change.clone(),
+            on_submit: self.on_submit.clone(),
         }
     }
 }
@@ -87,12 +90,13 @@ impl<M> PartialEq for CodeEditorProps<M> {
             && self.extras == other.extras
             && self.plugins == other.plugins
             && self.on_change == other.on_change
+            && self.on_submit == other.on_submit
     }
 }
 
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &CodeEditorProps<M>) -> Element<M> {
     let theme = theme(cx);
-    let CodeEditorProps { name, label, source, language, size, extras, plugins, on_change } = props.clone();
+    let CodeEditorProps { name, label, source, language, size, extras, plugins, on_change, on_submit } = props.clone();
     let tinted = cx.memo("tinted", (source.clone(), theme, language.clone()), || language.tinted(&source, &theme));
     let lines = source.matches('\n').count() + 1;
     let typed = Code { indent: language.indent.clone(), comment: language.line_comment.clone() };
@@ -111,6 +115,10 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &CodeEditorProps
         .paint(Paint { color: Some(theme.text), ..Paint::default() })
         .on_change(move |text| on_change.call(text.to_owned()));
     let field = plugins.into_iter().chain(own.into_iter().flatten()).fold(field, Element::plugin);
+    let field = match on_submit {
+        Some(submit) => field.on_submit(submit.call(source.to_string())),
+        None => field,
+    };
     let numbers = column().pad_xy(14, 0).shrink(0).child(line_numbers(&theme, lines, size));
     scroll().key(format!("{name}-scroll")).expand(1).width(Length::Fill(1.0)).child(
         row()

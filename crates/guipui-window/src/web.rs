@@ -1,3 +1,4 @@
+pub(crate) mod address;
 pub(crate) mod reader;
 pub(crate) mod typing;
 
@@ -288,7 +289,8 @@ pub(crate) fn wake(wake: Wake) {
     PROXY.with_borrow(|proxy| proxy.as_ref().map(|proxy| proxy.send_event(wake).ok()));
 }
 
-pub(crate) fn prepare(proxy: EventLoopProxy<Wake>) {
+pub(crate) fn prepare(proxy: EventLoopProxy<Wake>, hash_links: bool) {
+    address::hear_links(hash_links);
     // A page shows nothing of a panic otherwise.
     panic::set_hook(Box::new(|about| {
         let told = Error::new(&about.to_string());

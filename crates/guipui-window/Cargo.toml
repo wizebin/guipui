@@ -47,7 +47,7 @@ version = "0.3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
 version = "0.3"
-features = ["Blob", "Clipboard", "ClipboardEvent", "DataTransfer", "DragEvent", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "MouseEvent", "PointerEvent", "Url", "CompositionEvent", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "HtmlCanvasElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "Navigator", "Screen", "VisualViewport", "Window", "Node", "Performance", "Text", "console"]
+features = ["Blob", "Clipboard", "ClipboardEvent", "DataTransfer", "DragEvent", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "MouseEvent", "PointerEvent", "Url", "CompositionEvent", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "History", "HtmlCanvasElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "Navigator", "Screen", "VisualViewport", "Window", "Node", "Performance", "Text", "console"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event"] }
@@ -66,7 +66,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Acce
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSAccessibility", "NSView", "NSWindow", "NSWorkspace", "objc2-quartz-core"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSGeometry", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSGeometry", "NSString", "NSURL"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-graphics"] }
 
 [dev-dependencies]

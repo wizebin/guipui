@@ -106,7 +106,10 @@ Resources:
             return go('https://' + domain + '/');
           }
           const last = request.uri.slice(request.uri.lastIndexOf('/') + 1);
-          if (last === '') {
+          if (name !== '' && last.indexOf('.') < 0) {
+            // An app's own addresses are all its one page.
+            request.uri = '/index.html';
+          } else if (last === '') {
             request.uri += 'index.html';
           } else if (last.indexOf('.') < 0) {
             return go('https://' + host + request.uri.replace(/^\/+/, '/') + '/');

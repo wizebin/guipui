@@ -4,11 +4,14 @@
 // A page has one window, no tray and no menus of the system's, so what serves them goes unused.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+#[cfg(not(target_arch = "wasm32"))]
+mod address;
 pub mod app;
 #[cfg(feature = "dialogs")]
 pub mod dialog;
 mod host;
 mod input;
+pub mod link;
 mod logger;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 mod menus;
@@ -50,12 +53,15 @@ use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 use winit::platform::web::EventLoopExtWebSys;
 
 use crate::host::Host;
+use crate::link::Link;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
 use crate::pad::{Pad, PadButton, usual};
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 use crate::system::carry::Carried;
+#[cfg(target_os = "macos")]
+use crate::system::links::Links;
 #[cfg(feature = "tray")]
 use crate::tray::{OnTray, Tray};
 #[cfg(target_arch = "wasm32")]
@@ -95,6 +101,11 @@ pub struct Window {
     /// Types through an unseen text field of the page's in a browser. Without it there's no keyboard on a phone, no
     /// corrections and no composed letters.
     pub page_typing: bool,
+    /// Keeps the address of an `App` after a `#`, for a host that can't give the page at every path. Only in a browser.
+    pub hash_links: bool,
+    /// Yours for links, as `ourapp` is in `ourapp://people/3`, which `App::link` is told of. The system has to be told that
+    /// it's yours as you're installed: in the `Info.plist` of a Mac's bundle, the registry, or a `.desktop` file.
+    pub scheme: Option<String>,
     /// Shows how things are laid out on F12, and how long they take on Shift and F12.
     pub inspector: bool,
     /// Lets game controllers move the focus and press things. Looking for them wakes the application twice a second.
@@ -187,6 +198,8 @@ impl Default for Window {
             icon: None,
             accessible: true,
             page_typing: true,
+            hash_links: false,
+            scheme: None,
             inspector: cfg!(debug_assertions),
             controllers: true,
             pad_events: usual,
@@ -236,6 +249,7 @@ enum Wake {
     Composing(String),
     #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
     Preferences,
+    Link(Link),
     Do(Request),
     Access(AccessEvent),
     #[cfg(any(target_os = "macos", windows, feature = "tray"))]
@@ -316,6 +330,8 @@ pub struct Hooks<M: Clone> {
     pub raw: Option<Raw<M>>,
     pub pads: Option<OnPads<M>>,
     pub preferences: Option<OnPreferences<M>>,
+    /// A link into the application was followed, while it runs.
+    pub link: Option<OnLink<M>>,
     pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
 }
 
@@ -335,10 +351,13 @@ impl<M: Clone> Default for Hooks<M> {
             raw: None,
             pads: None,
             preferences: None,
+            link: None,
             viewports: Vec::new(),
         }
     }
 }
+
+pub type OnLink<M> = Box<dyn FnMut(&mut Ui<M>, &Link)>;
 
 pub type CloseRequested<M> = Box<dyn FnMut(&mut Ui<M>) -> bool>;
 
@@ -475,7 +494,13 @@ fn start<M: Clone + 'static>(
     // crashes, and the event loop closes it as it returns.
     let _connection = event_loop.owned_display_handle();
     #[cfg(target_arch = "wasm32")]
-    prepare(event_loop.create_proxy());
+    prepare(event_loop.create_proxy(), window.hash_links);
+    #[cfg(target_os = "macos")]
+    let links = window.scheme.as_ref().and_then(|_| Links::hear(event_loop.create_proxy()));
+    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    if let Some(link) = window.scheme.as_deref().and_then(|scheme| Link::among(scheme, std::env::args().skip(1))) {
+        let _ = event_loop.create_proxy().send_event(Wake::Link(link));
+    }
     let Parts { root, on_message, hooks } = parts(Waker(event_loop.create_proxy()), &mut window);
     let fonts = Fonts::new();
     fonts.set_hinting(window.hinting);
@@ -500,7 +525,12 @@ fn start<M: Clone + 'static>(
     event_loop.spawn_app(host);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        event_loop.run_app(&mut host).map_err(|why| RunError::Stopped(why.to_string()))?;
+        let ran = event_loop.run_app(&mut host);
+        #[cfg(target_os = "macos")]
+        if links.is_some() {
+            Links::stop();
+        }
+        ran.map_err(|why| RunError::Stopped(why.to_string()))?;
         if let Some(why) = host.failed.take() {
             return Err(why);
         }

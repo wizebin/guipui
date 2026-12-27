@@ -270,6 +270,7 @@ pub struct Ui<M> {
     autofocused: Vec<NodeId>,
     /// What took the focus as something opened, and may have to be scrolled to.
     unseen: Option<NodeId>,
+    clashes: Vec<Shortcut>,
     bar: Option<Track>,
     clicks: (f64, Point, u32),
     counted: Presses,
@@ -342,6 +343,7 @@ impl<M: Clone> Ui<M> {
             scopes: Vec::new(),
             autofocused: Vec::new(),
             unseen: None,
+            clashes: Vec::new(),
             bar: None,
             clicks: (f64::NEG_INFINITY, Point::ZERO, 0),
             counted: Presses { button: PointerButton::Main, at: f64::NEG_INFINITY, position: Point::ZERO, count: 0 },

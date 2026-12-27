@@ -48,6 +48,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         extras: Extras { numbers, matches, brackets, close_pairs },
         plugins: if own { vec![chores] } else { Vec::new() },
         on_change: Callback::Set(source.setter()),
+        on_submit: None,
     });
     let switches = NAMES.into_iter().enumerate().map(|(place, name)| {
         let turned = turn.update(move |on| on[place] = !on[place]);

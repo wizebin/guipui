@@ -1,6 +1,8 @@
 pub(crate) mod carry;
 pub(crate) mod carry_out;
 #[cfg(target_os = "macos")]
+pub(crate) mod links;
+#[cfg(target_os = "macos")]
 pub(crate) mod macos;
 pub(crate) mod pen;
 #[cfg(target_os = "linux")]

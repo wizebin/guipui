@@ -44,6 +44,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         extras: Extras::default(),
         plugins: Vec::new(),
         on_change: Callback::new(move |text: String| write.update(move |sources| sources[place] = text.clone())),
+        on_submit: None,
     });
     let tabs = segmented(&theme, "language", &NAMES, place, chosen.setter().into());
     column()

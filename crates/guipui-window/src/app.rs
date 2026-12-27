@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 #[cfg(not(target_arch = "wasm32"))]
@@ -11,12 +11,17 @@ use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::address::Address;
+use crate::link::Link;
 use crate::multi_window::Windows;
 use crate::pad::Pad;
 #[cfg(feature = "tray")]
 use crate::tray::TrayEvent;
 #[cfg(target_arch = "wasm32")]
 use crate::web;
+#[cfg(target_arch = "wasm32")]
+use crate::web::address::Address;
 use crate::{Hooks, Parts, RawInput, Request, RunError, Viewport, Waker, Window, start};
 
 /// An application: what it knows, what it shows of that, and what it does about each message. Only `view` and `update`
@@ -63,6 +68,16 @@ pub trait App: 'static {
 
     /// Told as the window opens and as they change, for one that keeps its own theme.
     fn preferences(&mut self, _preferences: &Preferences) -> Option<Self::Message> {
+        None
+    }
+
+    /// A link into the application was followed: a page's address as it opens or the browser goes back, or one with your
+    /// own scheme. The front page is an empty one.
+    fn link(&mut self, _link: &Link, _ui: &mut Ui<Self::Message>) {}
+
+    /// Where it is now, as `link` would be told to come back here. A browser shows it as the page's address, and what
+    /// changes the path is a step to go back over. Asked after anything happens.
+    fn address(&self) -> Option<Link> {
         None
     }
 
@@ -213,17 +228,26 @@ fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
     #[cfg(feature = "tray")]
     let tray = own();
-    let mut opened = false;
+    let linked = own();
+    let opened = Rc::new(Cell::new(false));
+    let idled = opened.clone();
+    let mut address = Address::default();
     let hooks = Hooks {
         each_frame: None,
         idle: Some(Box::new(move |ui| {
             let mut app = idling.borrow_mut();
-            let first = !std::mem::replace(&mut opened, true);
+            let first = !idled.replace(true);
             if first {
                 app.opened(ui);
+                if let Some(link) = address.first() {
+                    app.link(&link, ui);
+                }
             }
             if app.idle(ui) || first {
                 app.show(ui);
+            }
+            if let Some(now) = app.address() {
+                address.show(now);
             }
         })),
         tick,
@@ -259,6 +283,14 @@ fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message
             kept
         })),
         preferences: Some(Box::new(move |now| preferred.borrow_mut().preferences(now))),
+        link: Some(Box::new(move |ui, link| {
+            let mut app = linked.borrow_mut();
+            if !opened.replace(true) {
+                app.opened(ui);
+            }
+            app.link(link, ui);
+            app.show(ui);
+        })),
         viewports,
     };
     let on_message = move |ui: &mut Ui<Own::Message>, message| {
@@ -278,6 +310,7 @@ mod tests {
     use guipui::ui::Ui;
 
     use super::{App, Handle, parts};
+    use crate::link::Link;
 
     #[derive(Clone)]
     enum Msg {
@@ -304,6 +337,10 @@ mod tests {
         fn opened(&mut self, _ui: &mut Ui<Msg>) {
             self.watched = true;
         }
+
+        fn link(&mut self, link: &Link, _ui: &mut Ui<Msg>) {
+            self.count = link.segment(1).and_then(|count| count.parse().ok()).unwrap_or_default();
+        }
     }
 
     #[test]
@@ -313,6 +350,17 @@ mod tests {
         handle.work(|| "worked");
         let patience = Duration::from_secs(10);
         assert_eq!([sent.recv_timeout(patience), sent.recv_timeout(patience)], [Ok("worked"), Ok("later")]);
+    }
+
+    #[test]
+    fn a_link_that_comes_first_finds_it_opened() {
+        let (_handle, sent) = Handle::apart();
+        let mut made = parts(Counter { count: 1, watched: false }, sent);
+        let mut ui = Ui::new(Size::new(100.0, 100.0), made.root);
+        made.hooks.link.as_mut().unwrap()(&mut ui, &Link::new("count/7"));
+        assert_eq!(ui.visible_texts(), ["7 true"]);
+        made.hooks.idle.as_mut().unwrap()(&mut ui);
+        assert_eq!(ui.visible_texts(), ["7 true"]);
     }
 
     #[test]

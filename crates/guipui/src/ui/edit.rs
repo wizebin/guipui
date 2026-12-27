@@ -743,6 +743,7 @@ impl<M: Clone> Ui<M> {
         }
         match self.text_bound(index, &content, &Shortcut { key, modifiers })? {
             Taken::Own(command) => {
+                self.warn_of_clash(command, Shortcut { key, modifiers });
                 let response = self.edit_command(index, &content, command);
                 self.did = response.consumed.then(|| command.name().into());
                 Some(response).filter(|response| response.consumed)
@@ -758,6 +759,19 @@ impl<M: Clone> Ui<M> {
                 Some(self.change_all(works))
             }
         }
+    }
+
+    /// Copying and the like are meant to be the text's, but few know what a code editor takes.
+    fn warn_of_clash(&mut self, command: TextCommand, pressed: Shortcut) {
+        if !command.only_for_code() || self.clashes.contains(&pressed) {
+            return;
+        }
+        let Some(name) = self.bound(&pressed).and_then(|bound| bound.name) else { return };
+        self.clashes.push(pressed);
+        log::warn!(
+            "{pressed} is for both {name:?} and the code editor's {:?}, which has it while it's typed in. A keymap can change either",
+            command.name()
+        );
     }
 
     pub fn run_text_command(&mut self, command: TextCommand) -> Response<M> {
