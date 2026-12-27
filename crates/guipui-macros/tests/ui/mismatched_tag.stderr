@@ -1,0 +1,23 @@
+error: wrong close tag found
+ --> tests/ui/mismatched_tag.rs:5:46
+  |
+5 |     let _: Element<()> = rsx! { <column><row></column> };
+  |                                              ^
+
+error: ␛[1;34m[␛[0m␛[1;36mhelp␛[0m␛[1;34m] ␛[0m␛[1;39mopen tag that should be closed; it's started here␛[0m
+ --> tests/ui/mismatched_tag.rs:5:41
+  |
+5 |     let _: Element<()> = rsx! { <column><row></column> };
+  |                                         ^
+
+error: open tag has no corresponding close tag
+ --> tests/ui/mismatched_tag.rs:5:33
+  |
+5 |     let _: Element<()> = rsx! { <column><row></column> };
+  |                                 ^
+
+error: ␛[1;34m[␛[0m␛[1;32mnote␛[0m␛[1;34m] ␛[0m␛[1;39mtreating all inputs after open tag as it content␛[0m
+ --> tests/ui/mismatched_tag.rs:5:41
+  |
+5 |     let _: Element<()> = rsx! { <column><row></column> };
+  |                                         ^

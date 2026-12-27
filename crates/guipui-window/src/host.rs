@@ -1,0 +1,1067 @@
+use std::collections::HashMap;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use accesskit_winit::WindowEvent as AccessAsked;
+use guipui::element::Element;
+#[cfg(target_arch = "wasm32")]
+use guipui::event::Shortcut;
+use guipui::event::{Direction, Event, Key, KeyChange, Modifiers, PointerButton, PointerId, PointerKind};
+use guipui::file::File;
+use guipui::geometry::Point;
+use guipui::platform::Preferences;
+use guipui::profile::{self, Phase};
+use guipui::text::fonts::Fonts;
+#[cfg(not(target_arch = "wasm32"))]
+use guipui_host::clipboard::leave_clipboard;
+#[cfg(target_os = "linux")]
+use guipui_host::clipboard::provide_clipboard;
+use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, leaning, steer};
+use web_time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::keyboard::{Key as WindowKey, NamedKey};
+#[cfg(target_os = "linux")]
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use winit::window::{Fullscreen, WindowId};
+
+use crate::input::{held_key, named_key, other_button, placed, raw_input, unmodified, wheel};
+#[cfg(any(target_os = "macos", windows))]
+use crate::menus::bar::Bar;
+#[cfg(any(target_os = "macos", windows, feature = "tray"))]
+use crate::menus::items::{Chosen, listen};
+use crate::multi_window::Windows;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::multi_window::displays;
+use crate::pad::reader::Pads;
+use crate::pad::{Lean, Moved, Pad, PadButton};
+use crate::pane::{FRAME_PATIENCE, Open, Pane, level};
+use crate::screen::Graphics;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::screen::Screen;
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+use crate::system::carry::{Carried, TAKES};
+use crate::system::carry_out::carry_out;
+#[cfg(target_os = "macos")]
+use crate::system::macos::Covers;
+use crate::system::pen::pen_pressure;
+#[cfg(target_os = "linux")]
+use crate::system::portal;
+use crate::system::preferences::preferences;
+#[cfg(target_os = "linux")]
+use crate::system::wayland::Wayland;
+#[cfg(feature = "tray")]
+use crate::tray::system::{self, Shown as ShownTray};
+#[cfg(feature = "tray")]
+use crate::tray::{OnTray, Tray, TrayEvent};
+use crate::viewport::Shown;
+use crate::visit::visit;
+#[cfg(target_arch = "wasm32")]
+use crate::web::typing::{Typed, follow, typed};
+use crate::{
+    Between, CloseRequested, Dropped, EachFrame, Hooks, Incoming, OnMessage, OnPads, OnPreferences, OnWindows, Raw,
+    RawInput, Request, RunError, Wake, Window,
+};
+
+const PROFILE: &str = "GUIPUI_PROFILE";
+const PAD_POLL: Duration = Duration::from_millis(16);
+const CARRY_POLL: Duration = Duration::from_millis(30);
+const PAD_WATCH: Duration = Duration::from_millis(500);
+const MAIN: usize = 0;
+#[cfg(not(target_arch = "wasm32"))]
+const MOST_MISSES: u32 = 20;
+#[cfg(not(target_arch = "wasm32"))]
+const MOST_LOSSES: u32 = 5;
+
+pub struct Host<M: Clone> {
+    main: Pane<M>,
+    windows: Windows<M>,
+    graphics: Option<Graphics>,
+    #[cfg(target_os = "macos")]
+    covers: Covers,
+    #[cfg(any(target_os = "macos", windows))]
+    bar: Option<Bar>,
+    fonts: Fonts,
+    on_message: OnMessage<M>,
+    each_frame: Option<EachFrame<M>>,
+    idle: Option<Between<M>>,
+    tick: Option<Duration>,
+    incoming: Option<Incoming<M>>,
+    on_windows: Option<OnWindows<M>>,
+    proxy: EventLoopProxy<Wake>,
+    close_requested: Option<CloseRequested<M>>,
+    closing: Option<Between<M>>,
+    dropped: Option<Dropped<M>>,
+    #[cfg(feature = "tray")]
+    on_tray: Option<OnTray<M>>,
+    #[cfg(feature = "tray")]
+    tray: Option<ShownTray>,
+    #[cfg(feature = "tray")]
+    pressing: bool,
+    #[cfg(any(target_os = "macos", windows, feature = "tray"))]
+    listening: bool,
+    raw: Option<Raw<M>>,
+    on_pads: Option<OnPads<M>>,
+    told_pads: Vec<Pad>,
+    on_preferences: Option<OnPreferences<M>>,
+    preferences: Option<Preferences>,
+    pads_kept: bool,
+    #[cfg(target_os = "linux")]
+    wayland: Option<Wayland>,
+    pads: Option<Pads>,
+    held: Held,
+    buttons: Vec<PadButton>,
+    leans: HashMap<Lean, f32>,
+    started: Instant,
+    last_pads: Instant,
+    pub failed: Option<RunError>,
+    #[cfg(not(target_arch = "wasm32"))]
+    losses: u32,
+}
+
+impl<M: Clone> Host<M> {
+    pub fn new(
+        settings: Window,
+        root: Element<M>,
+        fonts: Fonts,
+        on_message: OnMessage<M>,
+        hooks: Hooks<M>,
+        proxy: EventLoopProxy<Wake>,
+    ) -> Host<M> {
+        let pads = settings.controllers.then(Pads::open).flatten();
+        let mut main = Pane::new("", settings, root, &fonts);
+        main.viewports = hooks.viewports.into_iter().map(|(id, viewport)| Shown::new(id, viewport)).collect();
+        Host {
+            main,
+            windows: Windows::new(fonts.clone()),
+            graphics: None,
+            #[cfg(target_os = "macos")]
+            covers: Covers::default(),
+            #[cfg(any(target_os = "macos", windows))]
+            bar: None,
+            fonts,
+            on_message,
+            each_frame: hooks.each_frame,
+            idle: hooks.idle,
+            tick: hooks.tick,
+            incoming: hooks.incoming,
+            on_windows: hooks.windows,
+            proxy,
+            close_requested: hooks.close_requested,
+            closing: hooks.closing,
+            dropped: hooks.dropped,
+            #[cfg(feature = "tray")]
+            on_tray: hooks.tray,
+            #[cfg(feature = "tray")]
+            tray: None,
+            #[cfg(feature = "tray")]
+            pressing: false,
+            #[cfg(any(target_os = "macos", windows, feature = "tray"))]
+            listening: false,
+            raw: hooks.raw,
+            on_pads: hooks.pads,
+            told_pads: Vec::new(),
+            on_preferences: hooks.preferences,
+            preferences: None,
+            pads_kept: false,
+            #[cfg(target_os = "linux")]
+            wayland: None,
+            pads,
+            held: Held::default(),
+            buttons: Vec::new(),
+            leans: HashMap::new(),
+            started: Instant::now(),
+            last_pads: Instant::now(),
+            failed: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            losses: 0,
+        }
+    }
+
+    fn pane(&mut self, at: usize) -> &mut Pane<M> {
+        if at == MAIN { &mut self.main } else { &mut self.windows.panes[at - 1] }
+    }
+
+    fn find(&self, id: WindowId) -> Option<usize> {
+        if self.main.is(id) {
+            return Some(MAIN);
+        }
+        self.windows.panes.iter().position(|pane| pane.is(id)).map(|place| place + 1)
+    }
+
+    fn in_front(&self) -> bool {
+        cfg!(target_arch = "wasm32") || self.main.focused || self.windows.panes.iter().any(|pane| pane.focused)
+    }
+
+    fn focused(&self) -> usize {
+        self.windows.panes.iter().position(|pane| pane.focused).map_or(MAIN, |place| place + 1)
+    }
+
+    fn handle(&mut self, at: usize, event: Event) -> bool {
+        let pane = self.pane(at);
+        let response = pane.ui.handle(event);
+        pane.redraw();
+        if let Some(files) = pane.ui.take_carried_out()
+            && let Some(open) = &pane.open
+        {
+            carry_out(&open.window, files);
+        }
+        self.deliver(response.messages);
+        response.consumed
+    }
+
+    fn deliver(&mut self, messages: Vec<M>) {
+        if messages.is_empty() {
+            return;
+        }
+        let _timing = profile::time(Phase::Event, "on_message");
+        for message in messages {
+            (self.on_message)(&mut self.main.ui, message);
+        }
+        self.main.redraw();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn paste(&mut self) {
+        let held = self.main.modifiers;
+        let paste = Shortcut::main(Key::Character('v'));
+        self.handle(MAIN, Event::Modifiers(paste.modifiers));
+        self.handle(MAIN, Event::Key(paste.key));
+        self.handle(MAIN, Event::Modifiers(held));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn typed_in_page(&mut self) {
+        let Some(Typed { start, end, with, anchor, caret }) = typed() else { return };
+        let response = self.main.ui.type_over(start, end, &with, anchor, caret);
+        self.main.redraw();
+        self.deliver(response.messages);
+    }
+
+    fn carried_to(&mut self, at: usize, position: Option<Point>) {
+        self.pane(at).carrying = Some(position);
+        let taken = self.handle(at, Event::FilesOver { position }) || self.dropped.is_some();
+        #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+        TAKES.store(taken, Ordering::Relaxed);
+        #[cfg(not(any(target_os = "linux", target_arch = "wasm32")))]
+        let _ = taken;
+    }
+
+    fn carried_away(&mut self, at: usize) {
+        if self.pane(at).carrying.take().is_some() {
+            self.handle(at, Event::FilesLeft);
+        }
+    }
+
+    fn drop_in(&mut self, at: usize, files: Vec<File>) {
+        let position = self.pane(at).carrying.take().flatten();
+        let taken = self.handle(at, Event::FilesDropped { position, files: files.clone() });
+        if let Some(dropped) = self.dropped.as_mut().filter(|_| !taken) {
+            files.into_iter().for_each(|file| dropped(&mut self.main.ui, file));
+            self.main.redraw();
+        }
+    }
+
+    fn follow_files(&mut self) {
+        for at in 0..=self.windows.panes.len() {
+            let pane = self.pane(at);
+            let files = std::mem::take(&mut pane.dropped);
+            if !files.is_empty() {
+                self.drop_in(at, files);
+            } else if pane.carrying.is_some() {
+                let position = pane.pointed_at();
+                if position.is_some() && pane.carrying != Some(position) {
+                    self.carried_to(at, position);
+                }
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    fn carry(&mut self, carried: Carried) {
+        let held = (0..=self.windows.panes.len()).find(|at| self.pane(*at).carrying.is_some());
+        match carried {
+            Carried::Over { surface, position } => {
+                let over = self.on_surface(surface);
+                if let Some(left) = held.filter(|left| *left != over) {
+                    self.carried_away(left);
+                }
+                self.carried_to(over, Some(position));
+            }
+            Carried::Left => held.into_iter().for_each(|at| self.carried_away(at)),
+            Carried::Dropped(files) => self.drop_in(held.unwrap_or(MAIN), files),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[expect(clippy::unused_self)]
+    fn on_surface(&self, _surface: usize) -> usize {
+        MAIN
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_surface(&self, surface: usize) -> usize {
+        let is_it = |pane: &Pane<M>| {
+            let handle = pane.open.as_ref().and_then(|open| open.window.window_handle().ok().map(|own| own.as_raw()));
+            matches!(handle, Some(RawWindowHandle::Wayland(own)) if own.surface.as_ptr() as usize == surface)
+        };
+        self.windows.panes.iter().position(is_it).map_or(MAIN, |place| place + 1)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn listen_on_wayland(&mut self, window: &winit::window::Window) {
+        let Ok(RawDisplayHandle::Wayland(handle)) = window.display_handle().map(|handle| handle.as_raw()) else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        let on_carry = move |carried| {
+            proxy.send_event(Wake::Carried(carried)).ok();
+        };
+        // It's dropped in `exiting`, while the connection is still open.
+        if let Some((wayland, clipboard)) = unsafe { Wayland::listen(handle.display.as_ptr(), Arc::new(on_carry)) } {
+            provide_clipboard(Some(clipboard));
+            self.wayland = Some(wayland);
+        }
+    }
+
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui)) {
+            event_loop.exit();
+        } else {
+            self.main.redraw();
+        }
+    }
+
+    fn close_asked(&mut self, event_loop: &ActiveEventLoop, at: usize) {
+        if at == MAIN {
+            return self.close(event_loop);
+        }
+        match self.pane(at).on_close.clone() {
+            Some(message) => self.deliver(vec![message]),
+            None => {
+                let pane = self.windows.panes.remove(at - 1);
+                self.put_away(pane);
+            }
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), expect(clippy::unused_self))]
+    fn put_away(&mut self, pane: Pane<M>) {
+        let Some(open) = &pane.open else { return };
+        open.window.set_visible(false);
+        #[cfg(target_os = "macos")]
+        self.covers.cover(&open.window, false);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[expect(clippy::unused_self)]
+    fn arrange(&mut self, _event_loop: &ActiveEventLoop) {}
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn arrange(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(on_windows) = &mut self.on_windows else { return };
+        self.windows.displays = displays(event_loop);
+        on_windows(&mut self.windows);
+        for pane in std::mem::take(&mut self.windows.closed) {
+            self.put_away(pane);
+        }
+        for at in 1..=self.windows.panes.len() {
+            if self.pane(at).open.is_none() && !self.pane(at).refused {
+                self.open(event_loop, at);
+            }
+            for request in std::mem::take(&mut self.pane(at).asked) {
+                self.change(at, request);
+            }
+        }
+    }
+
+    fn open(&mut self, event_loop: &ActiveEventLoop, at: usize) {
+        let pane = if at == MAIN { &mut self.main } else { &mut self.windows.panes[at - 1] };
+        let window = match pane.show(event_loop, &self.proxy, &mut self.graphics) {
+            Ok(window) => window,
+            Err(why) if at == MAIN => {
+                self.failed = Some(RunError::CannotStart(why));
+                return event_loop.exit();
+            }
+            Err(why) => {
+                pane.refused = true;
+                return log::error!("the window {:?} can't be opened: {why}", pane.name);
+            }
+        };
+        if pane.settings.cover {
+            #[cfg(target_os = "macos")]
+            self.covers.cover(&window, true);
+            window.set_visible(pane.settings.visible);
+        }
+        window.request_redraw();
+        self.see_preferences(at);
+    }
+
+    fn see_preferences(&mut self, at: usize) {
+        let Some(open) = &self.pane(at).open else { return };
+        let now = preferences(&open.window);
+        for pane in std::iter::once(&mut self.main).chain(&mut self.windows.panes) {
+            if pane.ui.preferences() != now {
+                pane.ui.set_preferences(now);
+                pane.redraw();
+            }
+        }
+        if self.preferences.replace(now) != Some(now) {
+            let told = self.on_preferences.as_mut().and_then(|told| told(&now));
+            self.deliver(told.into_iter().collect());
+        }
+    }
+
+    #[cfg(any(target_os = "macos", windows, feature = "tray"))]
+    fn chosen(&mut self, event_loop: &ActiveEventLoop, chosen: Chosen) {
+        let name = match chosen {
+            Chosen::Quit => return self.close(event_loop),
+            Chosen::Command(name) => name,
+        };
+        // The menus are the main window's, and copying and the like are still for a field in the one being used.
+        let shortcut =
+            self.main.ui.commands().into_iter().find(|info| *info.name == *name).and_then(|info| info.shortcut);
+        let at = self.focused();
+        let field = at != MAIN && self.pane(at).ui.text_input_area().is_some();
+        let taken = shortcut.filter(|_| field).map(|shortcut| {
+            let pane = self.pane(at);
+            pane.redraw();
+            pane.ui.press_shortcut(&shortcut)
+        });
+        let response = match taken.filter(|response| response.consumed) {
+            Some(response) => response,
+            None => self.main.ui.choose_command(&name),
+        };
+        self.deliver(response.messages);
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(bar) = &mut self.bar {
+            bar.items.forget(&name);
+        }
+        #[cfg(feature = "tray")]
+        if let Some(tray) = &mut self.tray {
+            tray.items.forget(&name);
+        }
+        self.main.redraw();
+    }
+
+    #[cfg(any(target_os = "macos", windows, feature = "tray"))]
+    fn hear_menus(&mut self) {
+        if std::mem::replace(&mut self.listening, true) {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        listen(move |chosen| {
+            proxy.send_event(Wake::Chosen(chosen)).ok();
+        });
+    }
+
+    #[cfg(feature = "tray")]
+    fn set_tray(&mut self, look: Option<Tray>) {
+        let Some(look) = look else {
+            self.tray = None;
+            return;
+        };
+        if let Some(tray) = &mut self.tray {
+            return tray.change(look, &mut self.main.ui);
+        }
+        self.hear_menus();
+        let proxy = self.proxy.clone();
+        system::listen(move |place| {
+            proxy.send_event(Wake::TrayPressed(place)).ok();
+        });
+        match ShownTray::show(look, self.on_tray.is_some(), &mut self.main.ui) {
+            Ok(tray) => self.tray = Some(tray),
+            Err(why) => self.tell_tray(TrayEvent::Refused(why)),
+        }
+    }
+
+    #[cfg(feature = "tray")]
+    fn tell_tray(&mut self, event: TrayEvent) {
+        if let Some(on_tray) = &mut self.on_tray {
+            on_tray(&mut self.main.ui, event);
+        }
+        self.main.redraw();
+    }
+
+    fn asked(&mut self, id: WindowId, asked: AccessAsked) {
+        let Some(at) = self.find(id) else { return };
+        let pane = self.pane(at);
+        let Some(Open { window, access: Some(access), .. }) = &mut pane.open else { return };
+        match asked {
+            AccessAsked::InitialTreeRequested => {
+                access.listening = true;
+                access.bridge.forget();
+                pane.announce();
+            }
+            AccessAsked::AccessibilityDeactivated => access.listening = false,
+            AccessAsked::ActionRequested(request) => {
+                let Some((id, action)) = access.bridge.requested(&request) else { return };
+                window.request_redraw();
+                if let Ok(response) = pane.ui.perform(id, &action) {
+                    self.deliver(response.messages);
+                }
+            }
+        }
+    }
+
+    fn key(&mut self, at: usize, key: Key) {
+        if self.handle(at, Event::Key(key)) {
+            return;
+        }
+        let shift = self.pane(at).modifiers.shift;
+        let inspects = key == Key::Function(12) && self.pane(at).settings.inspector;
+        if inspects && shift {
+            let ui = &mut self.pane(at).ui;
+            ui.set_profiling(!ui.profiling());
+        } else if inspects {
+            let ui = &mut self.pane(at).ui;
+            let inspecting = ui.inspecting();
+            ui.set_inspect(!inspecting);
+        } else if let Some(steered) = steer(key) {
+            self.handle(at, steered);
+        }
+    }
+
+    /// Tries the key as it's marked, then as the sign it makes: Shift and `]` make `}`, and either may be bound.
+    fn chord(&mut self, at: usize, event: &KeyEvent, held: bool) -> bool {
+        let letter = |key: &WindowKey| match key {
+            WindowKey::Character(typed) => typed.chars().flat_map(char::to_lowercase).next(),
+            _ => None,
+        };
+        if !held {
+            return false;
+        }
+        if event.logical_key == WindowKey::Named(NamedKey::Space) {
+            return self.handle(at, Event::Key(Key::Space));
+        }
+        let marked = letter(&unmodified(event));
+        let made = letter(&event.logical_key).filter(|made| marked != Some(*made));
+        // On a Russian or Greek keyboard, say, the key marked with C is still the one that copies.
+        let foreign = marked.is_some_and(|marked| !marked.is_ascii());
+        let place = foreign.then(|| placed(event.physical_key)).flatten();
+        marked.into_iter().chain(made).chain(place).any(|letter| self.handle(at, Event::Key(Key::Character(letter))))
+    }
+
+    fn pressed_by(&mut self, at: usize, pointer: PointerId, pressure: Option<f32>) {
+        if let Some(pressure) = pressure {
+            self.handle(at, Event::Pressure { pointer, pressure });
+        }
+    }
+
+    fn key_changed(&mut self, at: usize, event: &KeyEvent) {
+        if let Some(key) = held_key(event).filter(|_| !event.repeat) {
+            self.handle(at, Event::KeyChange(KeyChange { key, down: event.state == ElementState::Pressed }));
+        }
+    }
+
+    fn typed(&mut self, at: usize, event: KeyEvent) {
+        self.key_changed(at, &event);
+        let pane = self.pane(at);
+        let (modifiers, typing) = (pane.modifiers, pane.ui.text_input_area().is_some());
+        // With Control or Command held, a letter is a shortcut. With Alt it may be, or may type a sign.
+        let chord = modifiers.control || modifiers.meta;
+        let free = modifiers.alt && !typing;
+        if let Some(named) = named_key(&event.logical_key) {
+            self.key(at, named);
+        } else if self.chord(at, &event, chord || free) || chord {
+            // A shortcut nothing took mustn't be typed.
+        } else if let Some(text) = event.text.filter(|text| !text.chars().any(char::is_control)) {
+            // Holding Space down presses a button once.
+            if !event.repeat || text != " " || typing {
+                self.handle(at, Event::Text(text.to_string()));
+            }
+        }
+    }
+
+    fn read_pads(&mut self, seconds: f32) {
+        // An untouched axis can claim to be held hard over, so only changes are followed.
+        let mut pressed = Vec::new();
+        while let Some(moved) = self.pads.as_mut().and_then(Pads::moved) {
+            match moved {
+                Moved::Down(button) => {
+                    self.buttons.push(button);
+                    pressed.push(button);
+                }
+                Moved::Up(button) => self.buttons.retain(|held| *held != button),
+                Moved::Leant(lean, value) => {
+                    self.leans.insert(lean, value);
+                }
+                Moved::Gone => {
+                    self.buttons.clear();
+                    self.leans.clear();
+                }
+            }
+        }
+        if let Some((on_pads, pads)) = self.on_pads.as_mut().zip(self.pads.as_ref()) {
+            let now = pads.connected();
+            if now != self.told_pads {
+                self.pads_kept = on_pads(&mut self.main.ui, &now);
+                self.told_pads = now;
+            }
+        }
+        if self.pads_kept {
+            self.held = Held::default();
+            return;
+        }
+        // A controller is heard whichever application is in front, and may be playing a game there. A browser only tells
+        // the page in view.
+        if !self.in_front() {
+            self.held = Held::default();
+            return;
+        }
+        let at = self.focused();
+        for button in pressed {
+            let Some(event) = (self.main.settings.pad_events)(button) else { continue };
+            if let Event::Nav(direction) = &event {
+                self.held.press(*direction);
+                self.pane(at).cursorless = true;
+            }
+            let taken = self.handle(at, event.clone());
+            if log::log_enabled!(log::Level::Debug) {
+                let focused = self.pane(at).ui.focused();
+                let named = self
+                    .pane(at)
+                    .ui
+                    .access_tree()
+                    .into_iter()
+                    .find(|node| Some(node.id) == focused)
+                    .map(|node| node.name);
+                log::debug!("pad: {event:?} taken={taken} focus={named:?}");
+            }
+        }
+        let lean = |lean: Lean| self.leans.get(&lean).copied().unwrap_or(0.0);
+        let down = |button: PadButton| self.buttons.contains(&button);
+        let on_pad = [
+            (PadButton::Up, Direction::Up),
+            (PadButton::Down, Direction::Down),
+            (PadButton::Left, Direction::Left),
+            (PadButton::Right, Direction::Right),
+        ];
+        let pad = on_pad.into_iter().find(|(button, _)| down(*button)).map(|(_, direction)| direction);
+        let leant = pad.or_else(|| leaning(lean(Lean::LeftAcross), lean(Lean::LeftUp)));
+        let scroll = Point::new(lean(Lean::RightAcross), -lean(Lean::RightUp));
+        if leant.is_some() {
+            self.pane(at).cursorless = true;
+        }
+        if let Some(direction) = self.held.step(leant, seconds, pad.is_some()) {
+            self.handle(at, Event::Nav(direction));
+        }
+        if scroll.length() > STICK_SLACK {
+            self.pane(at)
+                .ui
+                .scroll_focused_by(Point::new(scroll.x * STICK_SCROLL * seconds, scroll.y * STICK_SCROLL * seconds));
+        }
+    }
+
+    fn frame(&mut self, event_loop: &ActiveEventLoop, at: usize) {
+        #[cfg(target_arch = "wasm32")]
+        self.typed_in_page();
+        let now = Instant::now();
+        let pane = self.pane(at);
+        pane.asked_at = None;
+        let seconds = pane.catch_up(now);
+        if at == MAIN
+            && let Some(each_frame) = &mut self.each_frame
+            && each_frame(&mut self.main.ui, now.duration_since(self.started).as_secs_f32(), seconds)
+        {
+            event_loop.exit();
+            return;
+        }
+        let messages = self.pane(at).ui.tick(seconds);
+        self.deliver(messages);
+        let always = at == MAIN && self.each_frame.is_some();
+        let pane = if at == MAIN { &mut self.main } else { &mut self.windows.panes[at - 1] };
+        pane.draw(&self.fonts, now, seconds, always);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recover(at);
+    }
+
+    /// Wayland gives a window that's out of sight no frames, and what's timed in it still has to happen.
+    fn keep_time(&mut self, at: usize, now: Instant) {
+        let pane = self.pane(at);
+        let late = pane.asked_at.is_some_and(|asked| now.duration_since(asked) >= FRAME_PATIENCE);
+        if !late || pane.due_in(now).is_none_or(|due| !due.is_zero()) {
+            return;
+        }
+        let seconds = pane.catch_up(now);
+        let messages = pane.ui.tick(seconds);
+        pane.ui.display_list();
+        self.deliver(messages);
+    }
+
+    /// The GPU goes away when its driver is updated or crashes, or it's unplugged.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn recover(&mut self, at: usize) {
+        let missing = self.pane(at).misses > MOST_MISSES;
+        let Some(graphics) = self.graphics.as_ref().filter(|graphics| missing || graphics.is_lost()) else { return };
+        graphics.give_up();
+        self.losses += 1;
+        for pane in std::iter::once(&mut self.main).chain(&mut self.windows.panes) {
+            pane.let_go_of_gpu();
+            pane.settings.software |= self.losses > MOST_LOSSES;
+        }
+        self.graphics = None;
+        for pane in std::iter::once(&mut self.main).chain(&mut self.windows.panes) {
+            pane.draw_again_on(&mut self.graphics);
+        }
+    }
+
+    fn change(&mut self, at: usize, request: Request) {
+        let pane = if at == MAIN { &self.main } else { &self.windows.panes[at - 1] };
+        let Some(open) = &pane.open else { return };
+        let window = &open.window;
+        match request {
+            Request::Title(title) => window.set_title(&title),
+            Request::Visible(visible) => window.set_visible(visible),
+            Request::Focus => {
+                window.set_minimized(false);
+                window.focus_window();
+            }
+            Request::Minimize => window.set_minimized(true),
+            Request::Maximize(maximized) => window.set_maximized(maximized),
+            Request::Move(corner) => window.set_outer_position(LogicalPosition::new(corner.x, corner.y)),
+            Request::Resize(size) => {
+                let _ = window.request_inner_size(LogicalSize::new(size.width, size.height));
+            }
+            Request::Fullscreen(full) => window.set_fullscreen(full.then_some(Fullscreen::Borderless(None))),
+            #[cfg(target_os = "macos")]
+            Request::Cover(cover) => {
+                self.covers.cover(window, cover);
+            }
+            #[cfg(not(target_os = "macos"))]
+            Request::Cover(cover) => window.set_fullscreen(cover.then_some(Fullscreen::Borderless(None))),
+            Request::OnTop(on_top) => window.set_window_level(level(on_top)),
+            Request::ClickThrough(through) => {
+                window.set_cursor_hittest(!through).ok();
+            }
+            Request::Drag => {
+                window.drag_window().ok();
+            }
+            Request::Visit(address) => visit(&address),
+            Request::Menus(_) | Request::Close => {}
+            #[cfg(feature = "tray")]
+            Request::Tray(_) | Request::PressTray => {}
+        }
+        window.request_redraw();
+    }
+}
+
+impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.main.open.is_some() {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        portal::listen(self.proxy.clone());
+        self.open(event_loop, MAIN);
+        if std::env::var_os(PROFILE).is_some() {
+            profile::start();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(window) = self.main.open.as_ref().map(|open| open.window.clone()) {
+            self.listen_on_wayland(&window);
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if !self.main.settings.menus.is_empty() || cfg!(target_os = "macos") {
+            self.hear_menus();
+            let menus = std::mem::take(&mut self.main.settings.menus);
+            self.bar =
+                self.main.open.as_ref().map(|open| Bar::show(&menus, &self.main.settings.menu_words, &open.window));
+        }
+        self.started = Instant::now();
+        #[cfg(feature = "tray")]
+        {
+            let look = self.main.settings.tray.take();
+            self.set_tray(look);
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
+        match wake {
+            Wake::Access(event) => self.asked(event.window_id, event.window_event),
+            Wake::Look => {}
+            #[cfg(target_arch = "wasm32")]
+            Wake::Pasted => self.paste(),
+            #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
+            Wake::Preferences => self.see_preferences(MAIN),
+            #[cfg(target_arch = "wasm32")]
+            Wake::LetGo => {
+                self.handle(MAIN, Event::LetGo);
+            }
+            #[cfg(target_arch = "wasm32")]
+            Wake::Announce => {
+                if let Some(Open { access: Some(access), .. }) = &mut self.main.open {
+                    access.adapter.due();
+                }
+                self.main.announce();
+            }
+            #[cfg(target_arch = "wasm32")]
+            Wake::Resized => {
+                self.main.keep_typing_in_view = true;
+                self.main.redraw();
+            }
+            #[cfg(target_arch = "wasm32")]
+            Wake::Typed => self.typed_in_page(),
+            #[cfg(target_arch = "wasm32")]
+            Wake::Composing(letters) => drop(self.handle(MAIN, Event::Compose(letters))),
+            #[cfg(feature = "tray")]
+            Wake::TrayPressed(place) => self.tell_tray(TrayEvent::Pressed(place)),
+            #[cfg(feature = "tray")]
+            Wake::Do(Request::Tray(look)) => self.set_tray(look),
+            #[cfg(feature = "tray")]
+            Wake::Do(Request::PressTray) => self.pressing = true,
+            #[cfg(any(target_os = "macos", windows, feature = "tray"))]
+            Wake::Chosen(chosen) => self.chosen(event_loop, chosen),
+            #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+            Wake::Carried(carried) => self.carry(carried),
+            Wake::Do(Request::Close) => event_loop.exit(),
+            #[cfg(any(target_os = "macos", windows))]
+            Wake::Do(Request::Menus(menus)) => {
+                self.hear_menus();
+                let Some(open) = &self.main.open else { return };
+                if let Some(bar) = self.bar.take() {
+                    bar.hide(&open.window);
+                }
+                self.bar = Some(Bar::show(&menus, &self.main.settings.menu_words, &open.window));
+            }
+            Wake::Do(request) => self.change(MAIN, request),
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(at) = self.find(id) else { return };
+        let pane = self.pane(at);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(Open { window, access: Some(access), .. }) = &mut pane.open {
+            access.adapter.process_event(window, &event);
+        }
+        let scale = pane.scale();
+        if at == MAIN
+            && let Some(input) = raw_input(&event, self.main.pointer, scale)
+            && let Some(raw) = &mut self.raw
+            && raw(&mut self.main.ui, &input)
+        {
+            if let RawInput::Pointer { position } = input {
+                self.main.pointer = position;
+            }
+            return;
+        }
+        let pane = self.pane(at);
+        let pointer = pane.pointer;
+        let pen = pen_pressure();
+        let mouse = (PointerId::MOUSE, if pen.is_some() { PointerKind::Pen } else { PointerKind::Mouse });
+        match event {
+            WindowEvent::CloseRequested => self.close_asked(event_loop, at),
+            WindowEvent::HoveredFile(_) if pane.carrying.is_none() => {
+                let position = pane.pointed_at();
+                self.carried_to(at, position);
+            }
+            WindowEvent::HoveredFileCancelled => self.carried_away(at),
+            WindowEvent::DroppedFile(path) => {
+                if pane.dropped.is_empty() {
+                    pane.carrying = Some(pane.pointed_at());
+                }
+                pane.dropped.push(File::at(path));
+            }
+            WindowEvent::ThemeChanged(_) => self.see_preferences(at),
+            WindowEvent::Focused(focused) => {
+                pane.focused = focused;
+                self.see_preferences(at);
+                // In a page it also moves between the canvas and its fields.
+                if !focused && cfg!(not(target_arch = "wasm32")) {
+                    self.handle(at, Event::LetGo);
+                }
+            }
+            // Changing a canvas's size clears it, so it's drawn again before the page next shows it.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::Resized(_) => {
+                pane.resizing = true;
+                self.frame(event_loop, at);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::Resized(size) => {
+                if let Some(open) = &mut pane.open {
+                    if let Screen::Gpu { surface, config, renderer } = &mut open.screen
+                        && size.width > 0
+                        && size.height > 0
+                    {
+                        let longest = renderer.device().limits().max_texture_dimension_2d;
+                        (config.width, config.height) = (size.width.min(longest), size.height.min(longest));
+                        surface.configure(renderer.device(), config);
+                    }
+                    open.window.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => pane.redraw(),
+            WindowEvent::RedrawRequested => self.frame(event_loop, at),
+            WindowEvent::CursorMoved { position, .. } => {
+                let position = Point::new(position.x as f32 / scale, position.y as f32 / scale);
+                (pane.pointer, pane.cursorless) = (position, false);
+                self.pressed_by(at, mouse.0, pen);
+                self.handle(at, Event::PointerMove { pointer: mouse.0, position, kind: mouse.1 });
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.handle(at, Event::PointerLeave);
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                self.pressed_by(at, mouse.0, pen);
+                self.handle(
+                    at,
+                    match state {
+                        ElementState::Pressed => {
+                            Event::PointerDown { pointer: mouse.0, position: pointer, kind: mouse.1 }
+                        }
+                        ElementState::Released => Event::PointerUp { pointer: mouse.0, position: pointer },
+                    },
+                );
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let down = state == ElementState::Pressed;
+                let button = other_button(button);
+                self.handle(at, Event::Button { button, down, position: pointer, kind: mouse.1 });
+                if down && button == PointerButton::Secondary {
+                    self.handle(at, Event::Secondary { position: pointer });
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let delta = wheel(&delta, scale, pane.settings.wheel_step);
+                self.handle(at, Event::Scroll { position: pointer, delta });
+            }
+            WindowEvent::Touch(touch) => {
+                let pointer = PointerId(touch.id + 1);
+                let position = Point::new(touch.location.x as f32 / scale, touch.location.y as f32 / scale);
+                pane.cursorless = true;
+                self.pressed_by(at, pointer, touch.force.map(|force| force.normalized() as f32));
+                self.handle(
+                    at,
+                    match touch.phase {
+                        TouchPhase::Started => Event::PointerDown { pointer, position, kind: PointerKind::Touch },
+                        TouchPhase::Moved => Event::PointerMove { pointer, position, kind: PointerKind::Touch },
+                        TouchPhase::Ended => Event::PointerUp { pointer, position },
+                        TouchPhase::Cancelled => Event::PointerCancel { pointer },
+                    },
+                );
+                #[cfg(target_arch = "wasm32")]
+                if touch.phase == TouchPhase::Ended
+                    && let Some(field) = self.pane(at).ui.typing().filter(|field| field.area.contains(position))
+                {
+                    follow(Some(field), true);
+                }
+            }
+            WindowEvent::ModifiersChanged(held) => {
+                let state = held.state();
+                pane.modifiers = Modifiers {
+                    shift: state.shift_key(),
+                    control: state.control_key(),
+                    alt: state.alt_key(),
+                    meta: state.super_key(),
+                };
+                let modifiers = pane.modifiers;
+                self.handle(at, Event::Modifiers(modifiers));
+            }
+            WindowEvent::Ime(Ime::Preedit(composing, _)) => {
+                self.handle(at, Event::Compose(composing));
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                self.handle(at, Event::Compose(String::new()));
+                self.handle(at, Event::Text(text));
+            }
+            WindowEvent::Ime(Ime::Disabled) => {
+                self.handle(at, Event::Compose(String::new()));
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                self.key_changed(at, &event);
+            }
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                // Letters go through the page's field and other keys don't, and they're to be taken in order.
+                self.typed_in_page();
+                self.typed(at, event);
+                follow(self.main.ui.typing(), false);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => self.typed(at, event),
+            _ => {}
+        }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(mut closing) = self.closing.take() {
+            closing(&mut self.main.ui);
+        }
+        // `GUIPUI_PROFILE=<file>` saves where the time of the last few seconds went.
+        if let Some((path, report)) = std::env::var_os(PROFILE).zip(profile::report()) {
+            std::fs::write(path, report.text()).ok();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        leave_clipboard();
+        #[cfg(feature = "tray")]
+        self.tray.take();
+        #[cfg(target_os = "linux")]
+        self.wayland.take();
+        self.windows.panes.clear();
+        self.main.viewports.clear();
+        self.main.open = None;
+        self.graphics = None;
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A controller doesn't wake the window, so it wakes itself to look, less often when none is connected.
+        let now = Instant::now();
+        let since = now.duration_since(self.last_pads).as_secs_f32();
+        self.last_pads = now;
+        self.read_pads(since.min(0.1));
+        let connected = self.in_front() && self.pads.as_ref().is_some_and(Pads::any);
+        let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
+        let blinks = panes.filter(|pane| pane.open.is_some()).filter_map(|pane| pane.ui.blink(since));
+        let pads = self.pads.as_ref().map(|_| if connected { PAD_POLL } else { PAD_WATCH });
+        let mut waits: Vec<Duration> = blinks.map(Duration::from_secs_f32).chain(pads).collect();
+        let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
+        waits.extend(panes.filter_map(|pane| pane.due_in(now)));
+        self.follow_files();
+        let carrying = (0..=self.windows.panes.len()).any(|at| self.pane(at).carrying.is_some());
+        waits.extend(carrying.then_some(CARRY_POLL));
+        waits.extend(self.tick);
+        let next = waits.into_iter().min();
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, |wait| ControlFlow::WaitUntil(now + wait)));
+        if let Some(idle) = &mut self.idle {
+            idle(&mut self.main.ui);
+        }
+        let arrived = self.incoming.as_mut().map(|incoming| incoming(&mut self.main.ui));
+        self.deliver(arrived.unwrap_or_default());
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(bar) = &mut self.bar {
+            bar.items.update(&mut self.main.ui);
+        }
+        #[cfg(feature = "tray")]
+        if let Some(tray) = &mut self.tray {
+            tray.items.update(&mut self.main.ui);
+            let place = tray.place();
+            if self.pressing && (place.is_some() || cfg!(target_os = "linux")) {
+                self.pressing = false;
+                self.tell_tray(TrayEvent::Pressed(place));
+            }
+        }
+        self.arrange(event_loop);
+        for at in 0..=self.windows.panes.len() {
+            self.keep_time(at, now);
+        }
+        for pane in std::iter::once(&mut self.main).chain(&mut self.windows.panes) {
+            let due = pane.due_in(now).is_some_and(|due| due.is_zero());
+            let Some(open) = &pane.open else { continue };
+            // Windows can resize a window without asking for a redraw, as when its display changes.
+            let size = open.window.inner_size();
+            let shown = size.width > 0 && size.height > 0;
+            let resized = shown && pane.inner != (size.width, size.height);
+            if resized || due || (shown && pane.ui.needs_frame()) {
+                open.window.request_redraw();
+                pane.asked_at.get_or_insert(now);
+            }
+        }
+    }
+}

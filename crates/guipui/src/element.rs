@@ -1,0 +1,1844 @@
+use std::fmt;
+use std::ops;
+use std::sync::Arc;
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::access::{Live, Range, Role, Semantics};
+use crate::command::Command;
+use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
+use crate::event::{Direction, Key, KeyChange, PointerButton, PointerEvent, ScrollEvent, Shortcut, Swipe, SwipeWay};
+use crate::file::File;
+use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
+use crate::group::Group;
+use crate::paint::canvas::{Canvas, Painter};
+use crate::paint::image::{ImageId, ImageSource, Svg};
+use crate::paint::shader::Effect;
+use crate::paint::{Blend, Border, Color, Corners, Gradient, Look, Paint, Pose, Shadow, Sides, StatePaint, Transform};
+use crate::platform::Cursor;
+use crate::style::{Align, Float, Justify, Length, Number, Style, TextAlign};
+use crate::text::commands::SeenKey;
+use crate::text::line::TextLine;
+use crate::text::plugin::Plugin;
+use crate::text::rich::{HOLE, RichText, Selected, Spans, TextSpan, TextStyle};
+use crate::tracks::Tracks;
+use crate::ui::layout::Place;
+
+pub type RowBuilder<M> = Arc<dyn Fn(usize) -> Element<M> + Send + Sync>;
+pub type CellBuilder<M> = Arc<dyn Fn(usize, usize) -> Element<M> + Send + Sync>;
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MotionInput {
+    pub age: f32,
+    pub time: f32,
+    pub focused: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+    /// From the element's corner, before anything moves it, and wherever in the window it is.
+    pub pointer: Option<Point>,
+    /// The last press anywhere in the window, from the same corner, and its `time`.
+    pub pressed_at: Option<(Point, f32)>,
+    /// The person asked their system for less movement. A motion that comes to rest by its `age` is shown at rest
+    /// already. Hold anything else still.
+    pub less_motion: bool,
+}
+
+#[derive(Clone)]
+pub enum Shading {
+    Still(Box<Effect>),
+    By(Arc<dyn Fn(&MotionInput) -> Effect + Send + Sync>),
+}
+
+impl PartialEq for Shading {
+    fn eq(&self, other: &Shading) -> bool {
+        match (self, other) {
+            (Shading::Still(one), Shading::Still(other)) => one == other,
+            _ => false,
+        }
+    }
+}
+
+pub type Motion = Arc<dyn Fn(&MotionInput) -> Pose + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Truncate {
+    #[default]
+    None,
+    End,
+    Middle,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextContent {
+    pub text: Arc<str>,
+    pub size: f32,
+    pub font: Option<Arc<str>>,
+    pub weight: u16,
+    pub align: TextAlign,
+    pub truncate: Truncate,
+    pub spans: Option<Spans>,
+}
+
+impl TextContent {
+    pub fn new(text: impl Into<Arc<str>>) -> TextContent {
+        TextContent {
+            text: text.into(),
+            size: 16.0,
+            font: None,
+            weight: 400,
+            align: TextAlign::Start,
+            truncate: Truncate::None,
+            spans: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Code {
+    pub indent: Arc<str>,
+    pub comment: Option<Arc<str>>,
+}
+
+impl Default for Code {
+    fn default() -> Code {
+        Code { indent: "    ".into(), comment: Some("//".into()) }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct InputContent {
+    pub text: TextContent,
+    pub placeholder: Option<Arc<str>>,
+    pub masked: bool,
+    pub multiline: bool,
+    pub group: Option<Arc<str>>,
+    pub code: Option<Code>,
+    /// Its styles are edited along with its text.
+    pub rich: bool,
+}
+
+impl fmt::Debug for InputContent {
+    fn fmt(&self, words: &mut fmt::Formatter) -> fmt::Result {
+        let text: &dyn fmt::Debug = if self.masked { &"(masked)" } else { &self.text };
+        let mut shown = words.debug_struct("InputContent");
+        shown.field("text", text).field("placeholder", &self.placeholder).field("masked", &self.masked);
+        shown.field("multiline", &self.multiline).field("group", &self.group).field("code", &self.code);
+        shown.field("rich", &self.rich).finish()
+    }
+}
+
+/// What an element of your own has being typed in it, for the keyboard, an input method and a screen reader to know of.
+/// It hears what's typed with `on_text`, `on_key` and `on_compose`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextEntry {
+    pub text: Arc<str>,
+    pub anchor: usize,
+    pub caret: usize,
+    pub multiline: bool,
+    /// Where the caret is, from the element's corner.
+    pub caret_area: Rect,
+    /// Where each line is, from the corner of `lines_area`, which is from the element's. A screen reader needs these to
+    /// follow along.
+    pub lines: Arc<[TextLine]>,
+    pub lines_area: Rect,
+}
+
+/// Text a phone's keyboard or an input method changed in a `TextEntry`, and what it selected after.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Replaced {
+    pub part: ops::Range<usize>,
+    pub with: String,
+    pub anchor: usize,
+    pub caret: usize,
+}
+
+const LINK_LIT: Color = Color::srgb(0.5, 0.5, 0.5).with_alpha(0.25);
+const LINK_RADIUS: f32 = 3.0;
+
+pub(crate) const MASK: char = '•';
+
+impl InputContent {
+    pub fn is_empty(&self) -> bool {
+        self.text.text.is_empty()
+    }
+
+    pub fn shown(&self) -> TextContent {
+        let text: Arc<str> = match (&self.placeholder, self.masked) {
+            (Some(placeholder), _) if self.is_empty() => placeholder.clone(),
+            (_, true) => self.text.text.graphemes(true).map(|_| MASK).collect::<String>().into(),
+            (_, false) => self.text.text.clone(),
+        };
+        let spans = self.text.spans.clone().filter(|_| !self.masked && !self.is_empty());
+        TextContent { text, spans, ..self.text.clone() }
+    }
+
+    pub fn shown_index(&self, index: usize) -> usize {
+        match self.masked {
+            true => self.text.text[..index].graphemes(true).count() * MASK.len_utf8(),
+            false => index,
+        }
+    }
+
+    pub fn text_index(&self, index: usize) -> usize {
+        match self.masked {
+            true => {
+                let ends = self.text.text.grapheme_indices(true).map(|(start, _)| start);
+                ends.chain([self.text.text.len()]).nth(index / MASK.len_utf8()).unwrap_or(self.text.text.len())
+            }
+            false => index.min(self.text.text.len()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum Kind<M> {
+    Line {
+        axis: Axis,
+    },
+    Wrap {
+        axis: Axis,
+    },
+    Tiles {
+        min: f32,
+    },
+    Stack,
+    Scroll {
+        axis: Axis,
+    },
+    List {
+        axis: Axis,
+        count: usize,
+        extent: f32,
+        build: RowBuilder<M>,
+    },
+    Grid {
+        rows: Tracks,
+        columns: Tracks,
+        pinned_rows: usize,
+        pinned_columns: usize,
+        build: CellBuilder<M>,
+    },
+    Text(TextContent),
+    /// Lies over some of the text it's in, as a link does.
+    Part(ops::Range<usize>),
+    Input(InputContent),
+    Image(ImageSource),
+    Component(Arc<dyn Render<M>>),
+    Hole,
+}
+
+#[derive(Clone)]
+pub struct Handlers<M> {
+    pub(crate) press: Option<Action<M>>,
+    pub(crate) nav: Option<Steered<M>>,
+    pub(crate) text: Option<Changed<M>>,
+    pub(crate) key: Option<Pressed<M>>,
+    pub(crate) back: Option<Action<M>>,
+    pub(crate) appear: Option<(f32, Action<M>)>,
+    pub(crate) rest: Option<Action<M>>,
+    pub(crate) placed: Option<Arc<dyn Fn(Rect) -> Action<M> + Send + Sync>>,
+    pub(crate) hover: Option<Toggled<M>>,
+    pub(crate) focus: Option<Toggled<M>>,
+    pub(crate) files_over: Option<Toggled<M>>,
+    pub(crate) drop: Option<Received<M>>,
+    pub(crate) pointer: Option<Followed<M>>,
+    pub(crate) track: Option<Followed<M>>,
+    pub(crate) buttons: Vec<(PointerButton, Followed<M>)>,
+    pub(crate) double: Option<Action<M>>,
+    pub(crate) key_change: Option<KeyChanged<M>>,
+    pub(crate) carry: Option<Carries>,
+    pub(crate) scroll: Option<Scrolled<M>>,
+    pub(crate) swipes: Vec<Swiper<M>>,
+    pub(crate) shortcuts: Vec<(Shortcut, Action<M>)>,
+    pub(crate) change: Option<Changed<M>>,
+    pub(crate) submit: Option<Action<M>>,
+    pub(crate) dismiss: Option<Action<M>>,
+    pub(crate) context: Option<Located<M>>,
+    pub(crate) adjust: Option<Adjusted<M>>,
+    pub(crate) actions: Vec<NamedAction<M>>,
+    pub(crate) commands: Vec<Command<M>>,
+    pub(crate) shortcut: Option<Arc<dyn Fn(Shortcut) -> Action<M> + Send + Sync>>,
+    pub(crate) keys: Option<KeysSeen<M>>,
+    pub(crate) plugins: Vec<Plugin>,
+    pub(crate) link: Option<Changed<M>>,
+    pub(crate) rich: Option<Told<RichText, M>>,
+    pub(crate) selected: Option<Told<Selected, M>>,
+    pub(crate) compose: Option<Changed<M>>,
+    pub(crate) replaced: Option<Told<Replaced, M>>,
+}
+
+#[derive(Clone)]
+pub struct NamedAction<M> {
+    pub name: Arc<str>,
+    pub description: Arc<str>,
+    pub action: Action<M>,
+}
+
+pub type Adjusted<M> = Arc<dyn Fn(f32) -> Action<M> + Send + Sync>;
+
+pub type Located<M> = Arc<dyn Fn(Point) -> Action<M> + Send + Sync>;
+
+pub type Pressed<M> = Arc<dyn Fn(Key) -> Option<Action<M>> + Send + Sync>;
+pub type Steered<M> = Arc<dyn Fn(Direction) -> Option<Action<M>> + Send + Sync>;
+
+pub type KeysSeen<M> = Arc<dyn Fn(&SeenKey) -> Action<M> + Send + Sync>;
+
+pub type Told<What, M> = Arc<dyn Fn(&What) -> Action<M> + Send + Sync>;
+
+pub type Changed<M> = Arc<dyn Fn(&str) -> Action<M> + Send + Sync>;
+
+pub type Followed<M> = Arc<dyn Fn(&PointerEvent) -> Action<M> + Send + Sync>;
+
+pub type KeyChanged<M> = Arc<dyn Fn(&KeyChange) -> Action<M> + Send + Sync>;
+
+pub type Carries = Arc<dyn Fn() -> Vec<File> + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct Swiper<M> {
+    pub(crate) way: SwipeWay,
+    /// Only from this near to that side.
+    pub(crate) from: Option<(Edge, f32)>,
+    pub(crate) follow: Swiped<M>,
+}
+
+pub type Swiped<M> = Arc<dyn Fn(&Swipe) -> Action<M> + Send + Sync>;
+
+pub type Scrolled<M> = Arc<dyn Fn(&ScrollEvent) -> Action<M> + Send + Sync>;
+
+pub type Received<M> = Arc<dyn Fn(&[File]) -> Action<M> + Send + Sync>;
+
+pub type Toggled<M> = Arc<dyn Fn(bool) -> Action<M> + Send + Sync>;
+
+impl<M: Clone> Handlers<M> {
+    fn over(&self, inner: &Handlers<M>) -> Handlers<M> {
+        Handlers {
+            press: self.press.clone().or_else(|| inner.press.clone()),
+            nav: self.nav.clone().or_else(|| inner.nav.clone()),
+            text: self.text.clone().or_else(|| inner.text.clone()),
+            key: self.key.clone().or_else(|| inner.key.clone()),
+            back: self.back.clone().or_else(|| inner.back.clone()),
+            appear: self.appear.clone().or_else(|| inner.appear.clone()),
+            rest: self.rest.clone().or_else(|| inner.rest.clone()),
+            placed: self.placed.clone().or_else(|| inner.placed.clone()),
+            hover: self.hover.clone().or_else(|| inner.hover.clone()),
+            focus: self.focus.clone().or_else(|| inner.focus.clone()),
+            files_over: self.files_over.clone().or_else(|| inner.files_over.clone()),
+            drop: self.drop.clone().or_else(|| inner.drop.clone()),
+            pointer: self.pointer.clone().or_else(|| inner.pointer.clone()),
+            track: self.track.clone().or_else(|| inner.track.clone()),
+            double: self.double.clone().or_else(|| inner.double.clone()),
+            key_change: self.key_change.clone().or_else(|| inner.key_change.clone()),
+            carry: self.carry.clone().or_else(|| inner.carry.clone()),
+            scroll: self.scroll.clone().or_else(|| inner.scroll.clone()),
+            change: self.change.clone().or_else(|| inner.change.clone()),
+            submit: self.submit.clone().or_else(|| inner.submit.clone()),
+            dismiss: self.dismiss.clone().or_else(|| inner.dismiss.clone()),
+            context: self.context.clone().or_else(|| inner.context.clone()),
+            adjust: self.adjust.clone().or_else(|| inner.adjust.clone()),
+            shortcut: self.shortcut.clone().or_else(|| inner.shortcut.clone()),
+            keys: self.keys.clone().or_else(|| inner.keys.clone()),
+            link: self.link.clone().or_else(|| inner.link.clone()),
+            rich: self.rich.clone().or_else(|| inner.rich.clone()),
+            selected: self.selected.clone().or_else(|| inner.selected.clone()),
+            compose: self.compose.clone().or_else(|| inner.compose.clone()),
+            replaced: self.replaced.clone().or_else(|| inner.replaced.clone()),
+            buttons: self.buttons.iter().chain(&inner.buttons).cloned().collect(),
+            swipes: self.swipes.iter().chain(&inner.swipes).cloned().collect(),
+            shortcuts: self.shortcuts.iter().chain(&inner.shortcuts).cloned().collect(),
+            actions: self.actions.iter().chain(&inner.actions).cloned().collect(),
+            commands: self.commands.iter().chain(&inner.commands).cloned().collect(),
+            plugins: self.plugins.iter().chain(&inner.plugins).cloned().collect(),
+        }
+    }
+}
+
+impl<M> Default for Handlers<M> {
+    fn default() -> Handlers<M> {
+        Handlers {
+            press: None,
+            nav: None,
+            text: None,
+            key: None,
+            back: None,
+            appear: None,
+            rest: None,
+            placed: None,
+            hover: None,
+            focus: None,
+            files_over: None,
+            drop: None,
+            pointer: None,
+            track: None,
+            buttons: Vec::new(),
+            swipes: Vec::new(),
+            double: None,
+            key_change: None,
+            carry: None,
+            scroll: None,
+            shortcuts: Vec::new(),
+            change: None,
+            submit: None,
+            dismiss: None,
+            context: None,
+            adjust: None,
+            actions: Vec::new(),
+            commands: Vec::new(),
+            shortcut: None,
+            keys: None,
+            plugins: Vec::new(),
+            link: None,
+            rich: None,
+            selected: None,
+            compose: None,
+            replaced: None,
+        }
+    }
+}
+
+/// A part of an interface, as plain data. `M` is the application's message, which its handlers give back.
+///
+/// Make one with [`column()`], [`row`], [`text`], [`input`], [`list`] and the rest here, or a ready-made control from
+/// `guipui-widgets`, then add to it with these methods.
+#[derive(Clone)]
+pub struct Element<M> {
+    pub(crate) kind: Kind<M>,
+    pub(crate) style: Style,
+    pub(crate) paint: Paint,
+    pub(crate) states: Option<Box<StatePaint>>,
+    pub(crate) key: Option<String>,
+    pub(crate) children: Vec<Element<M>>,
+    pub(crate) handlers: Option<Box<Handlers<M>>>,
+    pub(crate) focusable: bool,
+    pub(crate) blocks_pointer: bool,
+    pub(crate) motion: Option<Motion>,
+    pub(crate) transform: Option<Transform>,
+    pub(crate) group: Option<Group>,
+    pub(crate) clips: bool,
+    pub(crate) cursor: Option<Cursor>,
+    pub(crate) semantics: Option<Box<Semantics>>,
+    pub(crate) hint: Option<Arc<str>>,
+    pub(crate) selectable: bool,
+    pub(crate) bare: bool,
+    pub(crate) culls: bool,
+    pub(crate) transition: Option<f32>,
+    pub(crate) focus_scope: bool,
+    pub(crate) autofocus: bool,
+    pub(crate) place: Option<Place>,
+    pub(crate) effect: Option<Shading>,
+    pub(crate) entry: Option<Box<TextEntry>>,
+    pub(crate) provides: Vec<Provided>,
+}
+
+/// Its children one under another. A plain box is one of these too.
+pub fn column<M>() -> Element<M> {
+    Element::from_kind(Kind::Line { axis: Axis::Vertical })
+}
+
+/// Its children side by side.
+pub fn row<M>() -> Element<M> {
+    Element::from_kind(Kind::Line { axis: Axis::Horizontal })
+}
+
+/// Side by side, starting another line when there's no more room.
+pub fn wrap<M>() -> Element<M> {
+    Element::from_kind(Kind::Wrap { axis: Axis::Horizontal })
+}
+
+/// Equal columns, as many as fit at `min` wide or more.
+pub fn tiles<M>(min: impl Number) -> Element<M> {
+    Element::from_kind(Kind::Tiles { min: min.to_f32() })
+}
+
+/// Its children on top of each other, the last in front.
+pub fn stack<M>() -> Element<M> {
+    Element::from_kind(Kind::Stack)
+}
+
+/// A column that scrolls. Everything in it is made, so use `list` for hundreds of rows or more.
+pub fn scroll<M>() -> Element<M> {
+    Element::from_kind(Kind::Scroll { axis: Axis::Vertical })
+}
+
+/// A row that scrolls.
+pub fn hscroll<M>() -> Element<M> {
+    Element::from_kind(Kind::Scroll { axis: Axis::Horizontal })
+}
+
+/// Any number of rows that are all `extent` tall, of which only those near the view are made. `build` is given the place
+/// of each, and is called again as it's scrolled near.
+pub fn list<M>(
+    count: usize,
+    extent: impl Number,
+    build: impl Fn(usize) -> Element<M> + Send + Sync + 'static,
+) -> Element<M> {
+    Element::from_kind(Kind::List { axis: Axis::Vertical, count, extent: extent.to_f32(), build: Arc::new(build) })
+}
+
+/// Cells that scroll both ways, of which only those near the view are made. `.pin(..)` keeps the first few in place.
+pub fn grid<M>(
+    rows: Tracks,
+    columns: Tracks,
+    cell: impl Fn(usize, usize) -> Element<M> + Send + Sync + 'static,
+) -> Element<M> {
+    Element::from_kind(Kind::Grid { rows, columns, pinned_rows: 0, pinned_columns: 0, build: Arc::new(cell) })
+}
+
+/// Words that wrap to the room they have. `.truncate()` keeps them to a line. `rich` is for several styles.
+pub fn text<M>(text: impl Into<String>) -> Element<M> {
+    Element::from_kind(Kind::Text(TextContent::new(text.into())))
+}
+
+/// Text whose parts look different from each other.
+pub fn rich<M>(text: impl Into<RichText>) -> Element<M> {
+    let rich = text.into();
+    let spans = Spans::from(rich.spans());
+    Element::from_kind(Kind::Text(TextContent { spans: Some(spans), ..TextContent::new(rich.text()) }))
+}
+
+/// A field to type in. It changes nothing itself: `on_change` offers the new text, and the application gives it back as
+/// the next `value`.
+pub fn input<M>(value: impl Into<String>) -> Element<M> {
+    let text = TextContent::new(value.into());
+    let content =
+        InputContent { text, placeholder: None, masked: false, multiline: false, group: None, code: None, rich: false };
+    let mut element = Element::from_kind(Kind::Input(content));
+    element.focusable = true;
+    element.clips = true;
+    element
+}
+
+/// A field of text with styles in it. `on_rich_change` is told what it would become after each edit.
+pub fn rich_input<M>(words: &RichText) -> Element<M> {
+    let mut element = input(words.text()).multiline().spans(words.spans());
+    if let Kind::Input(content) = &mut element.kind {
+        content.rich = true;
+    }
+    element
+}
+
+/// A drawing, at its own size unless it's given another.
+pub fn svg<M>(svg: Arc<Svg>) -> Element<M> {
+    Element::from_kind(Kind::Image(ImageSource::Svg(svg)))
+}
+
+/// A picture the host was given by this id.
+pub fn image<M>(id: ImageId, size: Size) -> Element<M> {
+    Element::from_kind(Kind::Image(ImageSource::Texture { id, size }))
+}
+
+/// Room for something the application draws there itself on the GPU.
+pub fn viewport<M>(id: ImageId) -> Element<M> {
+    image(id, Size::ZERO).size(Length::Fill(1.0), Length::Fill(1.0))
+}
+
+/// A picture the application draws into itself.
+pub fn canvas<M>(canvas: &Canvas) -> Element<M> {
+    Element::from_kind(Kind::Image(ImageSource::Canvas { canvas: canvas.clone(), revision: canvas.revision() }))
+}
+
+/// `paint` can't capture anything, so whatever the picture shows must come through `deps`.
+#[track_caller]
+pub fn painted<M, Deps: PartialEq + Send + Sync + 'static>(deps: Deps, paint: fn(&mut Painter, &Deps)) -> Element<M> {
+    canvas(&Canvas::painted(deps, paint))
+}
+
+/// A picture the host loads from a path.
+pub fn asset<M>(path: impl Into<Arc<str>>, size: Size) -> Element<M> {
+    Element::from_kind(Kind::Image(ImageSource::Asset { path: path.into(), size }))
+}
+
+/// A picture from a path, repeated over whatever room it has.
+pub fn tiled<M>(path: impl Into<Arc<str>>, tile: Size) -> Element<M> {
+    Element::from_kind(Kind::Image(ImageSource::Tiled { path: path.into(), tile }))
+}
+
+/// Takes up the room left over, which pushes what's after it to the end.
+pub fn spacer<M>() -> Element<M> {
+    column().expand(1)
+}
+
+impl<M> Element<M> {
+    pub fn from_kind(kind: Kind<M>) -> Element<M> {
+        Element {
+            kind,
+            style: Style::default(),
+            paint: Paint::default(),
+            states: None,
+            key: None,
+            children: Vec::new(),
+            handlers: None,
+            focusable: false,
+            blocks_pointer: false,
+            motion: None,
+            transform: None,
+            group: None,
+            clips: false,
+            cursor: None,
+            semantics: None,
+            hint: None,
+            selectable: false,
+            bare: false,
+            culls: false,
+            transition: None,
+            focus_scope: false,
+            autofocus: false,
+            place: None,
+            effect: None,
+            entry: None,
+            provides: Vec::new(),
+        }
+    }
+
+    fn handlers_mut(&mut self) -> &mut Handlers<M> {
+        self.handlers.get_or_insert_with(Default::default)
+    }
+
+    fn states_mut(&mut self) -> &mut StatePaint {
+        self.states.get_or_insert_with(Default::default)
+    }
+
+    /// Focus, scrolling and what components remember follow a key wherever it moves, and tests find elements by it. Give one
+    /// to whatever repeats or moves, and use each once in a component or list.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    /// Another element, words, or an `Option` or `Vec` of elements. An absent one still holds its place.
+    pub fn child(mut self, child: impl IntoChildren<M>) -> Self {
+        if !matches!(self.kind, Kind::Text(_)) {
+            child.add_to(&mut self.children);
+            return self;
+        }
+        let mut added = Vec::new();
+        child.add_to(&mut added);
+        self.children(added)
+    }
+
+    /// Text takes them in among its words. Those that are only words themselves join it, and keep what's particular
+    /// about how they look.
+    pub fn children(mut self, children: impl IntoIterator<Item = Element<M>>) -> Self {
+        let Kind::Text(content) = &mut self.kind else {
+            self.children.extend(children);
+            return self;
+        };
+        let mut words = content.text.to_string();
+        let mut spans = content.spans.as_ref().map_or_else(Vec::new, |spans| spans.to_vec());
+        for child in children {
+            let start = words.len();
+            if let Some(joining) = child.only_words() {
+                words.push_str(&joining.text);
+                spans.push(TextSpan::new(start..words.len(), child.words_style(joining)));
+                let own = joining.spans.iter().flat_map(|spans| spans.iter());
+                spans.extend(own.map(|TextSpan { part, style }| {
+                    TextSpan::new(start + part.start..start + part.end, style.clone())
+                }));
+                continue;
+            }
+            if !matches!(child.kind, Kind::Hole) {
+                words.push(HOLE);
+                let room = TextStyle { room: Some(Size::ZERO), ..TextStyle::default() };
+                spans.push(TextSpan::new(start..words.len(), room));
+            }
+            self.children.push(child);
+        }
+        content.text = words.into();
+        content.spans = (!spans.is_empty()).then(|| spans.into());
+        self
+    }
+
+    fn only_words(&self) -> Option<&TextContent> {
+        let Kind::Text(content) = &self.kind else { return None };
+        let plain = Paint { color: self.paint.color, ..Paint::default() };
+        let only = self.paint == plain
+            && content.align == TextAlign::Start
+            && content.truncate == Truncate::None
+            && self.children.is_empty()
+            && self.key.is_none()
+            && self.semantics.is_none()
+            && self.is_bare_of_all_but_paint();
+        only.then_some(content)
+    }
+
+    fn is_bare_of_all_but_paint(&self) -> bool {
+        self.style == Style::default()
+            && self.provides.is_empty()
+            && !(self.focusable || self.blocks_pointer || self.clips || self.selectable || self.bare)
+            && !(self.culls || self.focus_scope || self.autofocus)
+            && self.states.is_none()
+            && self.handlers.is_none()
+            && self.motion.is_none()
+            && self.transform.is_none()
+            && self.group.is_none()
+            && self.cursor.is_none()
+            && self.hint.is_none()
+            && self.transition.is_none()
+            && self.place.is_none()
+            && self.effect.is_none()
+            && self.entry.is_none()
+    }
+
+    /// What was asked of a component from outside, for what it renders to have. None when that's only a name.
+    pub(crate) fn asked(&self) -> Option<Arc<Element<M>>>
+    where
+        M: Clone,
+    {
+        if self.paint == Paint::default() && self.is_bare_of_all_but_paint() {
+            return None;
+        }
+        let children = Vec::new();
+        Some(Arc::new(Element { kind: Kind::Hole, key: None, semantics: None, children, ..self.clone() }))
+    }
+
+    /// As though the calls on `outer` had been made on this one, after its own.
+    pub(crate) fn within(self, outer: &Element<M>) -> Element<M>
+    where
+        M: Clone,
+    {
+        let outer = outer.clone();
+        let handlers = match (outer.handlers, self.handlers) {
+            (Some(outer), Some(inner)) => Some(Box::new(outer.over(&inner))),
+            (outer, inner) => outer.or(inner),
+        };
+        let states = match (outer.states, self.states) {
+            (Some(outer), Some(inner)) => Some(Box::new(outer.over(&inner))),
+            (outer, inner) => outer.or(inner),
+        };
+        Element {
+            kind: self.kind,
+            key: self.key,
+            children: self.children,
+            semantics: self.semantics,
+            style: outer.style.over(&self.style),
+            paint: outer.paint.over(&self.paint),
+            states,
+            handlers,
+            focusable: outer.focusable || self.focusable,
+            blocks_pointer: outer.blocks_pointer || self.blocks_pointer,
+            motion: outer.motion.or(self.motion),
+            transform: outer.transform.or(self.transform),
+            group: outer.group.or(self.group),
+            clips: outer.clips || self.clips,
+            cursor: outer.cursor.or(self.cursor),
+            hint: outer.hint.or(self.hint),
+            selectable: outer.selectable || self.selectable,
+            bare: outer.bare || self.bare,
+            culls: outer.culls || self.culls,
+            transition: outer.transition.or(self.transition),
+            focus_scope: outer.focus_scope || self.focus_scope,
+            autofocus: outer.autofocus || self.autofocus,
+            place: outer.place.or(self.place),
+            effect: outer.effect.or(self.effect),
+            entry: outer.entry.or(self.entry),
+            provides: outer.provides.into_iter().chain(self.provides).collect(),
+        }
+    }
+
+    fn words_style(&self, content: &TextContent) -> TextStyle {
+        let usual = TextContent::new("");
+        TextStyle {
+            color: self.paint.color,
+            weight: Some(content.weight).filter(|weight| *weight != usual.weight),
+            size: Some(content.size).filter(|size| *size != usual.size),
+            font: content.font.clone(),
+            ..TextStyle::default()
+        }
+    }
+
+    pub(crate) fn link(part: ops::Range<usize>, words: &str, press: Action<M>) -> Element<M> {
+        let lit = |paint: Paint| Paint { background: Some(LINK_LIT), radius: LINK_RADIUS, ..paint };
+        let mut link = Element::from_kind(Kind::Part(part)).focusable(true).cursor(Cursor::Pointer).role(Role::Link);
+        link.handlers_mut().press = Some(press);
+        link.label(words.replace(HOLE, "").trim()).hovered(lit).focused(lit)
+    }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.style.width = width.into();
+        self
+    }
+
+    pub fn height(mut self, height: impl Into<Length>) -> Self {
+        self.style.height = height.into();
+        self
+    }
+
+    pub fn size(self, width: impl Into<Length>, height: impl Into<Length>) -> Self {
+        self.width(width).height(height)
+    }
+
+    pub fn min_width(mut self, width: impl Into<Length>) -> Self {
+        self.style.min_width = Some(width.into());
+        self
+    }
+
+    pub fn max_width(mut self, width: impl Into<Length>) -> Self {
+        self.style.max_width = Some(width.into());
+        self
+    }
+
+    pub fn min_height(mut self, height: impl Into<Length>) -> Self {
+        self.style.min_height = Some(height.into());
+        self
+    }
+
+    pub fn max_height(mut self, height: impl Into<Length>) -> Self {
+        self.style.max_height = Some(height.into());
+        self
+    }
+
+    /// Takes all the room its parent has.
+    pub fn fill(self) -> Self {
+        self.width(Length::Fill(1.0)).height(Length::Fill(1.0))
+    }
+
+    /// Changes it only if something's so, without breaking off to an `if`.
+    pub fn when(self, so: bool, change: impl FnOnce(Self) -> Self) -> Self {
+        if so { change(self) } else { self }
+    }
+
+    /// Its share of the room left over along its parent's line.
+    pub fn expand(mut self, weight: impl Number) -> Self {
+        self.style.expand = weight.to_f32();
+        self
+    }
+
+    pub fn shrink(mut self, weight: impl Number) -> Self {
+        self.style.shrink = weight.to_f32();
+        self
+    }
+
+    /// The same all round from one number, or across and then down from two.
+    pub fn padding(mut self, padding: impl Into<Insets>) -> Self {
+        self.style.padding = padding.into();
+        self
+    }
+
+    pub fn pad(self, amount: impl Number) -> Self {
+        self.padding(Insets::all(amount.to_f32()))
+    }
+
+    pub fn pad_xy(self, horizontal: impl Number, vertical: impl Number) -> Self {
+        self.padding(Insets::symmetric(horizontal.to_f32(), vertical.to_f32()))
+    }
+
+    pub fn margin(mut self, margin: impl Into<Insets>) -> Self {
+        self.style.margin = margin.into();
+        self
+    }
+
+    pub fn gap(mut self, gap: impl Number) -> Self {
+        self.style.gap = gap.to_f32();
+        self
+    }
+
+    pub fn justify(mut self, justify: Justify) -> Self {
+        self.style.justify = justify;
+        self
+    }
+
+    pub fn align(mut self, align: Align) -> Self {
+        self.style.align = align;
+        self
+    }
+
+    pub fn align_x(mut self, align: Align) -> Self {
+        self.style.align_x = Some(align);
+        self
+    }
+
+    pub fn align_y(mut self, align: Align) -> Self {
+        self.style.align_y = Some(align);
+        self
+    }
+
+    pub fn center(self) -> Self {
+        self.align_x(Align::Center).align_y(Align::Center)
+    }
+
+    pub fn absolute(mut self) -> Self {
+        self.style.absolute = true;
+        self
+    }
+
+    pub fn on_press<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().press = Some(action.into_action());
+        self.focusable = true;
+        self
+    }
+
+    /// Returning something to do keeps focus where it is.
+    pub fn on_nav<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        nav: impl Fn(Direction) -> Option<Done> + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().nav = Some(Arc::new(move |direction| nav(direction).map(IntoAction::into_action)));
+        self
+    }
+
+    pub fn on_text<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        text: impl Fn(&str) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().text = Some(Arc::new(move |typed| text(typed).into_action()));
+        self.focusable = true;
+        self
+    }
+
+    /// Returning `None` leaves the key for what's around this.
+    pub fn on_key<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        key: impl Fn(Key) -> Option<Done> + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().key = Some(Arc::new(move |pressed| key(pressed).map(IntoAction::into_action)));
+        self
+    }
+
+    /// Takes every key while it has the focus, Tab and Escape too, for choosing a shortcut. Nothing else hears them.
+    pub fn on_shortcut<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        told: impl Fn(Shortcut) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().shortcut = Some(Arc::new(move |pressed| told(pressed).into_action()));
+        self.focusable = true;
+        self
+    }
+
+    /// Told of every key pressed while the focus is within it, or nowhere, and of the command it ran. The key still does
+    /// what it does.
+    pub fn on_keys<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        told: impl Fn(&SeenKey) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().keys = Some(Arc::new(move |seen| told(seen).into_action()));
+        self
+    }
+
+    pub fn plugin(mut self, plugin: Plugin) -> Self {
+        self.handlers_mut().plugins.push(plugin);
+        self
+    }
+
+    pub fn on_back<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().back = Some(action.into_action());
+        self
+    }
+
+    pub fn on_hover<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        change: impl Fn(bool) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().hover = Some(Arc::new(move |over| change(over).into_action()));
+        self
+    }
+
+    pub fn on_focus<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        change: impl Fn(bool) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().focus = Some(Arc::new(move |focused| change(focused).into_action()));
+        self
+    }
+
+    pub fn on_drop<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        receive: impl Fn(&[File]) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().drop = Some(Arc::new(move |files| receive(files).into_action()));
+        self
+    }
+
+    pub fn on_files_over<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        change: impl Fn(bool) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().files_over = Some(Arc::new(move |over| change(over).into_action()));
+        self
+    }
+
+    pub fn on_pointer<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        follow: impl Fn(&PointerEvent) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().pointer = Some(Arc::new(move |event| follow(event).into_action()));
+        self
+    }
+
+    pub fn on_move<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        track: impl Fn(&PointerEvent) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().track = Some(Arc::new(move |event| track(event).into_action()));
+        self
+    }
+
+    /// A press with a button other than the main one, followed as `on_pointer` follows that until it's let go. For the
+    /// secondary one, this takes the place of a menu.
+    pub fn on_button<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        button: PointerButton,
+        follow: impl Fn(&PointerEvent) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().buttons.push((button, Arc::new(move |event| follow(event).into_action())));
+        self
+    }
+
+    /// The second press of two in quick succession. `on_press` hears both. Give an `action` too, as this is hard to find
+    /// and can't be done from a keyboard.
+    pub fn on_double_press<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().double = Some(action.into_action());
+        self
+    }
+
+    /// Each key as it goes down and as it comes up, while the focus is within this or nowhere. It's for holding keys, as
+    /// a game does. `on_key`, `on_text` and `shortcut` are for what keys do, and still hear them.
+    pub fn on_key_change<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        told: impl Fn(&KeyChange) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().key_change = Some(Arc::new(move |change| told(change).into_action()));
+        self
+    }
+
+    /// Files to be dragged from here to another application. Asked for as a drag begins. On macOS and Windows.
+    pub fn drag_files(mut self, files: impl Fn() -> Vec<File> + Send + Sync + 'static) -> Self {
+        self.handlers_mut().carry = Some(Arc::new(files));
+        self
+    }
+
+    /// A finger or a mouse dragged that way from anywhere in this. A finger scrolls instead wherever something nearer to
+    /// it still can that way, and a mouse selects text instead. Give another way to do the same, as this is hard to find
+    /// and can't be done from a keyboard.
+    pub fn on_swipe<Marker, Done: IntoAction<M, Marker>>(
+        self,
+        way: SwipeWay,
+        follow: impl Fn(&Swipe) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.swiper(way, None, Arc::new(move |swipe| follow(swipe).into_action()))
+    }
+
+    /// Dragged inwards from an edge of this, beginning within `reach` of it. What's there can still be pressed.
+    pub fn on_edge_swipe<Marker, Done: IntoAction<M, Marker>>(
+        self,
+        edge: Edge,
+        reach: impl Number,
+        follow: impl Fn(&Swipe) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        let way = match edge {
+            Edge::Left => SwipeWay::Right,
+            Edge::Right => SwipeWay::Left,
+            Edge::Top => SwipeWay::Down,
+            Edge::Bottom => SwipeWay::Up,
+        };
+        self.swiper(way, Some((edge, reach.to_f32())), Arc::new(move |swipe| follow(swipe).into_action()))
+    }
+
+    fn swiper(mut self, way: SwipeWay, from: Option<(Edge, f32)>, follow: Swiped<M>) -> Self {
+        self.handlers_mut().swipes.push(Swiper { way, from, follow });
+        self
+    }
+
+    /// Each time its `.motion(..)` comes to rest.
+    pub fn on_rest<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().rest = Some(action.into_action());
+        self
+    }
+
+    pub fn on_scroll<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        scroll: impl Fn(&ScrollEvent) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().scroll = Some(Arc::new(move |event| scroll(event).into_action()));
+        self
+    }
+
+    pub fn shortcut<Marker>(mut self, shortcut: impl Into<Shortcut>, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().shortcuts.push((shortcut.into(), action.into_action()));
+        self
+    }
+
+    pub fn on_change<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        change: impl Fn(&str) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().change = Some(Arc::new(move |text| change(text).into_action()));
+        self
+    }
+
+    /// The same, given text of its own, so a message that holds some will do: `.on_input(Msg::Renamed)`.
+    pub fn on_input<Marker, Done: IntoAction<M, Marker>>(
+        self,
+        change: impl Fn(String) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.on_change(move |text| change(text.to_owned()))
+    }
+
+    /// Has the links in this text pressed, by pointer or keyboard. It's told where the one pressed goes.
+    pub fn on_link<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        follow: impl Fn(&str) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().link = Some(Arc::new(move |to| follow(to).into_action()));
+        self
+    }
+
+    /// Told what a `rich_input` would become, styles and all, after each edit.
+    pub fn on_rich_change<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        change: impl Fn(&RichText) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().rich = Some(Arc::new(move |words| change(words).into_action()));
+        self
+    }
+
+    /// Told where the cursor of a field is whenever that changes while it has the focus.
+    pub fn on_selection<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        selected: impl Fn(&Selected) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().selected = Some(Arc::new(move |now| selected(now).into_action()));
+        self
+    }
+
+    /// Makes this somewhere to type, for an editor of your own.
+    pub fn text_entry(mut self, entry: TextEntry) -> Self {
+        self.entry = Some(Box::new(entry));
+        self.focusable = true;
+        self
+    }
+
+    /// Told what an input method is composing in a `text_entry`, which goes at the caret until it's typed or empty.
+    pub fn on_compose<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        compose: impl Fn(&str) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().compose = Some(Arc::new(move |text| compose(text).into_action()));
+        self
+    }
+
+    /// Told what a phone's keyboard, or a screen reader, changed in a `text_entry`. Without it `on_text` hears what's
+    /// typed at the caret and nothing else can be changed.
+    pub fn on_replace<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        replaced: impl Fn(&Replaced) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().replaced = Some(Arc::new(move |what| replaced(what).into_action()));
+        self
+    }
+
+    pub fn on_submit<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().submit = Some(action.into_action());
+        self
+    }
+
+    pub fn placeholder(mut self, words: impl Into<Arc<str>>) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.placeholder = Some(words.into());
+        }
+        self
+    }
+
+    pub fn multiline(mut self) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.multiline = true;
+        }
+        self
+    }
+
+    /// Types as a code editor does: Tab moves lines in and Shift and Tab out, a new line starts where the last did, and
+    /// Command or Control and `/` make lines comments. Escape first lets Tab move the focus. Lines don't wrap, so it's
+    /// as large as its text unless told otherwise, and goes in something that scrolls.
+    pub fn code(mut self, code: Code) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            (content.code, content.multiline) = (Some(code), true);
+        }
+        self
+    }
+
+    /// Fields with the same name here can be typed in together: selecting the next match goes on into the others, and
+    /// Alt and a press puts a cursor in them. Each still hears only its own change. Passwords never join in.
+    pub fn cursor_group(mut self, name: impl Into<Arc<str>>) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.group = Some(name.into());
+        }
+        self
+    }
+
+    pub fn password(mut self) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.masked = true;
+        }
+        self
+    }
+
+    pub fn hint(mut self, words: impl Into<Arc<str>>) -> Self {
+        self.hint = Some(words.into());
+        self
+    }
+
+    fn semantics_mut(&mut self) -> &mut Semantics {
+        self.semantics.get_or_insert_with(Default::default)
+    }
+
+    pub fn role(mut self, role: Role) -> Self {
+        self.semantics_mut().role = Some(role);
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.semantics_mut().label = Some(label.into());
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.semantics_mut().checked = Some(checked);
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.semantics_mut().selected = Some(selected);
+        self
+    }
+
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.semantics_mut().expanded = Some(expanded);
+        self
+    }
+
+    pub fn value(mut self, value: f32) -> Self {
+        self.semantics_mut().value = Some(value);
+        self
+    }
+
+    pub fn value_text(mut self, words: impl Into<String>) -> Self {
+        self.semantics_mut().value_text = Some(words.into());
+        self
+    }
+
+    pub fn range(mut self, min: impl Number, max: impl Number, step: impl Number) -> Self {
+        self.semantics_mut().range = Some(Range { min: min.to_f32(), max: max.to_f32(), step: step.to_f32() });
+        self
+    }
+
+    pub fn on_set_value<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        set: impl Fn(f32) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().adjust = Some(Arc::new(move |value| set(value).into_action()));
+        self
+    }
+
+    pub fn action<Marker>(
+        mut self,
+        name: impl Into<Arc<str>>,
+        description: impl Into<Arc<str>>,
+        action: impl IntoAction<M, Marker>,
+    ) -> Self {
+        let action = NamedAction { name: name.into(), description: description.into(), action: action.into_action() };
+        self.handlers_mut().actions.push(action);
+        self
+    }
+
+    pub fn command(mut self, command: Command<M>) -> Self {
+        self.handlers_mut().commands.push(command);
+        self
+    }
+
+    pub fn description(mut self, words: impl Into<String>) -> Self {
+        self.semantics_mut().description = Some(words.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.semantics_mut().disabled = disabled;
+        self
+    }
+
+    pub fn live(mut self, live: Live) -> Self {
+        self.semantics_mut().live = Some(live);
+        self
+    }
+
+    pub fn level(mut self, level: usize) -> Self {
+        self.semantics_mut().level = Some(level);
+        self
+    }
+
+    pub fn position(mut self, position: usize, of: usize) -> Self {
+        self.semantics_mut().position = Some((position, of));
+        self
+    }
+
+    /// Keeps what's inside from connected programs and their pictures. Screen readers still read it.
+    pub fn private(mut self) -> Self {
+        self.semantics_mut().private = true;
+        self
+    }
+
+    /// Has a connected program ask a person before using this or anything in it.
+    pub fn needs_confirmation(mut self) -> Self {
+        self.semantics_mut().confirm = true;
+        self
+    }
+
+    pub fn place_in(mut self, place: &Place) -> Self {
+        self.place = Some(place.clone());
+        self
+    }
+
+    pub fn effect(mut self, effect: Effect) -> Self {
+        self.effect = Some(Shading::Still(Box::new(effect)));
+        self
+    }
+
+    pub fn effect_by(mut self, effect: impl Fn(&MotionInput) -> Effect + Send + Sync + 'static) -> Self {
+        self.effect = Some(Shading::By(Arc::new(effect)));
+        self
+    }
+
+    pub fn decorative(mut self) -> Self {
+        self.semantics_mut().hidden = true;
+        self
+    }
+
+    /// Leaves children far outside the view out of layout until they're scrolled near. They keep their state.
+    pub fn cull(mut self) -> Self {
+        self.culls = true;
+        self
+    }
+
+    pub fn scrollbars(mut self, shown: bool) -> Self {
+        self.bare = !shown;
+        self
+    }
+
+    /// Eases its colours, borders and corners for this many seconds whenever they change.
+    pub fn transition(mut self, seconds: impl Number) -> Self {
+        self.transition = Some(seconds.to_f32());
+        self
+    }
+
+    pub fn float(mut self, float: Float) -> Self {
+        self.style.float = Some(float);
+        self
+    }
+
+    pub fn on_dismiss<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().dismiss = Some(action.into_action());
+        self
+    }
+
+    pub fn on_context<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        open: impl Fn(Point) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().context = Some(Arc::new(move |at| open(at).into_action()));
+        self
+    }
+
+    pub fn focus_scope(mut self) -> Self {
+        self.focus_scope = true;
+        self
+    }
+
+    /// Takes the focus as it appears, or as the dialog or menu around it opens.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+
+    pub fn cursor(mut self, cursor: Cursor) -> Self {
+        self.cursor = Some(cursor);
+        self
+    }
+
+    /// Done once, `delay` seconds after this first shows.
+    pub fn on_appear<Marker>(mut self, delay: impl Number, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().appear = Some((delay.to_f32(), action.into_action()));
+        self
+    }
+
+    /// Told where this is laid out in the window, once it's first shown and whenever that changes. What's then shown
+    /// differently is drawn a frame later. `Ui::rect_of` is for asking.
+    pub fn on_layout<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        placed: impl Fn(Rect) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().placed = Some(Arc::new(move |at| placed(at).into_action()));
+        self
+    }
+
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    pub fn blocks_pointer(mut self, blocks: bool) -> Self {
+        self.blocks_pointer = blocks;
+        self
+    }
+
+    /// Moves, sizes or turns it by the time, on every frame until it returns a `.settled()` pose. Nothing else is laid out
+    /// again for it.
+    pub fn motion<Moved: Into<Pose>>(mut self, motion: impl Fn(&MotionInput) -> Moved + Send + Sync + 'static) -> Self {
+        self.motion = Some(Arc::new(move |input| motion(input).into()));
+        self
+    }
+
+    /// Moves, sizes or turns it and everything in it, without changing where anything else is.
+    pub fn transform(mut self, transform: Transform) -> Self {
+        self.transform = Some(transform);
+        self
+    }
+
+    /// Fades it and everything in it as one thing, so that what's behind doesn't show through what's in front.
+    pub fn opacity(mut self, opacity: impl Number) -> Self {
+        self.paint.opacity = opacity.to_f32();
+        self
+    }
+
+    pub fn blend(mut self, blend: Blend) -> Self {
+        self.paint.blend = blend;
+        self
+    }
+
+    /// Blurs what's behind it, as frosted glass does. It shows through a background that's partly clear.
+    pub fn backdrop_blur(mut self, blur: impl Number) -> Self {
+        self.paint.backdrop_blur = blur.to_f32();
+        self
+    }
+
+    /// Cuts what's in it to its own shape, rounded corners and all.
+    pub fn clip(mut self) -> Self {
+        self.clips = true;
+        self
+    }
+
+    pub fn provide<T: PartialEq + Send + Sync + 'static>(mut self, value: T) -> Self {
+        self.provides.push(Provided::new(value));
+        self
+    }
+
+    pub fn pin(mut self, rows: usize, columns: usize) -> Self {
+        if let Kind::Grid { pinned_rows, pinned_columns, .. } = &mut self.kind {
+            (*pinned_rows, *pinned_columns) = (rows, columns);
+        }
+        self
+    }
+
+    pub fn group(mut self, group: Group) -> Self {
+        self.group = Some(group);
+        self
+    }
+
+    pub fn aspect(mut self, ratio: impl Number) -> Self {
+        self.style.aspect = Some(ratio.to_f32());
+        self
+    }
+
+    pub fn box_shadow(mut self, color: Color, offset: Point) -> Self {
+        self.paint.box_shadow = Some(Shadow::hard(color, offset));
+        self
+    }
+
+    pub fn soft_shadow(mut self, color: Color, offset: Point, blur: impl Number) -> Self {
+        self.paint.box_shadow = Some(Shadow { color, offset, blur: blur.to_f32() });
+        self
+    }
+
+    fn text_mut(&mut self) -> Option<&mut TextContent> {
+        match &mut self.kind {
+            Kind::Text(content) => Some(content),
+            Kind::Input(content) => Some(&mut content.text),
+            _ => None,
+        }
+    }
+
+    pub fn font_size(mut self, font_size: impl Number) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.size = font_size.to_f32();
+        }
+        self
+    }
+
+    pub fn font(mut self, family: impl Into<Arc<str>>) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.font = Some(family.into());
+        }
+        self
+    }
+
+    pub fn weight(mut self, weight: u16) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.weight = weight;
+        }
+        self
+    }
+
+    /// Has parts of the text look different from the rest, by the bytes they're at. `rich` keeps the two together.
+    pub fn spans(mut self, spans: impl Into<Spans>) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.spans = Some(spans.into());
+        }
+        self
+    }
+
+    pub fn selectable(mut self) -> Self {
+        self.selectable = matches!(self.kind, Kind::Text(_));
+        self
+    }
+
+    pub fn truncate(mut self) -> Self {
+        if let Kind::Text(content) = &mut self.kind {
+            content.truncate = Truncate::End;
+        }
+        self
+    }
+
+    pub fn truncate_middle(mut self) -> Self {
+        if let Kind::Text(content) = &mut self.kind {
+            content.truncate = Truncate::Middle;
+        }
+        self
+    }
+
+    pub fn text_align(mut self, align: TextAlign) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.align = align;
+        }
+        self
+    }
+
+    pub fn background(mut self, color: Color) -> Self {
+        self.paint.background = Some(color);
+        self
+    }
+
+    pub fn radius(mut self, radius: impl Number) -> Self {
+        self.paint.radius = radius.to_f32();
+        self
+    }
+
+    pub fn corners(mut self, corners: Corners) -> Self {
+        self.paint.corners = Some(corners);
+        self
+    }
+
+    pub fn gradient(mut self, from: Color, to: Color, angle: f32) -> Self {
+        self.paint.gradient = Some(Gradient { from, to, angle });
+        self
+    }
+
+    pub fn border(mut self, width: impl Number, color: Color) -> Self {
+        self.paint.border = Some(Border { width: width.to_f32(), colors: Sides::all(color) });
+        self
+    }
+
+    pub fn bevel(mut self, width: impl Number, light: Color, shade: Color) -> Self {
+        let colors = Sides { top: light, left: light, bottom: shade, right: shade };
+        self.paint.border = Some(Border { width: width.to_f32(), colors });
+        self
+    }
+
+    /// Of its words, and of any inside it that have none of their own.
+    pub fn color(mut self, color: Color) -> Self {
+        self.paint.color = Some(color);
+        self
+    }
+
+    pub fn shadow(mut self, color: Color, offset: Point) -> Self {
+        self.paint.shadow = Some(Shadow::hard(color, offset));
+        self
+    }
+
+    pub fn paint(mut self, paint: Paint) -> Self {
+        self.paint = paint;
+        self
+    }
+
+    pub fn focused(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
+        let look = Look::new(self.paint, change);
+        self.states_mut().focused = Some(look);
+        self
+    }
+
+    pub fn hovered(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
+        let look = Look::new(self.paint, change);
+        self.states_mut().hovered = Some(look);
+        self
+    }
+
+    /// How it looks while disabled. Without this it's faded, with everything in it.
+    pub fn disabled_look(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
+        let look = Look::new(self.paint, change);
+        self.states_mut().disabled = Some(look);
+        self
+    }
+
+    /// What's behind selected text. Without this it's the text's own color, faint.
+    pub fn selection_color(mut self, color: Color) -> Self {
+        self.paint.selection = Some(color);
+        self
+    }
+
+    pub fn pressed(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
+        let look = Look::new(self.paint, change);
+        self.states_mut().pressed = Some(look);
+        self
+    }
+
+    pub fn vertical(mut self) -> Self {
+        if let Kind::Line { axis } | Kind::Wrap { axis } | Kind::Scroll { axis } | Kind::List { axis, .. } =
+            &mut self.kind
+        {
+            *axis = Axis::Vertical;
+        }
+        self
+    }
+
+    pub fn horizontal(mut self) -> Self {
+        if let Kind::Line { axis } | Kind::Wrap { axis } | Kind::Scroll { axis } | Kind::List { axis, .. } =
+            &mut self.kind
+        {
+            *axis = Axis::Horizontal;
+        }
+        self
+    }
+}
+
+/// A handler that has its own hold of the mapping it uses.
+macro_rules! carrying {
+    ($map:ident, $kind:ty, $handler:expr) => {{
+        let $map = $map.clone();
+        Arc::new($handler) as $kind
+    }};
+}
+
+impl<M: Clone + Send + Sync + 'static> Element<M> {
+    /// Turns the messages from within into its parent's, as `Msg::Search` or `move |told| Msg::Panel(place, told)` does.
+    pub fn map<N: Clone + Send + Sync + 'static>(self, map: impl Fn(M) -> N + Send + Sync + 'static) -> Element<N> {
+        self.mapped(&Mapping::new(map))
+    }
+
+    pub(crate) fn mapped<N: Clone + Send + Sync + 'static>(self, map: &Mapping<M, N>) -> Element<N> {
+        let kind = match self.kind {
+            Kind::Line { axis } => Kind::Line { axis },
+            Kind::Wrap { axis } => Kind::Wrap { axis },
+            Kind::Stack => Kind::Stack,
+            Kind::Tiles { min } => Kind::Tiles { min },
+            Kind::Scroll { axis } => Kind::Scroll { axis },
+            Kind::List { axis, count, extent, build } => Kind::List {
+                axis,
+                count,
+                extent,
+                build: carrying!(map, RowBuilder<N>, move |index| build(index).mapped(&map)),
+            },
+            Kind::Grid { rows, columns, pinned_rows, pinned_columns, build } => Kind::Grid {
+                rows,
+                columns,
+                pinned_rows,
+                pinned_columns,
+                build: carrying!(map, CellBuilder<N>, move |row, column| build(row, column).mapped(&map)),
+            },
+            Kind::Text(content) => Kind::Text(content),
+            Kind::Part(part) => Kind::Part(part),
+            Kind::Input(content) => Kind::Input(content),
+            Kind::Image(source) => Kind::Image(source),
+            Kind::Component(inner) => Kind::Component(Arc::new(Mapped { inner, map: map.clone() })),
+            Kind::Hole => Kind::Hole,
+        };
+        let handlers = self.handlers.map(|handlers| {
+            let Handlers {
+                press,
+                nav,
+                text,
+                key,
+                back,
+                appear,
+                rest,
+                placed,
+                hover,
+                focus,
+                files_over,
+                drop,
+                pointer,
+                track,
+                buttons,
+                double,
+                key_change,
+                carry,
+                scroll,
+                swipes,
+                shortcuts,
+                change,
+                submit,
+                dismiss,
+                context,
+                adjust,
+                actions,
+                commands,
+                shortcut,
+                keys,
+                plugins,
+                link,
+                rich,
+                selected,
+                compose,
+                replaced,
+            } = *handlers;
+            let toggled = |handler: Toggled<M>| carrying!(map, Toggled<N>, move |on| handler(on).mapped(&map));
+            let followed = |follow: Followed<M>| {
+                carrying!(map, Followed<N>, move |event: &PointerEvent| follow(event).mapped(&map))
+            };
+            Box::new(Handlers {
+                press: press.map(|action| action.mapped(map)),
+                nav: nav.map(|nav| {
+                    carrying!(map, Steered<N>, move |direction| nav(direction).map(|action| action.mapped(&map)))
+                }),
+                text: text.map(|text| carrying!(map, Changed<N>, move |typed: &str| text(typed).mapped(&map))),
+                key: key.map(|key| {
+                    carrying!(map, Pressed<N>, move |pressed| key(pressed).map(|action| action.mapped(&map)))
+                }),
+                back: back.map(|action| action.mapped(map)),
+                appear: appear.map(|(delay, action)| (delay, action.mapped(map))),
+                rest: rest.map(|action| action.mapped(map)),
+                placed: placed.map(|placed| {
+                    carrying!(map, Arc<dyn Fn(Rect) -> Action<N> + Send + Sync>, move |at| placed(at).mapped(&map))
+                }),
+                hover: hover.map(toggled),
+                focus: focus.map(toggled),
+                files_over: files_over.map(toggled),
+                drop: drop.map(|drop| carrying!(map, Received<N>, move |files: &[File]| drop(files).mapped(&map))),
+                pointer: pointer.map(followed),
+                track: track.map(followed),
+                buttons: buttons.into_iter().map(|(button, follow)| (button, followed(follow))).collect(),
+                double: double.map(|action| action.mapped(map)),
+                key_change: key_change
+                    .map(|told| carrying!(map, KeyChanged<N>, move |change: &KeyChange| told(change).mapped(&map))),
+                carry,
+                scroll: scroll
+                    .map(|scroll| carrying!(map, Scrolled<N>, move |event: &ScrollEvent| scroll(event).mapped(&map))),
+                swipes: swipes
+                    .into_iter()
+                    .map(|Swiper { way, from, follow }| Swiper {
+                        way,
+                        from,
+                        follow: carrying!(map, Swiped<N>, move |swipe: &Swipe| follow(swipe).mapped(&map)),
+                    })
+                    .collect(),
+                shortcuts: shortcuts.into_iter().map(|(shortcut, action)| (shortcut, action.mapped(map))).collect(),
+                change: change.map(|change| carrying!(map, Changed<N>, move |text: &str| change(text).mapped(&map))),
+                submit: submit.map(|action| action.mapped(map)),
+                dismiss: dismiss.map(|action| action.mapped(map)),
+                context: context.map(|context| carrying!(map, Located<N>, move |at: Point| context(at).mapped(&map))),
+                adjust: adjust.map(|adjust| carrying!(map, Adjusted<N>, move |value: f32| adjust(value).mapped(&map))),
+                commands: commands.into_iter().map(|command| command.mapped(map)).collect(),
+                shortcut: shortcut.map(|told| {
+                    carrying!(map, Arc<dyn Fn(Shortcut) -> Action<N> + Send + Sync>, move |pressed: Shortcut| told(
+                        pressed
+                    )
+                    .mapped(&map))
+                }),
+                keys: keys.map(|told| carrying!(map, KeysSeen<N>, move |seen: &SeenKey| told(seen).mapped(&map))),
+                plugins,
+                link: link.map(|link| carrying!(map, Changed<N>, move |to: &str| link(to).mapped(&map))),
+                rich: rich
+                    .map(|rich| carrying!(map, Told<RichText, N>, move |words: &RichText| rich(words).mapped(&map))),
+                selected: selected.map(
+                    |selected| carrying!(map, Told<Selected, N>, move |now: &Selected| selected(now).mapped(&map)),
+                ),
+                compose: compose
+                    .map(|compose| carrying!(map, Changed<N>, move |text: &str| compose(text).mapped(&map))),
+                replaced: replaced.map(
+                    |replaced| carrying!(map, Told<Replaced, N>, move |what: &Replaced| replaced(what).mapped(&map)),
+                ),
+                actions: actions
+                    .into_iter()
+                    .map(|NamedAction { name, description, action }| NamedAction {
+                        name,
+                        description,
+                        action: action.mapped(map),
+                    })
+                    .collect(),
+            })
+        });
+        Element {
+            kind,
+            style: self.style,
+            paint: self.paint,
+            states: self.states,
+            key: self.key,
+            children: self.children.into_iter().map(|child| child.mapped(map)).collect(),
+            handlers,
+            focusable: self.focusable,
+            blocks_pointer: self.blocks_pointer,
+            motion: self.motion,
+            transform: self.transform,
+            group: self.group,
+            clips: self.clips,
+            cursor: self.cursor,
+            semantics: self.semantics,
+            hint: self.hint,
+            selectable: self.selectable,
+            bare: self.bare,
+            culls: self.culls,
+            transition: self.transition,
+            focus_scope: self.focus_scope,
+            autofocus: self.autofocus,
+            place: self.place,
+            effect: self.effect,
+            entry: self.entry,
+            provides: self.provides,
+        }
+    }
+}
+
+pub trait IntoChildren<M> {
+    fn add_to(self, children: &mut Vec<Element<M>>);
+}
+
+impl<M> IntoChildren<M> for Element<M> {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.push(self);
+    }
+}
+
+impl<M> IntoChildren<M> for Option<Element<M>> {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.push(self.unwrap_or_else(|| Element::from_kind(Kind::Hole)));
+    }
+}
+
+impl<M> IntoChildren<M> for Option<Vec<Element<M>>> {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.extend(self.into_iter().flatten());
+    }
+}
+
+impl<M> IntoChildren<M> for Vec<Element<M>> {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.extend(self);
+    }
+}
+
+impl<M, const COUNT: usize> IntoChildren<M> for [Element<M>; COUNT] {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.extend(self);
+    }
+}
+
+impl<M> IntoChildren<M> for &str {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.push(text(self));
+    }
+}
+
+impl<M> IntoChildren<M> for String {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.push(text(self));
+    }
+}
+
+impl<M> IntoChildren<M> for &String {
+    fn add_to(self, children: &mut Vec<Element<M>>) {
+        children.push(text(self.as_str()));
+    }
+}

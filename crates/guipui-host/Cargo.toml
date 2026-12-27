@@ -1,0 +1,25 @@
+[package]
+name = "guipui-host"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What guipui's window hosts share"
+publish.workspace = true
+
+[dependencies]
+guipui = { path = "../guipui" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = { version = "3.5", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSString"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,486 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+#[cfg(not(target_arch = "wasm32"))]
+use accesskit_winit::Adapter;
+use guipui::element::Element;
+use guipui::event::Modifiers;
+use guipui::file::File;
+use guipui::geometry::{Point, Size};
+use guipui::paint::display::{DrawCommand, Scrollbars};
+use guipui::paint::image::{ImageId, ImageSource, Pixmap};
+use guipui::paint::raster::rasterize_over;
+use guipui::platform::Cursor;
+use guipui::profile::{self, Phase};
+use guipui::text::fonts::Fonts;
+use guipui::ui::Ui;
+use guipui_accesskit::window::bridge::Bridge;
+use guipui_gpu::atlas::PACKED_LIMIT;
+use guipui_gpu::mesh::Picture;
+#[cfg(not(target_arch = "wasm32"))]
+use guipui_host::clipboard::SystemClipboard;
+use web_time::{Duration, Instant};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::monitor::MonitorHandle;
+#[cfg(target_arch = "wasm32")]
+use winit::platform::web::WindowAttributesExtWebSys;
+#[cfg(windows)]
+use winit::platform::windows::WindowAttributesExtWindows;
+use winit::window::{Fullscreen, WindowAttributes, WindowId, WindowLevel};
+
+use crate::input::cursor_icon;
+use crate::multi_window::{find, size_of};
+use crate::screen::{Graphics, Screen, Shared, present, view_format};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::screen::{cpu_screen, gpu_screen};
+use crate::system::carry::pointer_in;
+#[cfg(target_os = "macos")]
+use crate::system::macos;
+use crate::viewport::Shown;
+#[cfg(target_arch = "wasm32")]
+use crate::web::reader::Adapter;
+#[cfg(target_arch = "wasm32")]
+use crate::web::typing;
+#[cfg(target_arch = "wasm32")]
+use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
+use crate::{Request, Wake, Window};
+
+const SHOT_FRAME: u32 = 30;
+const WINDOW_NODE: u64 = 1;
+
+pub struct Open {
+    pub window: Shared,
+    pub screen: Screen,
+    pub access: Option<Access>,
+}
+
+pub struct Access {
+    pub adapter: Adapter,
+    pub bridge: Bridge,
+    pub listening: bool,
+}
+
+/// How long the system may take over a frame before it's taken not to be giving any.
+pub const FRAME_PATIENCE: Duration = Duration::from_millis(250);
+
+pub struct Pane<M: Clone> {
+    pub name: String,
+    pub settings: Window,
+    pub ui: Ui<M>,
+    pub on_close: Option<M>,
+    pub asked: Vec<Request>,
+    pub viewports: Vec<Shown>,
+    pub open: Option<Open>,
+    pub refused: bool,
+    pub inner: (u32, u32),
+    pub pointer: Point,
+    pub carrying: Option<Option<Point>>,
+    pub dropped: Vec<File>,
+    cursor: Cursor,
+    pub cursorless: bool,
+    pub resizing: bool,
+    #[cfg(target_arch = "wasm32")]
+    pub keep_typing_in_view: bool,
+    pub focused: bool,
+    pub modifiers: Modifiers,
+    pub last_frame: Instant,
+    /// When a frame was asked for that hasn't come.
+    pub asked_at: Option<Instant>,
+    /// Frames in a row the GPU gave nothing to draw into.
+    pub misses: u32,
+    sought: HashSet<Arc<str>>,
+    frames: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shown_size(width: f32, height: f32) -> Size {
+    Size::new(width, height)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn shown_size(width: f32, height: f32) -> Size {
+    page().map_or(Size::new(width, height), |page| Size::new(page.width.min(width), page.height.min(height)))
+}
+
+pub fn level(on_top: bool) -> WindowLevel {
+    if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
+}
+
+fn placed(attributes: WindowAttributes, settings: &Window, display: Option<&MonitorHandle>) -> WindowAttributes {
+    if let Some(corner) = settings.position {
+        return attributes.with_position(LogicalPosition::new(corner.x, corner.y));
+    }
+    let Some(display) = display else { return attributes };
+    let scale = display.scale_factor();
+    let (corner, size) = (display.position(), display.size());
+    let own = LogicalSize::new(settings.width, settings.height).to_physical::<f64>(scale);
+    let x = f64::from(corner.x) + (f64::from(size.width) - own.width) * 0.5;
+    let y = f64::from(corner.y) + (f64::from(size.height) - own.height) * 0.5;
+    if cfg!(target_os = "macos") {
+        // winit would divide a physical place by the scale of a different display.
+        attributes.with_position(LogicalPosition::new(x / scale, y / scale))
+    } else {
+        attributes.with_position(PhysicalPosition::new(x, y))
+    }
+}
+
+impl<M: Clone> Pane<M> {
+    pub fn new(name: &str, settings: Window, root: Element<M>, fonts: &Fonts) -> Pane<M> {
+        let mut ui = Ui::new(size_of(&settings), root).with_measure(fonts.clone()).with_options(settings.options);
+        ui.set_hints(settings.hints);
+        ui.set_scrollbars(settings.scrollbars.then(Scrollbars::default));
+        ui.set_platform(SystemClipboard);
+        Pane {
+            name: name.to_owned(),
+            settings,
+            ui,
+            on_close: None,
+            asked: Vec::new(),
+            viewports: Vec::new(),
+            open: None,
+            inner: (0, 0),
+            pointer: Point::ZERO,
+            carrying: None,
+            dropped: Vec::new(),
+            cursor: Cursor::Default,
+            cursorless: false,
+            resizing: false,
+            #[cfg(target_arch = "wasm32")]
+            keep_typing_in_view: false,
+            focused: false,
+            modifiers: Modifiers::NONE,
+            last_frame: Instant::now(),
+            asked_at: None,
+            refused: false,
+            misses: 0,
+            sought: HashSet::new(),
+            frames: 0,
+        }
+    }
+
+    pub fn pointed_at(&self) -> Option<Point> {
+        let at = pointer_in(&self.open.as_ref()?.window)?;
+        let scale = self.scale();
+        Some(Point::new(at.x / scale, at.y / scale))
+    }
+
+    pub fn is(&self, id: WindowId) -> bool {
+        self.open.as_ref().is_some_and(|open| open.window.id() == id)
+    }
+
+    pub fn redraw(&self) {
+        if let Some(open) = &self.open {
+            open.window.request_redraw();
+        }
+    }
+
+    pub fn scale(&self) -> f32 {
+        let system = self.open.as_ref().map_or(1.0, |open| open.window.scale_factor() as f32);
+        self.settings.scale.unwrap_or(system)
+    }
+
+    pub fn show(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        proxy: &EventLoopProxy<Wake>,
+        #[cfg_attr(target_arch = "wasm32", expect(unused_variables))] graphics: &mut Option<Graphics>,
+    ) -> Result<Shared, String> {
+        let settings = &self.settings;
+        let display = settings.display.and_then(|id| find(event_loop, id));
+        let mut attributes = winit::window::Window::default_attributes()
+            .with_title(&settings.title)
+            .with_inner_size(LogicalSize::new(settings.width, settings.height))
+            .with_decorations(settings.decorated)
+            .with_resizable(settings.resizable)
+            .with_transparent(settings.transparent)
+            .with_visible(settings.visible && !settings.accessible && !settings.cover)
+            .with_window_level(level(settings.on_top));
+        #[cfg(windows)]
+        {
+            attributes = attributes.with_skip_taskbar(!settings.in_dock);
+        }
+        attributes = placed(attributes, settings, display.as_ref());
+        #[cfg(target_arch = "wasm32")]
+        {
+            let canvas = canvas();
+            if let Some(canvas) = canvas.as_ref().filter(|_| settings.page_typing) {
+                typing::prepare(canvas);
+            }
+            if let Some(canvas) = &canvas {
+                hear_files(canvas);
+            }
+            attributes = attributes.with_canvas(canvas);
+            attributes.inner_size = None;
+        }
+        let covered = settings.cover && !cfg!(target_os = "macos");
+        let fullscreen = (settings.fullscreen || covered).then_some(Fullscreen::Borderless(display));
+        if !settings.accessible {
+            attributes = attributes.with_fullscreen(fullscreen.clone());
+        }
+        if let Some(icon) = &settings.icon {
+            let picture = winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height);
+            attributes = attributes.with_window_icon(picture.ok());
+        }
+        let window = Arc::new(event_loop.create_window(attributes).map_err(|why| why.to_string())?);
+        // Screen readers have to be told of a window before it's first shown.
+        let access = settings.accessible.then(|| {
+            #[cfg(target_arch = "wasm32")]
+            let adapter = Adapter::new(window.id());
+            #[cfg(not(target_arch = "wasm32"))]
+            let adapter = Adapter::with_event_loop_proxy(event_loop, &window, proxy.clone());
+            if !settings.cover {
+                window.set_visible(settings.visible);
+            }
+            if fullscreen.is_some() {
+                window.set_fullscreen(fullscreen);
+            }
+            Access { adapter, bridge: Bridge::new(WINDOW_NODE), listening: false }
+        });
+        #[cfg(target_arch = "wasm32")]
+        let screen = Screen::Waiting(make_graphics(window.clone(), proxy.clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let screen = Self::screen(settings, &window, graphics)?;
+        self.last_frame = Instant::now();
+        self.open = Some(Open { window: window.clone(), screen, access });
+        Ok(window)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn screen(settings: &Window, window: &Shared, graphics: &mut Option<Graphics>) -> Result<Screen, String> {
+        let gpu = if settings.software { None } else { gpu_screen(graphics, window, settings.transparent) };
+        #[cfg(target_os = "macos")]
+        if gpu.is_some() {
+            macos::keep_frames_unstretched(window, settings.background);
+        }
+        gpu.map_or_else(|| cpu_screen(window), Ok)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn let_go_of_gpu(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.screen = Screen::Lost;
+        }
+        self.misses = 0;
+        self.sought.clear();
+        self.viewports.iter_mut().for_each(Shown::forget);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn draw_again_on(&mut self, graphics: &mut Option<Graphics>) {
+        if let Some(open) = &mut self.open {
+            open.screen = Self::screen(&self.settings, &open.window, graphics).unwrap_or_else(|why| {
+                log::error!("{why}");
+                Screen::Lost
+            });
+            open.window.request_redraw();
+        }
+    }
+
+    pub fn announce(&mut self) {
+        let scale = self.scale();
+        let Some(open) = &mut self.open else { return };
+        let Some(Access { adapter, bridge, .. }) = open.access.as_mut().filter(|access| access.listening) else {
+            return;
+        };
+        let title = open.window.title();
+        adapter.update_if_active(|| bridge.update(&mut self.ui, &title, scale));
+    }
+
+    fn supply_pictures(&mut self, commands: &[DrawCommand]) {
+        let Some(folder) = self.settings.assets.clone() else { return };
+        let Some(open) = &mut self.open else { return };
+        for command in commands {
+            let DrawCommand::Image { source, .. } = command else { continue };
+            let (path, tiled) = match source {
+                ImageSource::Asset { path, .. } => (path, false),
+                ImageSource::Tiled { path, .. } => (path, true),
+                _ => continue,
+            };
+            if !self.sought.insert(path.clone()) {
+                continue;
+            }
+            let picture = match Pixmap::load_png(folder.join(&**path)) {
+                Ok(picture) => picture,
+                Err(why) => {
+                    log::error!("the picture {path:?} can't be shown: {why}");
+                    continue;
+                }
+            };
+            match &mut open.screen {
+                Screen::Gpu { renderer, .. } => {
+                    if !tiled && picture.width <= PACKED_LIMIT && picture.height <= PACKED_LIMIT {
+                        renderer.pack(path.clone(), picture);
+                    } else if tiled {
+                        renderer.set_picture(Picture::Tiled(path.clone()), &picture);
+                    } else {
+                        renderer.set_picture(Picture::Asset(path.clone()), &picture);
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                Screen::Waiting(_) => {}
+                #[cfg(not(target_arch = "wasm32"))]
+                Screen::Lost => {}
+                Screen::Cpu { textures, .. } => {
+                    textures.insert(ImageId::asset(path), picture);
+                }
+            }
+        }
+    }
+
+    pub fn due_in(&mut self, now: Instant) -> Option<Duration> {
+        self.open.as_ref()?;
+        let due = Duration::try_from_secs_f32(self.ui.next_timer()?).ok()?;
+        let wait = due.saturating_sub(now.duration_since(self.last_frame));
+        let patience = self.asked_at.map(|asked| FRAME_PATIENCE.saturating_sub(now.duration_since(asked)));
+        Some(wait.max(patience.unwrap_or_default()))
+    }
+
+    /// The seconds the interface has yet to be told of. Longer than a frame should take, and the rest was spent idle.
+    pub fn catch_up(&mut self, now: Instant) -> f32 {
+        let elapsed = now.duration_since(self.last_frame).as_secs_f32();
+        let seconds = elapsed.min(0.1);
+        self.last_frame = now;
+        self.ui.idle(elapsed - seconds);
+        seconds
+    }
+
+    pub fn draw(&mut self, fonts: &Fonts, now: Instant, seconds: f32, always: bool) {
+        #[cfg(target_arch = "wasm32")]
+        if !self.open.as_mut().is_some_and(|open| open.screen.settle(&open.window, self.settings.transparent)) {
+            return;
+        }
+        let scale = self.scale();
+        let Some(open) = &self.open else { return };
+        let physical = open.window.inner_size();
+        if physical.width == 0 || physical.height == 0 {
+            // Minimized. Its layout is left as it was, or everything would move to fit nothing.
+            self.ui.display_list();
+            return;
+        }
+        let longest = match &open.screen {
+            Screen::Gpu { renderer, .. } => renderer.device().limits().max_texture_dimension_2d,
+            _ => u32::MAX,
+        };
+        let (width, height) = (physical.width.min(longest), physical.height.min(longest));
+        self.inner = (physical.width, physical.height);
+        self.ui.resize(shown_size(width as f32 / scale, height as f32 / scale));
+        self.ui.set_pixel_snap(Some(scale));
+        #[cfg(target_arch = "wasm32")]
+        if std::mem::take(&mut self.keep_typing_in_view)
+            && let Some(field) = self.ui.typing()
+        {
+            self.ui.scroll_into_view(field.id);
+        }
+        let commands = self.ui.display_list();
+        self.supply_pictures(&commands);
+        let wanted = self.ui.cursor();
+        #[cfg(target_arch = "wasm32")]
+        typing::follow(self.ui.typing(), false);
+        let caret = self.ui.caret_area();
+        let Some(open) = &mut self.open else { return };
+        if !std::mem::take(&mut self.resizing) {
+            if wanted != self.cursor {
+                self.cursor = wanted;
+                open.window.set_cursor(cursor_icon(wanted));
+            }
+            open.window.set_cursor_visible(!self.cursorless);
+        }
+        open.window.set_ime_allowed(caret.is_some());
+        if let Some(caret) = caret {
+            let corner = PhysicalPosition::new(caret.x * scale, caret.y * scale);
+            open.window.set_ime_cursor_area(corner, PhysicalSize::new(caret.width * scale, caret.height * scale));
+        }
+        let listed = Instant::now();
+        // `GUIPUI_SHOT=<png>` saves what the window shows once it has settled.
+        self.frames += 1;
+        let wanted_shot = std::env::var_os("GUIPUI_SHOT").filter(|_| self.name.is_empty() && self.frames <= SHOT_FRAME);
+        let shooting = wanted_shot.is_some();
+        let shot = wanted_shot.filter(|_| self.frames == SHOT_FRAME);
+        let mut moving = false;
+        match &mut open.screen {
+            Screen::Gpu { surface, config, renderer } => {
+                // A live resize can grow the window between resize events, and the system stretches a surface of the old size.
+                if (config.width, config.height) != (width, height) {
+                    (config.width, config.height) = (width, height);
+                    surface.configure(renderer.device(), config);
+                }
+                let waiting = profile::time(Phase::Wait, "screen");
+                let frame = match surface.get_current_texture() {
+                    Ok(frame) => {
+                        self.misses = 0;
+                        frame
+                    }
+                    Err(why) => {
+                        self.misses += u32::from(why != wgpu::SurfaceError::Timeout);
+                        surface.configure(renderer.device(), config);
+                        open.window.request_redraw();
+                        return;
+                    }
+                };
+                drop(waiting);
+                let drawing = profile::time(Phase::Draw, "draw");
+                let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+                    format: Some(view_format(config)),
+                    ..Default::default()
+                });
+                for shown in &mut self.viewports {
+                    let rect = commands.iter().find_map(|command| match command {
+                        DrawCommand::Image { rect, source: ImageSource::Texture { id, .. }, .. } if *id == shown.id => {
+                            Some(rect)
+                        }
+                        _ => None,
+                    });
+                    moving |= rect.is_some_and(|rect| shown.draw(renderer, rect, scale, seconds));
+                }
+                renderer.draw(&commands, fonts, &view, width, height, scale, Some(self.settings.background));
+                drop(drawing);
+                let waiting = profile::time(Phase::Wait, "show");
+                open.window.pre_present_notify();
+                frame.present();
+                drop(waiting);
+                if let Some(path) = shot {
+                    let mut picture = renderer.draw_to_pixmap(&commands, fonts, width, height, scale);
+                    picture.premultiplied = true;
+                    picture.save_png(path).ok();
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Screen::Waiting(_) => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            Screen::Lost => {}
+            Screen::Cpu { surface, picture, textures } => {
+                self.ui.set_shades(false);
+                if (picture.width, picture.height) != (width, height) {
+                    *picture = Pixmap::new(width, height);
+                }
+                let behind = self.settings.background;
+                let behind =
+                    [behind.red, behind.green, behind.blue, 1.0].map(|channel| (channel * 255.0).round() as u8);
+                picture.data.as_chunks_mut::<4>().0.fill(behind);
+                let drawing = profile::time(Phase::Draw, "draw");
+                rasterize_over(&commands, picture, scale, fonts, textures);
+                drop(drawing);
+                let drawn = Instant::now();
+                present(surface, picture);
+                if log::log_enabled!(log::Level::Debug) {
+                    let (drawing, showing) = (drawn.duration_since(listed), drawn.elapsed());
+                    log::debug!(
+                        "frame: list {:.2} ms, draw {:.2} ms, show {:.2} ms",
+                        listed.duration_since(now).as_secs_f32() * 1000.0,
+                        drawing.as_secs_f32() * 1000.0,
+                        showing.as_secs_f32() * 1000.0
+                    );
+                }
+                if let Some(path) = shot {
+                    picture.save_png(path).ok();
+                }
+            }
+        }
+        profile::end_frame();
+        if self.ui.needs_frame() || always || moving || shooting {
+            open.window.request_redraw();
+        }
+        self.announce();
+    }
+}

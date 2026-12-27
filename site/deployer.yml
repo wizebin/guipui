@@ -1,0 +1,68 @@
+Description: Lets GitHub put the guipui website up, from one job, on one branch, of one repository, and do nothing else.
+
+Parameters:
+  Bucket:
+    Type: String
+  Distribution:
+    Type: String
+  Owner:
+    Type: String
+  OwnerId:
+    Type: String
+    AllowedPattern: "[0-9]+"
+  Repository:
+    Type: String
+  RepositoryId:
+    Type: String
+    AllowedPattern: "[0-9]+"
+
+Resources:
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  Deployer:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      # Names can be given up and taken by someone else, so the ids are checked as well. All of it has to match.
+      AssumeRolePolicyDocument: !Sub |
+        {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Federated": "${GitHub.Arn}"},
+            "Action": "sts:AssumeRoleWithWebIdentity",
+            "Condition": {"StringEquals": {
+              "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+              "token.actions.githubusercontent.com:sub": "repo:${Owner}@${OwnerId}/${Repository}@${RepositoryId}:environment:website",
+              "token.actions.githubusercontent.com:repository_id": "${RepositoryId}",
+              "token.actions.githubusercontent.com:repository_owner_id": "${OwnerId}",
+              "token.actions.githubusercontent.com:ref": "refs/heads/main",
+              "token.actions.githubusercontent.com:job_workflow_ref": "${Owner}/${Repository}/.github/workflows/website.yml@refs/heads/main"
+            }}
+          }]
+        }
+      Policies:
+        - PolicyName: put-the-website-up
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource:
+                  - !Sub "arn:aws:s3:::${Bucket}/home/*"
+                  - !Sub "arn:aws:s3:::${Bucket}/docs/*"
+                  - !Sub "arn:aws:s3:::${Bucket}/examples/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:aws:s3:::${Bucket}"
+              - Effect: Allow
+                Action: cloudfront:CreateInvalidation
+                Resource: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+
+Outputs:
+  Role:
+    Value: !GetAtt Deployer.Arn

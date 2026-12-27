@@ -1,0 +1,19 @@
+[package]
+name = "home"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+guipui.workspace = true
+guipui-macros.workspace = true
+guipui-widgets.workspace = true
+guipui-window.workspace = true
+
+[dev-dependencies]
+guipui = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

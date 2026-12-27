@@ -1,0 +1,101 @@
+use crate::element::TextContent;
+use crate::geometry::{Rect, Size};
+use crate::id::NodeId;
+use crate::paint::display::{DrawCommand, Hints};
+use crate::style::{Align, Float};
+use crate::ui::Ui;
+
+impl<M: Clone> Ui<M> {
+    pub fn set_inspect(&mut self, inspect: bool) {
+        self.inspect = inspect;
+        self.undrawn = true;
+    }
+
+    pub fn inspecting(&self) -> bool {
+        self.inspect
+    }
+
+    pub(super) fn inspection(&self) -> Vec<DrawCommand> {
+        let Some(position) = self.pointer_at.filter(|_| self.inspect) else { return Vec::new() };
+        let Some(index) = self.hit(position, |_| true) else { return Vec::new() };
+        let node = &self.layout.nodes[index];
+        let outline = |rect: Rect, color: crate::paint::Color| DrawCommand::Rect {
+            rect,
+            fill: color.with_alpha(0.12),
+            radius: crate::paint::Corners::ZERO,
+            border: Some(crate::paint::Border { width: 1.0, colors: crate::paint::Sides::all(color) }),
+        };
+        let role = crate::access::access_tree(&self.layout, self.focus).into_iter().find(|access| access.id == node.id);
+        let what = match (&node.key, role) {
+            (Some(key), Some(access)) => format!("{key} · {:?}", access.role),
+            (Some(key), None) => key.clone(),
+            (None, Some(access)) => format!("{:?} {:?}", access.role, access.name),
+            (None, None) => "element".to_owned(),
+        };
+        let Rect { x, y, width, height } = node.rect;
+        let words = format!("{what} · {width:.0}×{height:.0} at {x:.0}, {y:.0}");
+        let content = TextContent { size: 11.0, ..TextContent::new(words) };
+        let text = self.measure.measure(&content, f32::INFINITY);
+        let size = Size::new(text.width + 12.0, text.height + 8.0);
+        let surface = Rect::new(0.0, 0.0, self.size.width, self.size.height);
+        let corner = Float::above().gap(4).place(&node.rect, size, &surface);
+        let label = Rect::new(corner.x, corner.y, size.width, size.height);
+        let (pink, blue, ink) =
+            (crate::paint::Color::hex(0xff_3d9a), crate::paint::Color::hex(0x3d_b8ff), crate::paint::Color::WHITE);
+        vec![
+            outline(node.rect, pink),
+            outline(node.content_rect(), blue),
+            DrawCommand::Rect {
+                rect: label,
+                fill: crate::paint::Color::hex(0x20_1020),
+                radius: 3.0.into(),
+                border: None,
+            },
+            DrawCommand::Text {
+                rect: Rect::new(label.x + 6.0, label.y + 4.0, text.width, text.height),
+                content,
+                color: ink,
+            },
+        ]
+    }
+
+    pub fn set_hints(&mut self, hints: Option<Hints>) {
+        self.hints = hints;
+        self.undrawn = true;
+    }
+
+    pub(super) fn follow_hint(&mut self) {
+        let hinted = |id: Option<NodeId>| {
+            let hinted = |id: &NodeId| self.layout.get(*id).is_some_and(|node| node.hint.is_some());
+            self.chain(id).into_iter().find(hinted)
+        };
+        let wanted = match self.presses.is_empty() && self.hints.is_some() {
+            true => hinted(self.hover).or_else(|| hinted(self.focus)),
+            false => None,
+        };
+        if wanted != self.hinted.map(|(id, _)| id) {
+            self.hinted = wanted.map(|id| (id, self.now));
+            self.undrawn = true;
+        }
+    }
+
+    pub(super) fn hint(&self) -> Vec<DrawCommand> {
+        let (Some(style), Some((id, since))) = (self.hints, self.hinted) else { return Vec::new() };
+        let Some(node) = self.layout.get(id) else { return Vec::new() };
+        let Some(words) = node.hint.clone().filter(|_| self.now - since >= style.delay as f64) else {
+            return Vec::new();
+        };
+        let content = TextContent { size: style.text_size, ..TextContent::new(words) };
+        let (across, down) = (8.0, 5.0);
+        let text = self.measure.measure(&content, style.max_width);
+        let size = Size::new(text.width + across * 2.0, text.height + down * 2.0);
+        let surface = Rect::new(0.0, 0.0, self.size.width, self.size.height);
+        let corner = Float::below().align(Align::Center).gap(6).place(&node.visible_rect(), size, &surface);
+        let rect = Rect::new(corner.x, corner.y, size.width, size.height);
+        let words = Rect::new(rect.x + across, rect.y + down, text.width, text.height);
+        vec![
+            DrawCommand::Rect { rect, fill: style.background, radius: style.radius.into(), border: None },
+            DrawCommand::Text { rect: words, content, color: style.color },
+        ]
+    }
+}

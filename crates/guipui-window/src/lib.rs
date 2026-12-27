@@ -1,0 +1,508 @@
+//! A window on winit and wgpu with a guipui interface in it. Falls back to the CPU with no GPU.
+//!
+//! [`app::run_app`] takes an [`app::App`], which is what most applications want. [`run`] is the shortest way to show something.
+// A page has one window, no tray and no menus of the system's, so what serves them goes unused.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
+pub mod app;
+#[cfg(feature = "dialogs")]
+pub mod dialog;
+mod host;
+mod input;
+mod logger;
+#[cfg(any(target_os = "macos", windows, feature = "tray"))]
+mod menus;
+pub mod multi_window;
+pub mod pad;
+mod pane;
+mod screen;
+mod system;
+#[cfg(feature = "tray")]
+pub mod tray;
+mod viewport;
+mod visit;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use accesskit_winit::Event as AccessEvent;
+use guipui::element::Element;
+use guipui::event::{Event, Key};
+use guipui::file::File;
+#[cfg(feature = "tray")]
+use guipui::geometry::Rect;
+use guipui::geometry::{Point, Size};
+use guipui::menu::Menu;
+use guipui::paint::Color;
+use guipui::paint::display::Hints;
+use guipui::paint::image::{ImageId, Pixmap};
+use guipui::platform::Preferences;
+use guipui::text::TextMeasure;
+use guipui::text::fonts::Fonts;
+use guipui::ui::{Options, Ui};
+use guipui_host::{LINE_PIXELS, default_families};
+use winit::event_loop::{EventLoop, EventLoopProxy};
+#[cfg(target_os = "macos")]
+use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+#[cfg(target_arch = "wasm32")]
+use winit::platform::web::EventLoopExtWebSys;
+
+use crate::host::Host;
+#[cfg(any(target_os = "macos", windows, feature = "tray"))]
+use crate::menus::items::Chosen;
+use crate::multi_window::Windows;
+use crate::pad::{Pad, PadButton, usual};
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+use crate::system::carry::Carried;
+#[cfg(feature = "tray")]
+use crate::tray::{OnTray, Tray};
+#[cfg(target_arch = "wasm32")]
+use crate::web::{INTER, prepare};
+
+pub const NATIVE_MENUS: bool = cfg!(any(target_os = "macos", windows));
+
+pub struct Window {
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub assets: Option<PathBuf>,
+    pub fonts: Vec<Vec<u8>>,
+    pub system_fonts: bool,
+    pub families: Vec<String>,
+    pub hinting: bool,
+    pub scrollbars: bool,
+    pub options: Options,
+    pub hints: Option<Hints>,
+    pub background: Color,
+    pub scale: Option<f32>,
+    pub fullscreen: bool,
+    pub decorated: bool,
+    pub resizable: bool,
+    pub transparent: bool,
+    pub on_top: bool,
+    pub visible: bool,
+    pub in_dock: bool,
+    pub position: Option<Point>,
+    pub display: Option<u32>,
+    pub cover: bool,
+    pub software: bool,
+    pub icon: Option<Icon>,
+    /// Off hides the interface from screen readers, for an application that describes itself to them.
+    pub accessible: bool,
+    /// Types through an unseen text field of the page's in a browser. Without it there's no keyboard on a phone, no
+    /// corrections and no composed letters.
+    pub page_typing: bool,
+    /// Shows how things are laid out on F12, and how long they take on Shift and F12.
+    pub inspector: bool,
+    /// Lets game controllers move the focus and press things. Looking for them wakes the application twice a second.
+    pub controllers: bool,
+    /// What each button of a controller does. `pad::usual` moves the focus with the arrows, presses with the lowest
+    /// button and goes back with the rightmost.
+    pub pad_events: fn(PadButton) -> Option<Event>,
+    /// How far one notch of a mouse's wheel scrolls, in logical pixels.
+    pub wheel_step: f32,
+    pub menus: Vec<Menu>,
+    /// The words in the menus a Mac always has.
+    pub menu_words: MenuWords,
+    #[cfg(feature = "tray")]
+    pub tray: Option<Tray>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuWords {
+    pub about: String,
+    pub services: String,
+    pub hide: String,
+    pub hide_others: String,
+    pub show_all: String,
+    pub quit: String,
+    pub window: String,
+    pub minimize: String,
+    pub zoom: String,
+    pub fullscreen: String,
+    pub bring_all_to_front: String,
+}
+
+impl Default for MenuWords {
+    fn default() -> MenuWords {
+        MenuWords {
+            about: "About".to_owned(),
+            services: "Services".to_owned(),
+            hide: "Hide".to_owned(),
+            hide_others: "Hide Others".to_owned(),
+            show_all: "Show All".to_owned(),
+            quit: "Quit".to_owned(),
+            window: "Window".to_owned(),
+            minimize: "Minimize".to_owned(),
+            zoom: "Zoom".to_owned(),
+            fullscreen: "Toggle Full Screen".to_owned(),
+            bring_all_to_front: "Bring All to Front".to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Icon {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl From<Pixmap> for Icon {
+    fn from(picture: Pixmap) -> Icon {
+        Icon { rgba: picture.data, width: picture.width, height: picture.height }
+    }
+}
+
+impl Default for Window {
+    fn default() -> Window {
+        Window {
+            title: "guipui".to_owned(),
+            width: 1280,
+            height: 800,
+            assets: None,
+            fonts: Vec::new(),
+            system_fonts: true,
+            families: default_families(),
+            hinting: true,
+            scrollbars: true,
+            options: Options { tab_moves_focus: true, ..Options::default() },
+            hints: Some(Hints::default()),
+            background: Color::BLACK,
+            scale: std::env::var("GUIPUI_SCALE").ok().and_then(|scale| scale.parse().ok()),
+            fullscreen: std::env::var_os("GUIPUI_FULLSCREEN").is_some(),
+            decorated: true,
+            resizable: true,
+            transparent: false,
+            on_top: false,
+            visible: true,
+            in_dock: true,
+            position: None,
+            display: None,
+            cover: false,
+            software: std::env::var_os("GUIPUI_SOFTWARE").is_some(),
+            icon: None,
+            accessible: true,
+            page_typing: true,
+            inspector: cfg!(debug_assertions),
+            controllers: true,
+            pad_events: usual,
+            wheel_step: LINE_PIXELS,
+            menus: Vec::new(),
+            menu_words: MenuWords::default(),
+            #[cfg(feature = "tray")]
+            tray: None,
+        }
+    }
+}
+
+/// Given the seconds since opening and since the last frame. Returns true to quit.
+pub type EachFrame<M> = Box<dyn FnMut(&mut Ui<M>, f32, f32) -> bool>;
+
+pub type Between<M> = Box<dyn FnMut(&mut Ui<M>)>;
+
+pub type Incoming<M> = Box<dyn FnMut(&mut Ui<M>) -> Vec<M>>;
+
+#[derive(Clone)]
+pub struct Waker(EventLoopProxy<Wake>);
+
+impl Waker {
+    pub fn wake(&self) {
+        self.0.send_event(Wake::Look).ok();
+    }
+
+    pub fn request(&self, request: Request) {
+        self.0.send_event(Wake::Do(request)).ok();
+    }
+}
+
+#[derive(Debug)]
+enum Wake {
+    Look,
+    #[cfg(target_arch = "wasm32")]
+    Pasted,
+    #[cfg(target_arch = "wasm32")]
+    Resized,
+    #[cfg(target_arch = "wasm32")]
+    Typed,
+    #[cfg(target_arch = "wasm32")]
+    Announce,
+    #[cfg(target_arch = "wasm32")]
+    LetGo,
+    #[cfg(target_arch = "wasm32")]
+    Composing(String),
+    #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
+    Preferences,
+    Do(Request),
+    Access(AccessEvent),
+    #[cfg(any(target_os = "macos", windows, feature = "tray"))]
+    Chosen(Chosen),
+    #[cfg(feature = "tray")]
+    TrayPressed(Option<Rect>),
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    Carried(Carried),
+}
+
+impl From<AccessEvent> for Wake {
+    fn from(event: AccessEvent) -> Wake {
+        Wake::Access(event)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Request {
+    Title(String),
+    Visible(bool),
+    Focus,
+    Minimize,
+    Maximize(bool),
+    Move(Point),
+    Resize(Size),
+    Fullscreen(bool),
+    Cover(bool),
+    OnTop(bool),
+    ClickThrough(bool),
+    Drag,
+    /// Opens a web page in the browser, or begins a letter with `mailto:`. In a browser it leaves for it.
+    Visit(String),
+    Menus(Vec<Menu>),
+    #[cfg(feature = "tray")]
+    Tray(Option<Tray>),
+    #[cfg(feature = "tray")]
+    PressTray,
+    Close,
+}
+
+pub const VIEWPORT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+pub trait Viewport {
+    /// The target keeps its picture, so draw only when something changed or `frame.fresh`. Returns true to draw
+    /// again straight away.
+    fn draw(&mut self, frame: &ViewportFrame) -> bool;
+}
+
+pub struct ViewportFrame<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub target: &'a wgpu::TextureView,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    /// Since the window's last frame, and never more than a tenth.
+    pub seconds: f32,
+    pub fresh: bool,
+    /// Whatever was made with an earlier device has to be made again. That's so in the first frame, and after the GPU
+    /// has been reset.
+    pub new_device: bool,
+}
+
+pub struct Hooks<M: Clone> {
+    pub each_frame: Option<EachFrame<M>>,
+    pub idle: Option<Between<M>>,
+    /// Runs `idle` at least this often. Without it, `idle` waits for something to happen or for a `Waker`.
+    pub tick: Option<Duration>,
+    pub incoming: Option<Incoming<M>>,
+    /// Asked when the user closes the window. Returns false to keep it open.
+    pub close_requested: Option<CloseRequested<M>>,
+    pub closing: Option<Between<M>>,
+    pub dropped: Option<Dropped<M>>,
+    pub windows: Option<OnWindows<M>>,
+    #[cfg(feature = "tray")]
+    pub tray: Option<OnTray<M>>,
+    pub raw: Option<Raw<M>>,
+    pub pads: Option<OnPads<M>>,
+    pub preferences: Option<OnPreferences<M>>,
+    pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
+}
+
+impl<M: Clone> Default for Hooks<M> {
+    fn default() -> Hooks<M> {
+        Hooks {
+            each_frame: None,
+            idle: None,
+            tick: None,
+            incoming: None,
+            close_requested: None,
+            closing: None,
+            dropped: None,
+            windows: None,
+            #[cfg(feature = "tray")]
+            tray: None,
+            raw: None,
+            pads: None,
+            preferences: None,
+            viewports: Vec::new(),
+        }
+    }
+}
+
+pub type CloseRequested<M> = Box<dyn FnMut(&mut Ui<M>) -> bool>;
+
+pub type OnWindows<M> = Box<dyn FnMut(&mut Windows<M>)>;
+
+pub type Dropped<M> = Box<dyn FnMut(&mut Ui<M>, File)>;
+
+/// Returns true to keep the input from the interface.
+pub type Raw<M> = Box<dyn FnMut(&mut Ui<M>, &RawInput) -> bool>;
+
+/// Told as the window opens and as they change, for an application that keeps its own theme. Components have
+/// `cx.preferences()`.
+pub type OnPreferences<M> = Box<dyn FnMut(&Preferences) -> Option<M>>;
+
+/// Returns true to keep the controllers from moving the focus and pressing things, until next called.
+pub type OnPads<M> = Box<dyn FnMut(&mut Ui<M>, &[Pad]) -> bool>;
+
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum RawInput {
+    Pointer {
+        position: Point,
+    },
+    Button {
+        button: RawButton,
+        down: bool,
+        position: Point,
+    },
+    Wheel {
+        delta: Point,
+        position: Point,
+    },
+    Key {
+        key: RawKey,
+        down: bool,
+        repeat: bool,
+        text: Option<String>,
+    },
+    /// Keys that were down when it's lost never come up.
+    Focus(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RawButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RawKey {
+    Known(Key),
+    Insert,
+    Shift,
+    Control,
+    Alt,
+    Meta,
+    Other,
+}
+
+type OnMessage<M> = Box<dyn FnMut(&mut Ui<M>, M)>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunError {
+    /// There may be no display, as over SSH.
+    CannotStart(String),
+    Stopped(String),
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunError::CannotStart(why) => write!(formatter, "windows can't be opened here: {why}"),
+            RunError::Stopped(why) => write!(formatter, "the window stopped: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}
+
+pub fn run<M: Clone + 'static>(
+    window: Window,
+    root: Element<M>,
+    on_message: impl FnMut(&mut Ui<M>, M) + 'static,
+) -> Result<(), RunError> {
+    run_each_frame(window, root, on_message, None)
+}
+
+pub fn run_each_frame<M: Clone + 'static>(
+    window: Window,
+    root: Element<M>,
+    on_message: impl FnMut(&mut Ui<M>, M) + 'static,
+    each_frame: Option<EachFrame<M>>,
+) -> Result<(), RunError> {
+    run_hooked(window, root, on_message, |_| Hooks { each_frame, ..Hooks::default() })
+}
+
+pub fn run_hooked<M: Clone + 'static>(
+    window: Window,
+    root: Element<M>,
+    on_message: impl FnMut(&mut Ui<M>, M) + 'static,
+    hooks: impl FnOnce(Waker) -> Hooks<M>,
+) -> Result<(), RunError> {
+    start(window, move |waker, _| Parts { root, on_message: Box::new(on_message), hooks: hooks(waker) })
+}
+
+struct Parts<M: Clone> {
+    root: Element<M>,
+    on_message: OnMessage<M>,
+    hooks: Hooks<M>,
+}
+
+fn start<M: Clone + 'static>(
+    mut window: Window,
+    parts: impl FnOnce(Waker, &mut Window) -> Parts<M>,
+) -> Result<(), RunError> {
+    logger::stand_in();
+    let mut builder = EventLoop::with_user_event();
+    #[cfg(target_os = "macos")]
+    {
+        // It quits without asking, and guipui has its own.
+        builder.with_default_menu(false);
+        if !window.in_dock {
+            builder.with_activation_policy(ActivationPolicy::Accessory);
+        }
+    }
+    let event_loop = builder.build().map_err(|why| RunError::CannotStart(why.to_string()))?;
+    // Kept until everything below has been dropped: on Wayland, freeing what's on the GPU after the connection has closed
+    // crashes, and the event loop closes it as it returns.
+    let _connection = event_loop.owned_display_handle();
+    #[cfg(target_arch = "wasm32")]
+    prepare(event_loop.create_proxy());
+    let Parts { root, on_message, hooks } = parts(Waker(event_loop.create_proxy()), &mut window);
+    let fonts = Fonts::new();
+    fonts.set_hinting(window.hinting);
+    let own = !window.fonts.is_empty();
+    for font in &window.fonts {
+        fonts.load(font.clone());
+    }
+    #[cfg(target_arch = "wasm32")]
+    if !own {
+        fonts.load(INTER.to_vec());
+    }
+    if window.system_fonts && !cfg!(target_arch = "wasm32") {
+        fonts.load_system_fonts();
+        if !own {
+            let families: Vec<&str> = window.families.iter().map(String::as_str).collect();
+            fonts.prefer(&families);
+        }
+    }
+    #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+    let mut host = Host::new(window, root, fonts, on_message, hooks, event_loop.create_proxy());
+    #[cfg(target_arch = "wasm32")]
+    event_loop.spawn_app(host);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        event_loop.run_app(&mut host).map_err(|why| RunError::Stopped(why.to_string()))?;
+        if let Some(why) = host.failed.take() {
+            return Err(why);
+        }
+    }
+    Ok(())
+}

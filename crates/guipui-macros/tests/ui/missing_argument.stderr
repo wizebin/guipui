@@ -1,0 +1,5 @@
+error: `<list>` needs a `row` attribute
+ --> tests/ui/missing_argument.rs:5:34
+  |
+5 |     let _: Element<()> = rsx! { <list count=3 extent=40 /> };
+  |                                  ^^^^

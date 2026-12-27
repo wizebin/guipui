@@ -1,0 +1,963 @@
+# Using guipui in a project
+
+## Start a project
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "todo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.1.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.1.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.1.0" }
+
+[dev-dependencies]
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.1.0", features = ["testing"] }
+```
+
+In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
+place to change the version. Every guipui crate in a project has to use the same tag: two tags are two different libraries
+to cargo, and their types don't mix.
+
+If `cargo tree -d` lists `skrifa` more than once, `cargo update -p skrifa@<the newer> --precise 0.39.0` builds it once.
+
+| You're making | Use |
+| --- | --- |
+| A desktop application | `guipui`, `guipui-window`, and `guipui-widgets` for ready-made controls |
+| An application with a Bevy scene in it | `guipui`, `guipui-bevy-window`, `guipui-widgets` |
+| The interface of a Bevy game | `guipui`, `guipui-bevy` |
+| Something with its own wgpu renderer | `guipui`, `guipui-wgpu` |
+
+## A whole application
+
+An application is some state, a message for each thing that can happen, a `view` that turns the state into elements,
+and an `update` that answers messages.
+
+`src/main.rs`:
+
+```rust
+use guipui::element::{Element, column, row, scroll, text};
+use guipui::style::Length;
+use guipui::ui::Ui;
+use guipui_widgets::controls::{Tone, button, checkbox, field};
+use guipui_widgets::theme::Theme;
+use guipui_window::{RunError, Window, run};
+
+const THEME: Theme = Theme::DARK;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Msg {
+    Typed(String),
+    Add,
+    Toggle(usize),
+}
+
+struct Task {
+    title: String,
+    done: bool,
+}
+
+#[derive(Default)]
+struct App {
+    draft: String,
+    tasks: Vec<Task>,
+}
+
+impl App {
+    fn update(&mut self, message: Msg) {
+        match message {
+            Msg::Typed(text) => self.draft = text,
+            Msg::Add if self.draft.trim().is_empty() => {}
+            Msg::Add => self.tasks.push(Task {
+                title: std::mem::take(&mut self.draft),
+                done: false,
+            }),
+            Msg::Toggle(index) => self.tasks[index].done = !self.tasks[index].done,
+        }
+    }
+}
+
+fn view(app: &App) -> Element<Msg> {
+    let left = app.tasks.iter().filter(|task| !task.done).count();
+    let tasks = app.tasks.iter().enumerate().map(|(index, task)| {
+        checkbox(&THEME, task.done, task.title.as_str())
+            .key(format!("task-{index}"))
+            .on_press(Msg::Toggle(index))
+    });
+    column()
+        .size(Length::Fill(1.0), Length::Fill(1.0))
+        .pad(24)
+        .gap(12)
+        .provide(THEME)
+        .background(THEME.background)
+        .child(text(format!("{left} to do")).color(THEME.text))
+        .child(
+            row()
+                .width(Length::Fill(1.0))
+                .gap(8)
+                .child(
+                    field(&THEME, app.draft.as_str())
+                        .key("draft")
+                        .width(Length::Fill(1.0))
+                        .placeholder("What needs doing?")
+                        .on_change(|text| Msg::Typed(text.to_owned()))
+                        .on_submit(Msg::Add),
+                )
+                .child(
+                    button(&THEME, "Add", Tone::Primary)
+                        .key("add")
+                        .on_press(Msg::Add),
+                ),
+        )
+        .child(
+            scroll()
+                .size(Length::Fill(1.0), Length::Fill(1.0))
+                .gap(8)
+                .children(tasks),
+        )
+}
+
+fn main() -> Result<(), RunError> {
+    let mut app = App::default();
+    let root = view(&app);
+    let window = Window {
+        title: "To do".to_owned(),
+        width: 480,
+        height: 640,
+        background: THEME.background,
+        ..Window::default()
+    };
+    run(window, root, move |ui: &mut Ui<Msg>, message| {
+        app.update(message);
+        ui.set_root(view(&app));
+    })
+}
+
+#[cfg(test)]
+mod tests;
+```
+
+`cargo run` opens it. The parts worth knowing:
+
+- **The interface only changes when you give it a new root.** `run` hands you each message; change the state, then call
+  `ui.set_root(view(&app))`. Only what differs is laid out and drawn again.
+- **Give a `.key(..)` to whatever repeats, moves or is tested.** Focus, scrolling and component state follow the key. If
+  rows can be removed or reordered, key them by an id of their own and not by their place in the list.
+- **The application holds the text of a field.** `on_change` says what it would become; it changes when the next `view`
+  shows it.
+- **The look is a `Theme` you hand on.** `THEME` here is a constant, so `view` can use it anywhere. One people can change
+  belongs in the application: pass `&app.theme` to what draws, and `.provide(app.theme)` on the root for components, which
+  read it with `theme(cx)`. Without one provided they follow the system.
+- **State only one part of the page cares about**, such as whether a menu is open, can live in a component with
+  `cx.state(..)` and stay out of the app. See [Components](reference.md#components).
+
+## Test it
+
+The `testing` feature drives the interface as a person would, with no window or GPU.
+
+`src/tests.rs`:
+
+```rust
+use guipui::access::Role;
+use guipui::geometry::Size;
+use guipui::ui::Ui;
+
+use crate::{App, Msg, view};
+
+fn answer(app: &mut App, ui: &mut Ui<Msg>, messages: Vec<Msg>) {
+    for message in messages {
+        app.update(message);
+        ui.set_root(view(app));
+    }
+}
+
+#[test]
+fn a_task_is_added_and_ticked_off() {
+    let mut app = App::default();
+    let mut ui = Ui::new(Size::new(480.0, 640.0), view(&app));
+
+    ui.focus_key("draft");
+    let typed = ui.type_text("Water the plants");
+    answer(&mut app, &mut ui, typed.messages);
+    let added = ui.activate_role(Role::Button, "Add");
+    answer(&mut app, &mut ui, added.messages);
+    assert!(ui.visible_texts().iter().any(|text| text == "1 to do"));
+
+    let ticked = ui.click_key("task-0");
+    answer(&mut app, &mut ui, ticked.messages);
+    assert!(ui.visible_texts().iter().any(|text| text == "0 to do"));
+}
+```
+
+`crates/guipui/src/ui/driver.rs` lists everything a test can do. To look at a screen, have a test save a picture of it, which
+needs no window either (`GUIPUI_SHOT=<png>` saves what a real window shows, once it has drawn for a moment). Add this to the tests and run `TODO_SHOT=shot.png cargo test it_draws`:
+
+```rust
+use guipui::text::fonts::Fonts;
+use guipui::paint::image::Textures;
+
+#[test]
+fn it_draws() {
+    let Ok(path) = std::env::var("TODO_SHOT") else { return };
+    let mut app = App::default();
+    app.update(Msg::Typed("Water the plants".to_owned()));
+    app.update(Msg::Add);
+    let fonts = Fonts::new();
+    fonts.load_system_fonts();
+    let mut ui = Ui::new(Size::new(480.0, 640.0), view(&app)).with_measure(fonts.clone());
+    ui.run(0.5);
+    ui.render(2.0, &fonts, &Textures::new()).save_png(path).expect("the picture saves");
+}
+```
+
+## A larger one
+
+`examples/contacts` is a list of people that can be searched and added to, kept in a file. It has what the first one
+lacks: work done in the background, a list of any length, and a dialog that checks what's typed.
+
+`run_app` takes an `App`, which is `view` and `update` as before, and a method for anything else an application might
+want to hear of. It's made by a closure that's given a `Handle`, for sending it messages from any thread:
+
+```rust
+impl guipui_window::app::App for App {
+    type Message = Msg;
+
+    fn view(&self) -> Element<Msg> {
+        view(self)
+    }
+
+    fn update(&mut self, message: Msg, ui: &mut Ui<Msg>) {
+        self.take(message, ui);
+    }
+}
+
+fn main() -> Result<(), RunError> {
+    let window = Window { title: "Contacts".to_owned(), width: 480, height: 640, ..Window::default() };
+    run_app(window, |handle, _| App::new("contacts.txt".into(), handle))
+}
+```
+
+**Loading and saving.** Slow work goes to the handle, which sends a message when it's done. The window is drawn
+meanwhile, so keep what it should say, here a `Status`, in the application:
+
+```rust
+handle.work(move || Msg::Loaded(load(&path).map_err(told)));
+```
+
+Saving is different: with a thread for each, two saves close together can finish in the wrong order and leave the older
+list in the file. So one thread does all of them, and only bothers with the newest that's waiting:
+
+```rust
+while let Ok(people) = lists.recv() {
+    let newest = lists.try_iter().last().unwrap_or(people);
+    told(save(&path, &newest));
+}
+```
+
+`Saver` in the example keeps that thread, and `closing` waits for it to finish.
+
+An error is a message like any other. This one turns adding off, or an empty list could be saved over a file that only
+couldn't be read.
+
+**A list that's searched.** `list` makes only the rows in view, from their place in what was found:
+
+```rust
+let (people, found) = (app.people.clone(), app.found());
+list(found.len(), ROW, move |place| person(found[place], &people[found[place]])).key("people").expand(1)
+```
+
+`people` is an `Arc`, so giving it to the closure copies nothing. `ui.scroll_to_row("people", place)` brings one into view.
+
+**A dialog that checks.** What's being typed is a `Draft` in the application, and the dialog shows while there is one.
+Each field is a `form_row`, which has its name over it and what's wrong under it:
+
+```rust
+let shown = |problem: Option<&'static str>| problem.filter(|_| draft.tried);
+form_row(&THEME, "Email", email, shown(draft.email_problem()))
+```
+
+Trying to add marks it as tried and, with something wrong, moves the focus there with `ui.focus_key("email")`. So nobody is
+told off for a field they haven't got to.
+
+**Testing it.** `Handle::apart()` gives a `Handle` with no window, and what's sent through it. The tests take each message
+from there as the window would, so they wait for the threads and never sleep.
+
+## Where things are
+
+| For | `use` |
+| --- | --- |
+| `column`, `row`, `text`, `input`, `list`, `scroll` | `guipui::element` |
+| `button`, `field`, `checkbox`, `slider`, `tabs`, `form_row` | `guipui_widgets::controls` |
+| `dialog` | `guipui_widgets::dialog` |
+| `drawer` | `guipui_widgets::drawer` |
+| `menu`, `popup` | `guipui_widgets::menu` |
+| `select`, `combo`, `table`, `tree`, `dock`, `palette` | `guipui_widgets::select` and so on, each with its own name |
+| `Theme`, `theme(cx)` | `guipui_widgets::theme` |
+| `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
+| `Color`, `Paint`, `Transform` | `guipui::paint` |
+| `Animated`, `Steps`, `Feel`, `Curve` | `guipui::animation` |
+| `Cx`, `component`, `Callback` | `guipui::component` |
+| `#[component]`, `rsx!` | `guipui_macros` |
+| `run_app`, `App`, `Handle` | `guipui_window::app` |
+| `Window`, `run`, `Request` | `guipui_window` |
+
+[The kitchen sink](../examples/kitchen-sink) has a "How do I..." table, and the code of everything it shows. There are
+applications of a single file too: `cargo run -p guipui-window --example counter`, and `clock`, which hears from another
+thread.
+
+## Keep a big view quick
+
+The interface is built again after each message, which costs little until there are thousands of elements. A thousand
+checkboxes in a `scroll` take a few milliseconds each time. Use `list` for long lists, as it only makes the rows in view.
+If something else is big, make it a component: while its props are the same it isn't built again. Shift and F12 shows
+where the time goes.
+
+## Draw something of your own
+
+`painted(deps, paint)` shows whatever `paint` draws, at the pixels it's shown at. A `Path` is an outline of any shape:
+
+```rust
+fn paint(painter: &mut Painter, filled: &bool) {
+    let mut path = Path::new();
+    path.move_to(Point::new(4.0, 30.0));
+    path.curve_to(Point::new(4.0, 4.0), Point::new(36.0, 4.0), Point::new(36.0, 30.0));
+    path.close();
+    if *filled {
+        painter.fill(&path, Color::WHITE);
+    }
+    painter.stroke(&path, 2.0, Color::WHITE);
+}
+
+painted(filled, paint).size(40, 40).on_press(Msg::Toggle).role(Role::Switch).label("Dome").checked(filled)
+```
+
+`paint` can't capture anything: what it shows comes through `deps`. A `Painter` draws no text. Put `text` over the picture,
+as further children of a `stack`. A picture says nothing to a screen reader, so give it a
+role and a label; [accessibility.md](accessibility.md) has a checklist.
+
+## Draw on the GPU
+
+For a 3D scene, or anything else drawn with wgpu, show a `viewport(id)` element and say what draws it:
+
+```rust
+struct Scene;
+
+impl Viewport for Scene {
+    fn draw(&mut self, frame: &ViewportFrame) -> bool {
+        // Make pipelines the first time, for targets of VIEWPORT_FORMAT, then draw into frame.target.
+        false
+    }
+}
+
+// In the application's `App`:
+fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
+    vec![(ImageId(1), Box::new(Scene))]
+}
+```
+
+- It's called each time the window draws, and its picture is kept in between: with nothing new to show it can do nothing, unless
+  `frame.fresh`. Make pipelines and textures again when `frame.new_device`: the GPU can be reset. Returning true draws again straight away, for something moving.
+- To redraw when the scene changes, set a new root, as for any other change.
+- `on_pointer` follows drags over it, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
+  `stack` holding the viewport, with labels as further children over it.
+- Depend on the same major version of `wgpu` as `guipui-window` does.
+- It needs a GPU: with `software` set, nothing is drawn there. In a Bevy application use a camera's target texture and `image`.
+
+### 3D models
+
+`guipui-model` draws models from `.glb` files in a `viewport`, with a light, a shadow on the ground and their animations:
+
+```rust
+let model = Model::read(include_bytes!("dragon.glb"))?;
+let mut player = Player::default();
+player.play(model.find("idle").ok_or("it has no idle clip")?);
+
+// In Viewport::draw, with the seconds since the last frame:
+player.advance(passed, &model);
+let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, VIEWPORT_FORMAT));
+let size = (frame.width, frame.height);
+stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&model), &View::default());
+```
+
+- `play` loops a clip and `play_once` goes back to the last loop after it. Each eases into the next.
+- Parts moved as a whole and skins held by several bones both work, up to 240 bones, in a browser too.
+- `View` turns, tilts and zooms, and has the colour behind.
+- Materials give their colour, metal, roughness and glow. Pictures on surfaces and shapes that morph aren't read yet.
+
+The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`.
+
+## Animate
+
+An element's `.motion(..)` moves, turns, sizes or fades it without laying anything out again. A number to move it by comes from
+`cx.animated`, which the library keeps going between frames:
+
+```rust
+let along = cx.animated("along", 0.0);
+along.aim(if *open.get() { 200.0 } else { 0.0 }, Feel::BOUNCY);
+let shift = |x: f32| Transform { translate: Point::new(x, 0.0), ..Transform::default() };
+column().motion(along.motion(shift))
+```
+
+`aim` is for while rendering, and springs to its target from wherever it is. To set something off yourself, `play` some steps
+from a button, a timer, an effect or a `Proxy`:
+
+```rust
+let steps = Steps::new()
+    .ease_to(200.0, 0.3, Curve::Out)
+    .wait(0.5)
+    .spring_to(0.0, Feel::SMOOTH)
+    .then(trips.update(|trips| *trips += 1));
+button(&theme, "Go", Tone::Primary).on_press(along.play(steps))
+```
+
+- `then` does what it's given once the steps before it are over: a change to state, a `SideEffect`, or another number's `play`.
+  Playing something else first forgets it.
+- `.on_rest(Msg::Gone)` on the element tells the application each time its motion comes to rest, as for removing what faded out.
+- `forever()` goes round again. `set(value)` puts a number somewhere at once.
+- Use `aim` or `play` on a number, not both, as rendering again would aim it back.
+- `animated_many("rows", count, |_| 0.0)` is one for each of several things.
+- Where less motion is asked for, each step is at its end at once, and what follows still happens.
+- Layout doesn't follow a number, so what's around the element stays where it is.
+
+### Swipes
+
+```rust
+row().on_swipe(SwipeWay::Sideways, move |swipe| match swipe.phase {
+    SwipePhase::Began | SwipePhase::Moved => along.set(swipe.moved),
+    SwipePhase::Ended if swipe.heading().abs() > 150.0 => along.play(leave.clone()),
+    _ => along.play(Steps::new().spring_to(0.0, Feel::BOUNCY).from_speed(swipe.speed)),
+})
+```
+
+- `heading()` is how far it would coast, so a short flick counts as much as a long pull.
+- A finger scrolls instead wherever something nearer to it can still go that way. At the end of a list it's a swipe again.
+- With a mouse it's a drag. Text that can be selected is selected instead.
+- `.on_edge_swipe(Edge::Left, 24.0, ..)` only hears one that begins near that edge, and what's there can still be pressed.
+- Give a button or a key for the same thing. A swipe is hard to find, and not everybody can make one.
+
+`drawer(props, panel, page)` is a side panel made this way: a finger pulls it out from an edge and pushes it back.
+
+## Shaders
+
+A `Shader` is WGSL with an `effect` that says what colour each place of an element is. An `Effect` is one with up to
+eight numbers for it to read:
+
+```rust
+const FADE: &str = "
+fn effect(uv: vec2<f32>) -> vec4<f32> {
+    return shown(uv) * smoothstep(0.0, view.values[0].x, uv.y);
+}";
+
+column().effect(Effect::new(Shader::new(FADE)).values(&[0.3])).child(list)
+```
+
+- `shown(uv)` is the colour drawn there, linear and premultiplied. `view` has the `size`, `scale`, `time`, `pointer` and
+  `values`. `guipui::paint::shader` describes each.
+- One that uses the time needs `.moving()`, which draws every frame. One that draws outside the element, as a glow does,
+  needs `.reach(pixels)`.
+- `ui.set_overlay(Some(effect.into()))` puts one over the whole window. One that moves things about, such as a curved screen,
+  is an `Overlay` with a `bend`, so that presses land on what's seen under them.
+- `.effect_by(|input| ..)` works one out for each frame. Its `input` says where the pointer is and where and when the last
+  press was, anywhere in the window, so an effect can answer them without rendering anything again.
+- A mistake in the source is printed with its line, and kept in `shader.problem()`. The element then shows unchanged.
+  `guipui_wgpu::effects::problem_in(source)` lets a test check there's none.
+- An element with an effect is drawn apart and then put in place, which costs more than drawing it directly. Use them for
+  the few things that need one, not for every row of a list.
+- With no GPU, and in Bevy, elements show unchanged.
+
+The kitchen sink's Shaders page has foil, water, burning, and an old television over the whole window. Its Living backdrop
+is a gradient that leans to the pointer and ripples from presses and keys.
+
+## Work in the background
+
+Give slow work to the `Handle` that `run_app` gives, and hear what came of it as a message:
+
+```rust
+Msg::Open(path) => {
+    self.status = Status::Loading;
+    self.handle.work(move || Msg::Opened(read(&path)));
+}
+Msg::Opened(Ok(document)) => self.document = document,
+Msg::Opened(Err(why)) => self.status = Status::Failed(why.to_string()),
+```
+
+It's done on a thread of its own, or in a browser, which has none, once the page has drawn. `send_after(wait, message)` is a
+timer. A thread you keep can `send` through a clone of the handle at any time, which wakes the window and calls `update` as for
+a message from the interface.
+
+These methods of `App` hear of the rest:
+
+| | |
+| --- | --- |
+| `opened` | Once, with the interface in place. |
+| `idle` | After anything has happened, and not otherwise. Return true if there's something new to show. |
+| `tick` | How often `idle` should run at least, for a clock, or for what's done once nobody has touched the application for a while. |
+| `dropped` | A file dropped where no element takes it. |
+| `close_requested` | The user is closing the window. Return false to keep it open. |
+| `closing` | Once, as it closes. |
+| `raw` | Every key and button, before the interface has it, for a game or for controlling another computer. Return true to keep one from the interface. |
+| `show` | Whenever there may be something new to show. It sets the root to `view()`, unless you do more or less in one of your own. |
+
+`run_hooked` is what `run_app` is made with. It takes the same as closures, in a `Hooks`, and suits something small.
+
+## Control the window
+
+`Window` says how it opens. Besides its title, size and `background`:
+
+| | |
+| --- | --- |
+| `position` | Where its top left corner goes, in logical pixels of the desktop. |
+| `decorated: false` | No title bar or border, for one that draws its own. |
+| `resizable: false` | A fixed size. |
+| `transparent: true` | What's behind shows through a see-through `background`. Needs a GPU. |
+| `display` | The screen to open in the middle of, by its id in `windows.displays()`. |
+| `cover: true` | Covers that screen, menu bar and all. |
+| `on_top: true` | Stays over other windows. |
+| `visible: false` | Opens hidden, to show later. |
+| `in_dock: false` | Stays out of the Dock or taskbar. |
+| `icon` | An `Icon` of RGBA pixels, for Windows and Linux. macOS uses the bundle's. |
+| `software: true` | Draws on the CPU. |
+| `accessible: false` | Hides the interface from screen readers. |
+| `hints: None` | No tooltips. Given a `Hints`, how they look and how long they wait. |
+| `options` | How the interface behaves, as an `Options`: whether Tab moves the focus, for one. |
+| `inspector: true` | F12 outlines what's under the pointer, and Shift with F12 shows how long frames take. Debug builds have them already. |
+| `controllers: false` | Ignores game controllers. Looking for them wakes an idle application twice a second. |
+
+While it's open, change it from any thread with a `Request` through the `Handle`:
+
+```rust
+fn close_requested(&mut self, _ui: &mut Ui<Msg>) -> bool {
+    self.handle.request(Request::Visible(false));
+    false
+}
+```
+
+`close_requested` is asked when the user closes the window, and returns false to keep it open, as to ask about unsaved work
+or to stay in the tray. `Request::Close` closes it without asking. The others are `Title`, `Visible`, `Focus`, `Minimize`,
+`Maximize`, `Move`, `Resize`, `Fullscreen`, `Cover` (over the whole screen, with no space of its own on macOS), `OnTop`,
+`ClickThrough` (the pointer goes to what's behind) and `Drag` (from a press on your own title bar, moves the window with the
+pointer). `Visit` opens a web page in the user's browser.
+
+### Several windows
+
+`App::windows` is called whenever something may have changed, to open other windows, change what they show and close them:
+
+```rust
+fn windows(&mut self, windows: &mut Windows<Msg>) {
+    if !self.settings_open {
+        return windows.close("settings");
+    }
+    if let Some(ui) = windows.ui("settings") {
+        ui.set_root(settings(self));
+    } else {
+        let window = Window { title: "Settings".to_owned(), width: 400, height: 300, ..Window::default() };
+        windows.open("settings", window, settings(self));
+        windows.on_close("settings", Msg::CloseSettings);
+    }
+}
+```
+
+- Each window has an interface of its own, and their messages all go to `update`, with the main window's interface.
+- It's called often, so set a new root only when the state has changed since the last one.
+- Closing the main window closes the application. Without `on_close`, the user closing another just closes it.
+- `windows.request(name, ..)` does to that window what `Handle::request` does to the main one.
+- To cover every screen, open one with `cover: true` for each of `windows.displays()`, as `examples/screenshot` does.
+
+### No console on Windows
+
+Windows opens a console beside any program that isn't marked as having a window of its own. Rust leaves that mark to the
+program, and a library can't make it, so put this first in `main.rs`:
+
+```rust
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+```
+
+The condition keeps the console in debug builds, where it shows what's printed.
+
+## Menus and shortcuts
+
+Offer what the menus do as commands on the root element, then name them in menus:
+
+```rust
+column()
+    .command(Command::simple("save", "Writes the file.", Msg::Save).shortcut(Shortcut::main(Key::Character('s'))))
+    .command(Command::simple("snap", "", Msg::Snap).title("Snap to grid").checked(self.snapping))
+
+let menus = vec![
+    Menu::new("File").command("save"),
+    Menu::new("View").command("snap").separator().menu(Menu::new("Zoom").commands(["zoom_in", "zoom_out"])),
+];
+run(Window { menus, ..Window::default() }, view(&app), on_message);
+```
+
+Put `.help()` on a Help menu, and macOS adds its search to it.
+
+`Shortcut::main` holds Command on a Mac and Control elsewhere, and `.also(..)` gives a command a second one. Titles, ticks,
+shortcuts and whether an item can be used follow the commands by themselves. `Request::Menus` changes the menus later.
+
+- **macOS** always has a menu bar. guipui adds the application and Window menus round yours, in the words of `Window::menu_words`, and Quit asks
+  `close_requested` first.
+- **Windows** gets one when there are menus.
+- **Elsewhere** `NATIVE_MENUS` is false: draw the same menus with `guipui_widgets::menu_bar`.
+
+While a text field has the focus, Undo, Cut, Copy, Paste and Select all in a menu act on the field if their shortcuts are
+the usual ones.
+
+To let people change shortcuts, show `guipui_widgets::shortcuts` with `ui.commands()` and a `Keymap`. It gives back the
+changed `Keymap`: pass that to `ui.set_keymap(..)`, and the menus, the palette and the keys all follow. Save it with
+`keymap.to_string()` and read it with `Keymap::parse(..)`, which skips lines it can't read. A command's name is what's saved,
+so keep names the same between versions. For a control of your own, `.on_shortcut(..)` hears every key while focused.
+
+### Editing text
+
+What keys do in text are commands too, such as `text.line_start`. `TextCommand::all()` lists them with their usual keys,
+which differ between Apple's systems and the rest. The same `Keymap` changes them, with a line for each and as many keys as
+you like:
+
+```text
+text.line_start = cmd+left, home
+text.delete_to_line_start = cmd+backspace
+text.select_next = ctrl+d
+```
+
+To have them in `guipui_widgets::shortcuts` beside your own, add `TextCommand::infos()` to its commands. `.on_keys(..)` on an
+element hears each key and the command it ran, as the kitchen sink's Text keys page shows.
+
+A `Language` says what the code editor colours. Make one from words, or around a parser:
+
+```rust
+let recipes = Language::new("Recipes").keywords(["mix", "rest", "bake"]).comment("#").quote("\"");
+let parsed = Language::parsed("Mine", |source| my_parser(source));
+```
+
+A parser gives back `(Part, Range<usize>)` for each piece that isn't plain, in order, by its bytes. `Part::Own(color)` is for
+anything the theme has no colour for. Rust, JavaScript, Python, SQL and JSON come ready made.
+
+There are three ways to change how text behaves, from the simplest:
+
+1. `Extras` on the code editor switches its line numbers, matches, brackets and closing pairs on and off.
+2. A `Keymap` changes which keys run which commands.
+3. A `Plugin` adds something new, to any field or selectable text with `.plugin(..)`, or to the editor with `plugins`:
+
+```rust
+Plugin::new("chores")
+    .marks(move |writing| todos(writing.text, color))
+    .command("chores.sort_lines", "Sort lines", Shortcut::new(Key::Function(5)), sort_lines)
+```
+
+`marks` colours places behind the text, `command` is a function from the text and its cursors to `Edits`, and `typing` can do
+something else with what's typed. A plugin only looks and answers, so undo and several cursors work without it knowing. Marks
+are worked out each time the text is drawn, so keep them quick.
+
+### Styled text
+
+A `RichText` is some text and how parts of it look:
+
+```rust
+let words = RichText::from("Read ")
+    .styled("the guide", TextStyle::new().underline().link("guide"))
+    .and(" before you ")
+    .styled("start", TextStyle::new().bold());
+rich(words).on_link(|to| Msg::Open(to.to_owned()))
+```
+
+A link looks only as its style says. It can be pressed, reached with Tab and found by a screen reader.
+
+Elements go among the words, and wrap with them. Text with nothing else to it joins the words around it, keeping its own
+size, weight, font and colour:
+
+```rust
+text("Press ").child(keycap("Ctrl")).child(" and ").child(text("hold").weight(700)).child(" it.")
+```
+
+`rich_input` edits a `RichText` as `input` does a `String`. `on_rich_change` is told what it would become after each edit, and
+undoing brings styles back too. `rich_editor` in `guipui_widgets::rich` is one with buttons. For buttons of your own, press a
+`Restyle`, which goes to whatever is selected:
+
+```rust
+let bold = TextStyle::new().bold();
+let field = rich_input(&words).on_rich_change(|words| Msg::Wrote(words.clone())).on_selection(|now| Msg::Selected(now.clone()));
+let button = button(&theme, "Bold", Tone::Plain).on_press(Restyle::Toggle(bold)).focusable(false);
+```
+
+The button mustn't take the focus, or nothing would be selected. `now.style(&words)` in `on_selection` says what's true of
+all that's selected, for showing which buttons are on.
+
+### An editor of your own
+
+When a field won't do, any element can be somewhere to type. `.text_entry(TextEntry { .. })` says what's in it and where its
+caret is, for a phone's keyboard, an input method and a screen reader. What's typed comes to `on_text` and `on_key`, what an
+input method is composing to `on_compose`, and what a phone's keyboard or a screen reader changed to `on_replace`. Give it the
+`lines` too, from `TextMeasure::lines`, for a screen reader to follow the caret.
+
+### In the tray
+
+With the `tray` feature of `guipui-window`, an application can have an icon in the menu bar on macOS, the taskbar on
+Windows, or the panel on Linux. Its menu names commands, as the menu bar's do:
+
+```rust
+let menu = Menu::new("Drawing").command("show_window").separator().command("quit");
+let tray = Tray::new("Drawing", canvas_picture.into()).template().menu(menu);
+run_app(Window { tray: Some(tray), ..Window::default() }, |handle, _| App::new(handle))
+```
+
+- `Request::Tray` changes it later, such as `.words(Some("0:07".to_owned()))` for words beside the icon, or takes it away
+  with `None`.
+- Pressing the icon opens the menu. To do something else, such as show a panel under it, use `App::tray`: it's told where
+  the icon is, and the menu moves to the other mouse button.
+- To live in the tray, set `visible` and `in_dock` to false, and have `close_requested` send `Request::Visible(false)` and
+  return false.
+- On Linux there's no saying where the icon is, some desktops show no tray without an extension, and the desktop decides
+  which button opens the menu. Under Wayland a window can't be hidden, or brought to the front by the application.
+
+`examples/kitchen-sink` has a menu, and `examples/screenshot` a panel.
+
+### From any application
+
+`guipui-hotkeys` listens for shortcuts while another application is in front. Add it only if you need it:
+
+```rust
+let mut hotkeys = Hotkeys::new(move |name| handle.send(Msg::Pressed(name.to_owned())))?;
+let refused = hotkeys.set([("capture", Shortcut::main(Key::Character('a')).alt().shift())]);
+```
+
+- Make it in `App::opened`, and keep it: dropping it stops listening.
+- `set` replaces what it listens for, and gives back those it couldn't have and why, such as when another application
+  has them. Tell the person, and let them choose another.
+- Every application loses a key while you have it, so each needs Control, Alt or Command, or to be a function key. Three
+  held keys are the least likely to be missed.
+- While a person is choosing a shortcut, `hotkeys.pause(ui.takes_shortcuts())` lets the old one through.
+- macOS asks for no permission. On Linux it needs X11: under Wayland, applications can't do this, and `Hotkeys::new`
+  says `Unsupported`.
+
+`examples/screenshot` does all of this.
+
+### Keys that are held
+
+A shortcut happens as its key goes down. To know how long a key is held, listen for both ends of it:
+
+```rust
+column().on_key_change(|change: &KeyChange| Msg::Steer(change.key, change.down))
+```
+
+- It hears keys while the focus is within the element, or nowhere.
+- Each key goes down once, however long it's held, and letters are in lower case.
+- Leaving the window lets go of everything, so nothing is stuck when it comes back.
+
+### Pens
+
+A `PointerEvent` has a `kind`, and a `pressure` from 0 to 1, which is always 1 from a mouse. Pressure comes from a tablet on
+macOS, from a pen or finger that can tell on Windows, and from a pen in a browser. On Linux a pen is a mouse, and in Bevy too.
+
+### What the system is set to
+
+A component without a theme provided follows the system, as `Theme::of(&cx.preferences())` does anywhere else. An application that
+keeps its own theme is told as the window opens and at each change:
+
+```rust
+fn preferences(&mut self, preferences: &Preferences) -> Option<Msg> {
+    Some(Msg::Preferences(*preferences))
+}
+```
+
+- `dark` is None where the system doesn't say, as on a Linux desktop without a settings portal.
+- `less_motion` ends entrances at once. For movement that never rests, check `input.less_motion` in `.motion` or `.effect_by`.
+- On macOS and Windows a change to movement or contrast is seen when a window next gets the focus.
+- In Bevy, call `ui.set_preferences(..)` from the application.
+
+## The clipboard and files
+
+Text fields copy and paste by themselves. To do more, use `guipui_host::clipboard::SystemClipboard` in the application:
+
+```rust
+let files = clipboard.read_files();
+let picture = clipboard.read_kind("image/svg+xml");
+clipboard.write_kinds(&svg, &[("image/svg+xml", svg.as_bytes())]);
+```
+
+- Look for files first: the text beside a copied file is only its name.
+- `write_kinds` gives text along with richer kinds, named by MIME type, so whatever is pasted into can choose.
+- Hold it as a `Box<dyn Platform>`, and tests can use `MemoryClipboard` instead.
+
+All of it works on macOS, Windows and Wayland. X11 has text and files but no other kinds.
+
+An element takes files dragged from other applications with `.on_drop`, and `.on_files_over` says when they're over it:
+
+```rust
+column()
+    .on_files_over(Msg::Over)
+    .on_drop(|files: &[File]| Msg::Open(files.to_vec()))
+```
+
+- A `File` has a name, a size and `read()`. It has a path too, except in a browser.
+- `App::dropped` is given each file dropped where no element takes it.
+- X11 doesn't say where files are, so there they go to the last element that takes any.
+
+Files leave the same way, on macOS and Windows, with `.drag_files`:
+
+```rust
+row().drag_files(move || vec![File::held("notes.txt", notes.clone())])
+```
+
+- It's asked for the files as the drag begins. One with no path is written to a temporary folder first, so what receives it can
+  read it.
+- Elsewhere nothing happens, so give another way too, such as a Save button. A host of your own finds the files at
+  `ui.take_carried_out()`.
+
+To open and save, turn on `guipui-window`'s `dialogs` feature. The answer comes on another thread, so send
+it as a message:
+
+```rust
+let Some(waker) = self.handle.waker() else { return };
+let (chosen, told) = (self.handle.clone(), self.handle.clone());
+Dialog::new().kind("Pictures", &["png", "jpg"]).open(waker, move |file| chosen.send(Msg::Chosen(file)));
+Dialog::new().name("notes.txt").save(waker, contents, move |saved| told.send(Msg::Saved(saved.is_ok())));
+```
+
+In a browser, opening shows the page's file picker and saving downloads. The `Files` demo in the kitchen sink does all of
+this.
+
+## Controllers
+
+A controller moves the focus and presses things with nothing to set up. To read it yourself, as a game would, use
+`App::pads`. It's given every connected `Pad`, with its sticks, triggers and buttons, each time one changes:
+
+```rust
+fn pads(&mut self, pads: &[Pad], _ui: &mut Ui<Msg>) -> bool {
+    self.game.steer(pads);
+    self.game.is_playing()
+}
+```
+
+Returning true keeps controllers from moving the focus. `Window::pad_events` says what each button does otherwise. A browser shows a controller only once something on it is pressed,
+and may do so only over `https` or on `localhost`.
+
+## Screen readers and AI
+
+Screen readers work without any setup; [accessibility.md](accessibility.md) says what to tell them about elements of your own. To let
+an AI use the application, see [mcp.md](mcp.md).
+
+## Build for Linux on a Mac or Windows
+
+`cargo build --target` isn't enough, because it needs Linux's own libraries. With Docker running, `scripts/build-linux.sh`
+builds the sample apps for the kind of processor the computer has, and shows what a build needs.
+
+## Build for the web
+
+The same application runs in a browser, on WebGPU or else WebGL. `scripts/build-web.sh` builds a sample app as a page, and
+shows what a build needs: `cargo build --target wasm32-unknown-unknown`, then `wasm-bindgen --target web`, and a page that
+starts it.
+
+- It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page.
+- A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `web::INTER` is there to give
+  along with yours. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
+  give a font that has them, or they show as empty space.
+- `run` returns at once, and the application goes on running.
+- Use `web_time` in place of `std::time` for `Instant` and `SystemTime`, which panic in a browser. There are no threads, and
+  files only as they're dropped or chosen.
+- A page is one window: it has no tray, no menus of the system's, and `App::windows` isn't called.
+- Copying needs `https` or `localhost`. Pasting text works with the browser's own Paste.
+- Typing goes through an unseen text field of the page's, which is how a phone shows its keyboard and how letters are
+  composed. `Window::page_typing` turns it off.
+
+## Build it in GitHub Actions
+
+Linux needs the packages listed in `.github/workflows/test.yml` to build a window.
+
+## Change guipui and a project together
+
+Clone guipui beside the project and add this to the project's `.cargo/config.toml`, which should be in its `.gitignore`:
+
+```toml
+[patch."https://github.com/wizebin/guipui"]
+guipui = { path = "../guipui/crates/guipui" }
+guipui-accesskit = { path = "../guipui/crates/guipui-accesskit" }
+guipui-bevy-window = { path = "../guipui/crates/guipui-bevy-window" }
+guipui-bevy = { path = "../guipui/crates/guipui-bevy" }
+guipui-gpu = { path = "../guipui/crates/guipui-gpu" }
+guipui-host = { path = "../guipui/crates/guipui-host" }
+guipui-hotkeys = { path = "../guipui/crates/guipui-hotkeys" }
+guipui-macros = { path = "../guipui/crates/guipui-macros" }
+guipui-mcp = { path = "../guipui/crates/guipui-mcp" }
+guipui-model = { path = "../guipui/crates/guipui-model" }
+guipui-wgpu = { path = "../guipui/crates/guipui-wgpu" }
+guipui-widgets = { path = "../guipui/crates/guipui-widgets" }
+guipui-window = { path = "../guipui/crates/guipui-window" }
+```
+
+Cargo warns about the ones a project doesn't use; that's harmless. `Cargo.lock` changes while the override is there, so
+before committing remove it and run `git checkout Cargo.lock`.
+
+## Release a version of guipui
+
+1. Run `cargo test --workspace` on a machine with a GPU. GitHub's have none, so its run skips the tests that compare
+   what the GPU draws.
+2. Set `version` in `Cargo.toml` and the tags in this guide and the README, run `cargo check` so `Cargo.lock` follows,
+   and commit.
+3. `git tag v<version>`, then `git push origin main v<version>`. Never move a tag that's been pushed.
+
+## Writing it like HTML
+
+With `guipui-macros` among the dependencies, `rsx!` writes the same elements as tags. Each attribute is the method of that name, and
+braces hold any Rust, including elements made with builders:
+
+```rust
+use guipui_macros::{component, rsx};
+
+#[component]
+fn counter(cx: &mut Cx) -> Element<Msg> {
+    let count = cx.state("count", || 0i32);
+    rsx! {
+        <row gap=12 align={Align::Center}>
+            <text font_size=22>{count.get()}</text>
+            {button(&Theme::DARK, "More", Tone::Primary).on_press(count.update(|count| *count += 1))}
+        </row>
+    }
+}
+```
+
+The tags are the elements in `guipui::element` and your own components. What an element is made with is an attribute too, as
+in `<input value={name} />`. A name alone passes `true`, or nothing to a method that takes nothing, as `clip` does.
+`<my_component key={id} />` gives the component a key, as it does an element. A control from `guipui-widgets` goes in braces. Every page of the kitchen sink is written both ways.
+
+## Words and other languages
+
+The controls in `guipui-widgets` say a few things of their own, such as `Close` on a panel or `Find a command`. Provide a
+`Words` around the interface, as for a `Theme`, to change any of them:
+
+```rust
+use guipui_widgets::words::Words;
+
+view(&app).provide(Words { close: "Fermer".into(), close_named: "Fermer {}".into(), ..Words::default() })
+```
+
+## Switches for trying things out
+
+These environment variables work in any application with a guipui window, without building it again:
+
+| | |
+| --- | --- |
+| `GUIPUI_SCALE=2` | Draws at that scale, whatever the screen's. |
+| `GUIPUI_FULLSCREEN=1` | Opens filling the screen. |
+| `GUIPUI_SOFTWARE=1` | Draws on the CPU. |
+| `GUIPUI_SHOT=<png>` | Saves a picture of what the window shows, once it has drawn for a moment. |
+| `GUIPUI_PROFILE=<file>` | Saves where the time of the last few seconds went as the application closes. |
+| `GUIPUI_LOG=debug` | Prints what game controllers send, and with `GUIPUI_SOFTWARE` how long each frame took. |
+
+guipui reports its own problems, such as a missing font or two elements with one key, through the
+[`log`](https://docs.rs/log) crate. With no logger set up, a window prints warnings and errors, on the web to the
+browser's console. To have them elsewhere, set up a logger before calling `run`.
+
+## A host of your own
+
+Anything that can draw a display list can hold a guipui interface. After handing `Ui` its events, draw when
+`ui.needs_frame()` says so. When it doesn't, `ui.next_timer()` says in how many seconds it next will, and `ui.idle(seconds)`
+tells it that they've passed. `ui.caret_area()` is where to put an input method's window.
+
+Send `Event::KeyChange` for each key beside the `Key` or `Text` it makes, `Event::Button` for every mouse button but the main one,
+and `Event::LetGo` when the window loses the focus. The secondary button going down is sent as `Event::Secondary` too, after
+its `Event::Button`.

@@ -1,0 +1,151 @@
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use guipui::paint::image::{Pixmap, Textures};
+use guipui_wgpu::Renderer;
+use softbuffer::SoftBufferError;
+use wgpu::util::new_instance_with_webgpu_detection;
+
+#[cfg(target_arch = "wasm32")]
+use crate::web::Making;
+
+pub type Shared = Arc<winit::window::Window>;
+
+pub enum Screen {
+    Gpu {
+        surface: wgpu::Surface<'static>,
+        config: wgpu::SurfaceConfiguration,
+        renderer: Box<Renderer>,
+    },
+    #[cfg(target_arch = "wasm32")]
+    Waiting(Making),
+    /// Let go of before another is made, as a window can only have one.
+    #[cfg(not(target_arch = "wasm32"))]
+    Lost,
+    Cpu {
+        surface: softbuffer::Surface<Shared, Shared>,
+        picture: Pixmap,
+        textures: Textures,
+    },
+}
+
+pub struct Graphics {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    lost: Arc<AtomicBool>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Graphics {
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    pub fn give_up(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+    }
+}
+
+pub async fn first(window: &Shared) -> Option<(Graphics, wgpu::Surface<'static>)> {
+    // A browser may have WebGPU, or only WebGL.
+    let instance = new_instance_with_webgpu_detection(&wgpu::InstanceDescriptor::default()).await;
+    let surface = instance.create_surface(window.clone()).ok()?;
+    let wanted = wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
+    let adapter = instance.request_adapter(&wanted).await.ok()?;
+    let required_limits = if cfg!(target_arch = "wasm32") {
+        // WebGL's are lower, but the ones it's sure to have are lower than what most have and the shaders need.
+        adapter.limits()
+    } else {
+        wgpu::Limits::default().using_resolution(adapter.limits())
+    };
+    let wanted = wgpu::DeviceDescriptor { required_limits, ..Default::default() };
+    let (device, queue) = adapter.request_device(&wanted).await.ok()?;
+    let lost = Arc::new(AtomicBool::new(false));
+    let losing = lost.clone();
+    device.set_device_lost_callback(move |_, _| losing.store(true, Ordering::Relaxed));
+    Some((Graphics { instance, adapter, device, queue, lost }, surface))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn another(graphics: &Graphics, window: &Shared) -> Option<wgpu::Surface<'static>> {
+    let surface = graphics.instance.create_surface(window.clone()).ok()?;
+    graphics.adapter.is_surface_supported(&surface).then_some(surface)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn gpu_screen(shared: &mut Option<Graphics>, window: &Shared, transparent: bool) -> Option<Screen> {
+    let surface = match shared.as_ref().and_then(|graphics| another(graphics, window)) {
+        Some(surface) => surface,
+        None => {
+            let (graphics, surface) = pollster::block_on(first(window))?;
+            *shared = Some(graphics);
+            surface
+        }
+    };
+    ready(shared.as_ref()?, surface, window, transparent)
+}
+
+fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, transparent: bool) -> Option<Screen> {
+    let Graphics { adapter, device, queue, .. } = graphics;
+    let physical = window.inner_size();
+    let mut config = surface.get_default_config(adapter, physical.width.max(1), physical.height.max(1))?;
+    config.present_mode = wgpu::PresentMode::AutoVsync;
+    // sRGB, so blending happens in linear light.
+    let capabilities = surface.get_capabilities(adapter);
+    config.format = capabilities.formats.iter().copied().find(wgpu::TextureFormat::is_srgb).unwrap_or(config.format);
+    if transparent {
+        // Metal calls it post-multiplied, but its layers take the premultiplied colours the renderer draws.
+        let see_through = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied];
+        let offered = see_through.into_iter().find(|mode| capabilities.alpha_modes.contains(mode));
+        config.alpha_mode = offered.unwrap_or(config.alpha_mode);
+    }
+    // WebGPU has no sRGB surfaces, but draws into one as though it were.
+    let drawn_as = config.format.add_srgb_suffix();
+    if drawn_as != config.format && cfg!(target_arch = "wasm32") {
+        config.view_formats = vec![drawn_as];
+    }
+    surface.configure(device, &config);
+    let renderer = Box::new(Renderer::new(device.clone(), queue.clone(), view_format(&config)));
+    Some(Screen::Gpu { surface, config, renderer })
+}
+
+pub fn view_format(config: &wgpu::SurfaceConfiguration) -> wgpu::TextureFormat {
+    config.view_formats.first().copied().unwrap_or(config.format)
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Screen {
+    pub fn settle(&mut self, window: &Shared, transparent: bool) -> bool {
+        let Screen::Waiting(making) = self else { return true };
+        let Some(made) = making.borrow_mut().take() else { return false };
+        let gpu = made.and_then(|(graphics, surface)| ready(&graphics, surface, window, transparent));
+        let Some(screen) = gpu.or_else(|| cpu_screen(window).ok()) else { return false };
+        *self = screen;
+        true
+    }
+}
+
+pub fn cpu_screen(window: &Shared) -> Result<Screen, String> {
+    let undrawable = |why: SoftBufferError| format!("the window can't be drawn into: {why}");
+    let context = softbuffer::Context::new(window.clone()).map_err(undrawable)?;
+    let surface = softbuffer::Surface::new(&context, window.clone()).map_err(undrawable)?;
+    Ok(Screen::Cpu { surface, picture: Pixmap::new(0, 0), textures: Textures::new() })
+}
+
+/// softbuffer takes 0x00RRGGBB.
+pub fn present(surface: &mut softbuffer::Surface<Shared, Shared>, picture: &Pixmap) {
+    let (Some(width), Some(height)) = (NonZeroU32::new(picture.width), NonZeroU32::new(picture.height)) else {
+        return;
+    };
+    if surface.resize(width, height).is_err() {
+        return;
+    }
+    let Ok(mut buffer) = surface.buffer_mut() else { return };
+    for (word, [red, green, blue, _]) in buffer.iter_mut().zip(picture.data.as_chunks::<4>().0) {
+        *word = u32::from(*red) << 16 | u32::from(*green) << 8 | u32::from(*blue);
+    }
+    buffer.present().ok();
+}

@@ -1,0 +1,646 @@
+use crate::component::Action;
+use crate::element::{Handlers, Toggled};
+use crate::event::{
+    Event, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response, Swipe, SwipePhase,
+};
+use crate::file::File;
+use crate::geometry::{Axis, Edge, Point};
+use crate::id::NodeId;
+use crate::paint::display::transforms;
+use crate::paint::projection::Projection;
+use crate::ui::layout::{Content, Node, ScrollInfo};
+use crate::ui::{DRAG_SLOP, Press, STALE_PRESS_SECONDS, Swiping, Track, Ui};
+use std::iter::successors;
+
+const CARRY_SLOP: f32 = 4.0;
+const USUAL_RATE: f32 = 60.0;
+
+#[derive(Clone, Copy)]
+pub(super) struct Pointing {
+    pub phase: PointerPhase,
+    pub pointer: PointerId,
+    pub kind: PointerKind,
+    pub button: PointerButton,
+    pub clicks: u32,
+    pub position: Point,
+}
+
+impl Press {
+    fn pointing(&self, phase: PointerPhase, position: Point) -> Pointing {
+        let Press { pointer, kind, clicks, .. } = *self;
+        Pointing { phase, pointer, kind, button: PointerButton::Main, clicks, position }
+    }
+}
+
+impl Press {
+    /// What came since the last frame counts too, as a flick can be over within one.
+    fn swipe_speed(&self) -> f32 {
+        if self.moved == 0.0 { self.velocity } else { self.velocity * 0.4 + self.moved * USUAL_RATE * 0.6 }
+    }
+}
+
+impl<M: Clone> Ui<M> {
+    fn unbent(&self, at: Point) -> Point {
+        let Some((overlay, bend)) = self.shown_overlay().and_then(|overlay| Some((overlay, overlay.bend?))) else {
+            return at;
+        };
+        let (width, height) = (self.size.width.max(1.0), self.size.height.max(1.0));
+        let to = bend(Point::new(at.x / width, at.y / height), &overlay.effect.values);
+        Point::new(to.x * width, to.y * height)
+    }
+
+    pub(super) fn unbend(&self, event: &mut Event) {
+        match event {
+            Event::PointerDown { position, .. }
+            | Event::PointerMove { position, .. }
+            | Event::PointerUp { position, .. }
+            | Event::Secondary { position }
+            | Event::Button { position, .. }
+            | Event::Scroll { position, .. }
+            | Event::Fling { position, .. }
+            | Event::FilesOver { position: Some(position) }
+            | Event::FilesDropped { position: Some(position), .. } => *position = self.unbent(*position),
+            _ => {}
+        }
+    }
+
+    pub(super) fn tell(
+        &mut self,
+        from: Option<NodeId>,
+        to: Option<NodeId>,
+        pick: fn(&Handlers<M>) -> Option<&Toggled<M>>,
+        messages: &mut Vec<M>,
+    ) {
+        let (left, entered) = (self.chain(from), self.chain(to));
+        let handler_of =
+            |ui: &Ui<M>, id: NodeId| ui.layout.get(id).and_then(|node| pick(node.handlers.as_deref()?).cloned());
+        for id in left.iter().filter(|id| !entered.contains(id)) {
+            if let Some(handler) = handler_of(self, *id) {
+                self.act(handler(false), messages);
+            }
+        }
+        for id in entered.iter().filter(|id| !left.contains(id)) {
+            if let Some(handler) = handler_of(self, *id) {
+                self.act(handler(true), messages);
+            }
+        }
+    }
+
+    fn pointer_event(&self, index: usize, pointing: Pointing) -> Option<Action<M>> {
+        let node = &self.layout.nodes[index];
+        let follow = node.handlers.as_ref().filter(|_| !node.disabled)?.pointer.as_ref()?;
+        Some(follow(&self.pointer_on(index, pointing)))
+    }
+
+    pub(super) fn pointer_on(&self, index: usize, pointing: Pointing) -> PointerEvent {
+        let Pointing { phase, pointer, kind, button, clicks, position } = pointing;
+        let node = &self.layout.nodes[index];
+        let within = self.local_point(index, position).unwrap_or(position);
+        PointerEvent {
+            phase,
+            pointer,
+            kind,
+            button,
+            clicks,
+            pressure: self.pressures.get(&pointer).copied().unwrap_or(1.0),
+            position,
+            local: Point::new(within.x - node.rect.x, within.y - node.rect.y),
+            size: node.rect.size(),
+            modifiers: self.modifiers,
+        }
+    }
+
+    pub(super) fn nearest(&self, index: usize, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
+        let mut current = Some(index);
+        while let Some(at) = current {
+            if accepts(&self.layout.nodes[at]) {
+                return Some(at);
+            }
+            current = self.layout.nodes[at].parent;
+        }
+        None
+    }
+
+    fn track_pointer(&mut self, hovered: usize, pointer: PointerId, kind: PointerKind, position: Point) -> Vec<M> {
+        let tracks =
+            |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.track.is_some());
+        let mut messages = Vec::new();
+        if let Some(index) = self.nearest(hovered, tracks) {
+            let button = PointerButton::Main;
+            let pointing = Pointing { phase: PointerPhase::Move, pointer, kind, button, clicks: 0, position };
+            let event = self.pointer_on(index, pointing);
+            let track = self.layout.nodes[index].handlers.as_ref().and_then(|handlers| handlers.track.clone());
+            if let Some(track) = track {
+                self.act(track(&event), &mut messages);
+            }
+        }
+        messages
+    }
+
+    fn explorable(&self, index: usize) -> bool {
+        let handlers = |node: &Node<M>| node.handlers.clone().filter(|_| !node.disabled);
+        let told = |index: usize| {
+            handlers(&self.layout.nodes[index])
+                .is_some_and(|handlers| handlers.hover.is_some() || handlers.track.is_some())
+        };
+        let pressed = handlers(&self.layout.nodes[index]).is_some_and(|handlers| handlers.press.is_some());
+        told(index)
+            || (!pressed
+                && self
+                    .nearest(index, |node| {
+                        node.handlers
+                            .as_ref()
+                            .is_some_and(|handlers| handlers.hover.is_some() || handlers.track.is_some())
+                    })
+                    .is_some_and(told))
+    }
+
+    fn point_finger(&mut self, pointer: PointerId, kind: PointerKind, position: Point) -> Vec<M> {
+        let under = self.hit(position, Node::claims_pointer).filter(|index| self.explorable(*index));
+        self.hover = under.map(|index| self.layout.nodes[index].id);
+        under.map(|index| self.track_pointer(index, pointer, kind, position)).unwrap_or_default()
+    }
+
+    pub(super) fn file_taker(&self, position: Option<Point>) -> Option<usize> {
+        let takes =
+            |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.drop.is_some());
+        match position {
+            Some(position) => self
+                .hit(position, |node| takes(node) || node.claims_pointer())
+                .and_then(|index| self.nearest(index, takes)),
+            None => self.layout.nodes.iter().rposition(takes),
+        }
+    }
+
+    pub(super) fn files_moved(&mut self, over: Option<NodeId>) -> Response<M> {
+        let mut messages = Vec::new();
+        let before = std::mem::replace(&mut self.files_over, over);
+        if before != over {
+            self.tell(before, over, |handlers| handlers.files_over.as_ref(), &mut messages);
+        }
+        Response { messages, consumed: over.is_some() }
+    }
+
+    pub(super) fn files_dropped(&mut self, position: Option<Point>, files: &[File]) -> Response<M> {
+        let taker = self.file_taker(position);
+        let mut response = self.files_moved(None);
+        let handlers = taker.and_then(|index| self.layout.nodes[index].handlers.as_ref());
+        if let Some(drop) = handlers.and_then(|handlers| handlers.drop.clone()) {
+            self.act(drop(files), &mut response.messages);
+            response.consumed = true;
+        }
+        response
+    }
+
+    pub(super) fn hit(&self, point: Point, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
+        let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
+        let nodes = &self.layout.nodes;
+        (0..nodes.len()).rev().find(|index| {
+            let node = &nodes[*index];
+            let inside = match &moved {
+                None => node.contains(point),
+                Some(moved) => self.shows_at(moved, *index, point),
+            };
+            inside && accepts(node)
+        })
+    }
+
+    fn shows_at(&self, moved: &[Projection], index: usize, point: Point) -> bool {
+        let nodes = &self.layout.nodes;
+        let at = |index: usize| moved[index].inverse().and_then(|inverse| inverse.apply(point));
+        if !at(index).is_some_and(|local| nodes[index].covers(local)) {
+            return false;
+        }
+        let above = |index: usize| nodes[index].parent.filter(|_| !nodes[index].floating);
+        let turns = |index: &usize| nodes[*index].moves();
+        let (mut clip, mut from) = (nodes[index].own_clip(), index);
+        while let Some(turned) = successors(Some(from), |index| above(*index)).find(turns) {
+            if !at(turned).is_some_and(|local| clip.contains(local)) {
+                return false;
+            }
+            clip = nodes[turned].within;
+            match above(turned) {
+                Some(parent) => from = parent,
+                None => break,
+            }
+        }
+        clip.contains(point)
+    }
+
+    pub(super) fn local_point(&self, index: usize, point: Point) -> Option<Point> {
+        match self.with_interaction(|interaction| transforms(&self.layout, interaction)) {
+            None => Some(point),
+            Some(moved) => moved[index].inverse().and_then(|inverse| inverse.apply(point)),
+        }
+    }
+
+    /// Pressing where nothing takes the focus gives it up, which puts a phone's keyboard away. Something to press that
+    /// doesn't take it, as in the list under a field, leaves it where it is.
+    fn press_off(&mut self, target: Option<usize>) {
+        let under = self.chain(target.map(|index| self.layout.nodes[index].id));
+        let presses = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.press.is_some());
+        let takes = |id: &NodeId| self.layout.get(*id).is_some_and(|node| node.takes_focus() || presses(node));
+        if self.focus.is_some() && self.text_menu.is_none() && !under.iter().any(takes) {
+            self.set_focus(None);
+        }
+    }
+
+    fn dismiss_outside(&mut self, position: Point) -> Option<Response<M>> {
+        let dismissed = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.dismiss.is_some());
+        let open = self.layout.nodes.iter().rposition(dismissed)?;
+        let under = self.hit(position, |_| true);
+        if under.is_some_and(|under| self.layout.is_within(under, open)) {
+            return None;
+        }
+        let action = self.layout.nodes[open].handlers.as_ref()?.dismiss.clone()?;
+        let mut messages = Vec::new();
+        self.act(action, &mut messages);
+        Some(Response { messages, consumed: true })
+    }
+
+    pub(super) fn secondary(&mut self, position: Point) -> Response<M> {
+        if let Some(dismissed) = self.dismiss_outside(position) {
+            return dismissed;
+        }
+        let under = self.hit(position, |_| true);
+        if under.is_some_and(|index| self.open_text_menu(index, Some(position))) {
+            return Response::consumed();
+        }
+        self.open_context(under.map(|index| self.layout.nodes[index].id), position)
+    }
+
+    pub(super) fn menu(&mut self) -> Response<M> {
+        let marked = || self.marked.as_ref().and_then(|marked| self.layout.index.get(&marked.id()).copied());
+        let Some(index) = self.focused_index().or_else(marked) else { return Response::ignored() };
+        if self.open_text_menu(index, None) {
+            return Response::consumed();
+        }
+        let node = &self.layout.nodes[index];
+        self.open_context(Some(node.id), node.visible_rect().center())
+    }
+
+    pub(super) fn open_context(&mut self, under: Option<NodeId>, position: Point) -> Response<M> {
+        let open = self
+            .chain(under)
+            .into_iter()
+            .filter_map(|id| self.layout.get(id).filter(|node| !node.disabled))
+            .find_map(|node| node.handlers.as_ref()?.context.clone());
+        let Some(open) = open else { return Response::ignored() };
+        let mut messages = Vec::new();
+        self.act(open(position), &mut messages);
+        Response { messages, consumed: true }
+    }
+
+    pub(super) fn pointer_down(&mut self, pointer: PointerId, position: Point, kind: PointerKind) -> Response<M> {
+        let mouse = kind.is_precise();
+        let grabbed = if mouse { None } else { self.grab_handle(position) };
+        if grabbed.is_none()
+            && let Some(dismissed) = self.dismiss_outside(position)
+        {
+            return dismissed;
+        }
+        // A finger scrolls from anywhere, so it only takes hold of a bar it can see.
+        let seen = |track: Track| kind.is_precise() || self.bar(track).shown > 0.0;
+        let thumb = self.thumb_at(position).filter(|(track, _)| seen(*track));
+        if let Some((track, held)) = thumb {
+            self.scrolls.entry(track).or_default().velocity = 0.0;
+            self.drag_thumb(track, held, position);
+        }
+        let target = grabbed.or_else(|| self.hit(position, Node::claims_pointer).filter(|_| thumb.is_none()));
+        let mut messages = Vec::new();
+        let mut captured = false;
+        self.by_finger &= !mouse;
+        let target_id = target.map(|index| self.layout.nodes[index].id);
+        // A finger may be here to scroll, so it's only heard once it lifts or stays.
+        let editing = grabbed.is_some() || (mouse && target.is_some_and(|index| self.edit_press(index, position)));
+        let target = target_id.and_then(|id| self.layout.index.get(&id).copied());
+        let marking = mouse && target.is_some_and(|index| self.mark_press(index, position));
+        let on_text = target.is_some_and(|index| self.is_text(index));
+        if (mouse || !on_text) && !marking && self.text_menu.is_none() && self.marked.take().is_some() {
+            self.undrawn = true;
+        }
+        if mouse && thumb.is_none() {
+            self.press_off(target);
+        }
+        let selecting = editing || marking;
+        if let Some(index) = target {
+            if let Some(action) = self.pointer_event(
+                index,
+                Pointing {
+                    phase: PointerPhase::Down,
+                    pointer,
+                    kind,
+                    button: PointerButton::Main,
+                    clicks: self.counted.count,
+                    position,
+                },
+            ) {
+                self.act(action, &mut messages);
+                captured = true;
+            }
+            for (region, info) in self.scroll_chain(index) {
+                self.scrolls.entry(self.track(region, &info)).or_default().velocity = 0.0;
+            }
+        }
+        let stale = |press: &Press| press.idle >= STALE_PRESS_SECONDS && !press.captured && press.swiping.is_none();
+        self.presses.retain(|press| press.pointer != pointer && !stale(press));
+        self.presses.push(Press {
+            clicks: self.counted.count,
+            pointer,
+            start: position,
+            last: position,
+            kind,
+            target: target.map(|index| self.layout.nodes[index].id),
+            captured,
+            selecting,
+            thumb,
+            dragging: None,
+            swiping: None,
+            moved: 0.0,
+            velocity: 0.0,
+            idle: 0.0,
+            began: self.now,
+            exploring: false,
+        });
+        if !kind.is_precise() {
+            messages.extend(self.point_finger(pointer, kind, position));
+        }
+        Response { messages, consumed: target.is_some() || thumb.is_some() }
+    }
+
+    pub(super) fn pointer_move(&mut self, pointer: PointerId, position: Point, kind: PointerKind) -> Response<M> {
+        let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
+            if !kind.is_precise() {
+                return Response::ignored();
+            }
+            let hovered = self.hit(position, Node::claims_pointer);
+            let hovered_id = hovered.map(|index| self.layout.nodes[index].id);
+            let moved_onto = hovered_id != self.hover;
+            self.hover = hovered_id;
+            self.hover_bar(Some(position));
+            if self.options.focus_follows_pointer
+                && moved_onto
+                && hovered.is_some_and(|index| self.layout.nodes[index].takes_focus())
+            {
+                self.leave_field(hovered_id);
+                self.focus = hovered_id;
+            }
+            let messages = hovered.map(|index| self.track_pointer(index, pointer, kind, position)).unwrap_or_default();
+            return Response { messages, consumed: hovered.is_some() };
+        };
+        self.presses[press_index].idle = 0.0;
+        let press = &self.presses[press_index];
+        if let Some((track, held)) = press.thumb {
+            self.drag_thumb(track, held, position);
+            return Response::consumed();
+        }
+        // What it began on may have been scrolled out of the list by now.
+        if let Some(track) = press.dragging {
+            let delta = position - press.last;
+            self.presses[press_index].last = position;
+            return self.drag_region(press_index, track, delta);
+        }
+        if press.swiping.is_some() {
+            return self.follow_swipe(press_index, SwipePhase::Moved, position);
+        }
+        let Some(target) = press.target.and_then(|id| self.layout.index.get(&id).copied()) else {
+            return Response::ignored();
+        };
+        if press.selecting {
+            self.presses[press_index].last = position;
+            self.undrawn = true;
+            self.edit_drag(target, position);
+            self.mark_drag(target, position);
+            return Response::consumed();
+        }
+        if press.kind.is_precise()
+            && (position - press.start).length() >= CARRY_SLOP
+            && let Some(files) = self.carried_from(target)
+        {
+            let response = self.pointer_cancel(pointer);
+            self.carried_out = Some(files).filter(|files| !files.is_empty());
+            return response;
+        }
+        if press.captured {
+            let action = self.pointer_event(target, press.pointing(PointerPhase::Move, position));
+            self.presses[press_index].last = position;
+            let mut messages = Vec::new();
+            if let Some(action) = action {
+                self.act(action, &mut messages);
+            }
+            return Response { messages, consumed: true };
+        }
+        if press.exploring {
+            return Response { messages: self.point_finger(pointer, kind, position), consumed: true };
+        }
+        let travelled = position - press.start;
+        if travelled.length() < DRAG_SLOP {
+            return Response::consumed();
+        }
+        let explores = !press.kind.is_precise() && self.explorable(target);
+        if !explores && let Some(swiping) = self.swiper(target, press, travelled) {
+            self.hover = None;
+            self.presses[press_index].swiping = Some(swiping);
+            return self.follow_swipe(press_index, SwipePhase::Began, position);
+        }
+        if press.kind.is_precise() {
+            return Response::consumed();
+        }
+        let chain = self.scroll_chain(target);
+        let along =
+            |(_, info): &&(usize, ScrollInfo)| info.axis.of(travelled).abs() >= info.axis.other().of(travelled).abs();
+        let held = self.now - press.began >= self.hold_seconds();
+        let way = chain.iter().find(along);
+        if (held || way.is_none()) && self.explorable(target) {
+            self.presses[press_index].exploring = true;
+            return Response { messages: self.point_finger(pointer, kind, position), consumed: true };
+        }
+        let Some((region, info)) = way.or(chain.first()) else {
+            return Response::consumed();
+        };
+        let track = self.track(*region, info);
+        self.hover = None;
+        let press = &mut self.presses[press_index];
+        (press.dragging, press.last) = (Some(track), position);
+        self.drag_region(press_index, track, travelled)
+    }
+
+    fn drag_region(&mut self, press_index: usize, track: Track, delta: Point) -> Response<M> {
+        let amount = -track.1.of(delta);
+        let leftover = self.scroll_region(track, amount);
+        self.presses[press_index].moved += amount - leftover;
+        Response::consumed()
+    }
+
+    /// The nearest that listens for this way, unless something nearer has yet to scroll that far.
+    fn swiper(&self, target: usize, press: &Press, travelled: Point) -> Option<Swiping> {
+        let across = travelled.x.abs() >= travelled.y.abs();
+        let axis = if across { Axis::Horizontal } else { Axis::Vertical };
+        let moved = axis.of(travelled);
+        let mut current = Some(target);
+        while let Some(index) = current {
+            let node = &self.layout.nodes[index];
+            let scrolls = |info: ScrollInfo| {
+                let room = if moved < 0.0 { info.max_offset() - info.offset } else { info.offset };
+                info.axis == axis && room > 0.5
+            };
+            if !press.kind.is_precise() && node.tracks().any(scrolls) {
+                return None;
+            }
+            let near = |(edge, reach): (Edge, f32)| {
+                let (rect, at) = (node.rect, press.start);
+                reach
+                    >= match edge {
+                        Edge::Left => at.x - rect.x,
+                        Edge::Right => rect.x + rect.width - at.x,
+                        Edge::Top => at.y - rect.y,
+                        Edge::Bottom => rect.y + rect.height - at.y,
+                    }
+            };
+            let handlers = node.handlers.as_ref().filter(|_| !node.disabled);
+            let found = handlers.and_then(|handlers| {
+                let mut swipes = handlers.swipes.iter();
+                swipes.find(|swiper| swiper.way.takes(axis, moved) && swiper.from.is_none_or(near))
+            });
+            if let Some(swiper) = found {
+                return Some(Swiping { id: node.id, way: swiper.way, from: swiper.from });
+            }
+            current = node.parent.filter(|_| !node.floating);
+        }
+        None
+    }
+
+    fn follow_swipe(&mut self, press_index: usize, phase: SwipePhase, position: Point) -> Response<M> {
+        let press = &mut self.presses[press_index];
+        let Some(swiping) = press.swiping else { return Response::ignored() };
+        let axis = swiping.way.axis();
+        press.moved += axis.of(position - press.last);
+        press.last = position;
+        let speed = press.swipe_speed();
+        let moved = axis.of(position - press.start);
+        let mut messages = Vec::new();
+        let action = self.layout.get(swiping.id).and_then(|node| {
+            let mut swipes = node.handlers.as_ref()?.swipes.iter();
+            let swiper = swipes.find(|swiper| swiper.way == swiping.way && swiper.from == swiping.from)?;
+            let size = node.rect.size();
+            Some((swiper.follow)(&Swipe { phase, way: swiping.way, moved, speed, position, size }))
+        });
+        if let Some(action) = action {
+            self.act(action, &mut messages);
+        }
+        Response { messages, consumed: true }
+    }
+
+    pub(super) fn pointer_up(&mut self, pointer: PointerId, position: Point) -> Response<M> {
+        let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
+            return Response::ignored();
+        };
+        if self.presses[press_index].swiping.is_some() {
+            let response = self.follow_swipe(press_index, SwipePhase::Ended, position);
+            self.presses.remove(press_index);
+            return response;
+        }
+        let press = self.presses.remove(press_index);
+        if let Some(region) = press.dragging {
+            self.scrolls.entry(region).or_default().velocity = press.velocity;
+            return Response::consumed();
+        }
+        if press.thumb.is_some() {
+            self.hover_bar((press.kind.is_precise()).then_some(position));
+            return Response::consumed();
+        }
+        if press.exploring {
+            return Response::consumed();
+        }
+        let Some(target) = press.target else {
+            self.press_off(None);
+            return Response::ignored();
+        };
+        if let Some(index) = self.layout.index.get(&target).copied().filter(|index| self.is_text(*index))
+            && !press.kind.is_precise()
+        {
+            if press.selecting {
+                self.release_text(index);
+                return Response::consumed();
+            }
+            self.tap_text(index, position);
+        }
+        if !press.kind.is_precise() {
+            self.press_off(self.layout.index.get(&target).copied());
+        }
+        let mut messages = Vec::new();
+        if press.captured
+            && let Some(index) = self.layout.index.get(&target).copied()
+            && let Some(action) = self.pointer_event(index, press.pointing(PointerPhase::Up, position))
+        {
+            self.act(action, &mut messages);
+        }
+        let pressed = self.layout.index.get(&target).copied().and_then(|index| {
+            let node = &self.layout.nodes[index];
+            let inside = match self.with_interaction(|interaction| transforms(&self.layout, interaction)) {
+                Some(moved) => self.shows_at(&moved, index, position),
+                None => node.contains(position),
+            };
+            inside.then_some(node)
+        });
+        let handlers = pressed.filter(|node| !node.disabled).and_then(|node| node.handlers.as_ref());
+        let action = handlers.and_then(|handlers| handlers.press.clone());
+        let double = handlers.and_then(|handlers| handlers.double.clone()).filter(|_| press.clicks.is_multiple_of(2));
+        // A field took it already, unless the press only added a cursor there.
+        if pressed.is_some_and(|node| node.takes_focus() && !matches!(node.content, Content::Input(_))) {
+            self.leave_field(Some(target));
+            self.focus = Some(target);
+        }
+        if let Some(action) = action {
+            self.act(action, &mut messages);
+        }
+        if let Some(double) = double {
+            self.act(double, &mut messages);
+        }
+        Response { messages, consumed: true }
+    }
+
+    pub(super) fn pointer_cancel(&mut self, pointer: PointerId) -> Response<M> {
+        let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
+            return Response::ignored();
+        };
+        if self.presses[press_index].swiping.is_some() {
+            let response = self.follow_swipe(press_index, SwipePhase::Cancelled, self.presses[press_index].last);
+            self.presses.remove(press_index);
+            return response;
+        }
+        let press = self.presses.remove(press_index);
+        let mut messages = Vec::new();
+        if press.captured
+            && let Some(index) = press.target.and_then(|target| self.layout.index.get(&target).copied())
+            && let Some(action) = self.pointer_event(index, press.pointing(PointerPhase::Up, press.last))
+        {
+            self.act(action, &mut messages);
+        }
+        Response { messages, consumed: true }
+    }
+
+    fn carried_from(&self, index: usize) -> Option<Vec<File>> {
+        let carries = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.carry.is_some());
+        let index = self.nearest(index, carries).filter(|index| !self.layout.nodes[*index].disabled)?;
+        self.layout.nodes[index].handlers.as_ref()?.carry.as_ref().map(|files| files())
+    }
+
+    pub fn claims(&mut self, point: Point) -> bool {
+        self.refresh();
+        self.hit(point, Node::claims_pointer).is_some()
+    }
+
+    pub fn key_at(&mut self, point: Point) -> Option<String> {
+        self.refresh();
+        let mut current = self.hit(point, Node::claims_pointer);
+        while let Some(index) = current {
+            let node = &self.layout.nodes[index];
+            if let Some(key) = &node.key {
+                return Some(key.clone());
+            }
+            current = node.parent;
+        }
+        None
+    }
+}

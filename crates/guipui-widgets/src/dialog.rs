@@ -1,0 +1,35 @@
+use guipui::access::Role;
+use guipui::component::IntoAction;
+use guipui::element::{Element, IntoChildren, column, scroll, text};
+use guipui::paint::{Color, Paint};
+use guipui::style::{Align, Float, Justify, Length};
+
+use crate::menu::shadow;
+use crate::theme::Theme;
+
+/// Over everything else, which can't be used until it closes. Escape does `close`, as does pressing outside it.
+pub fn dialog<M, Marker>(
+    theme: &Theme,
+    title: impl Into<String>,
+    body: impl IntoChildren<M>,
+    close: impl IntoAction<M, Marker>,
+) -> Element<M> {
+    let (color, offset, blur) = shadow(theme);
+    let title = title.into();
+    let window = column()
+        .key("dialog")
+        .role(Role::Dialog)
+        .label(title.clone())
+        .width(theme.dialog_width)
+        .pad(20)
+        .gap(14)
+        .paint(Paint { radius: theme.radius * 2.0, ..theme.boxed(theme.surface, theme.line) })
+        .soft_shadow(color, offset, blur * 1.5)
+        .focus_scope()
+        .on_dismiss(close)
+        .child(text(title).font_size(theme.text_size + 4.0).color(theme.text).role(Role::Heading).level(1))
+        .child(body);
+    // One that's taller than what it's in scrolls.
+    let room = column().min_height(Length::Parent(1.0)).justify(Justify::Center).align(Align::Center).child(window);
+    scroll().float(Float::screen()).background(Color::BLACK.with_alpha(0.5)).blocks_pointer(true).child(room)
+}

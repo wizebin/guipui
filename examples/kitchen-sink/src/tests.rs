@@ -1,0 +1,836 @@
+use guipui::access::{AccessAction, Role};
+use guipui::element::Element;
+use guipui::event::{Direction, Event, Key, Modifiers, PointerId, PointerKind, Shortcut};
+use guipui::geometry::{Point, Size};
+use guipui::menu::Entry as MenuEntry;
+use guipui::paint::display::Scrollbars;
+use guipui::paint::image::Textures;
+use guipui::platform::Preferences;
+use guipui::text::fonts::Fonts;
+use guipui::ui::driver::FRAME;
+use guipui::ui::layout::Content;
+use guipui::ui::{Options, Ui};
+use guipui_wgpu::effects::problem_in;
+use guipui_widgets::theme::Theme;
+use guipui_window::pad::Pad;
+
+use crate::app::{App, Msg, Preset, SEARCH, Source, Style, Swatch};
+use crate::gallery::{Entry, entries, matching};
+use crate::kit::backdrop::flowing;
+use crate::kit::shaders::{dissolve, foil, tube, waves};
+use crate::view::{show_in_sidebar, tray_menu, view};
+
+const WIDE: Size = Size::new(1120.0, 780.0);
+
+struct Driven {
+    app: App,
+    ui: Ui<Msg>,
+}
+
+impl Driven {
+    fn sized(size: Size) -> Driven {
+        let app = App::default();
+        let options = Options { tab_moves_focus: true, ..Options::default() };
+        let mut ui = Ui::new(size, view(&app)).with_options(options);
+        ui.set_scrollbars(Some(Scrollbars::default()));
+        Driven { app, ui }
+    }
+
+    fn on(id: &'static str) -> Driven {
+        let mut driven = Driven::sized(Size::new(1120.0, 1400.0));
+        driven.send(vec![Msg::Open(id)]);
+        driven
+    }
+
+    fn send(&mut self, messages: Vec<Msg>) {
+        for message in messages {
+            self.app.update(message.clone());
+            self.ui.set_root(view(&self.app));
+            self.ui.set_keymap(self.app.keymap.clone());
+            if matches!(message, Msg::Open(_)) {
+                show_in_sidebar(&mut self.ui, &self.app);
+            }
+        }
+    }
+
+    fn click(&mut self, key: &str) {
+        let messages = self.ui.click_key(key).messages;
+        self.send(messages);
+    }
+
+    fn run(&mut self, seconds: f32) {
+        for _ in 0..(seconds / FRAME).round() as usize {
+            let messages = self.ui.tick(FRAME);
+            self.send(messages);
+            // Springs move as they're drawn.
+            self.ui.display_list();
+        }
+    }
+
+    fn event(&mut self, event: Event) {
+        let messages = self.ui.handle(event).messages;
+        self.send(messages);
+    }
+
+    fn point_at(&mut self, position: Point) {
+        self.event(Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse });
+    }
+
+    fn drag(&mut self, from: Point, to: Point) {
+        self.event(Event::PointerDown { pointer: PointerId::MOUSE, position: from, kind: PointerKind::Mouse });
+        for step in 1..=4 {
+            let part = step as f32 / 4.0;
+            self.point_at(Point::new(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part));
+        }
+        self.event(Event::PointerUp { pointer: PointerId::MOUSE, position: to });
+    }
+
+    fn shows(&mut self, words: &str) -> bool {
+        self.ui.visible_texts().iter().any(|text| text == words)
+    }
+
+    #[track_caller]
+    fn expect(&mut self, words: &str) {
+        assert!(self.shows(words), "{words:?} isn't among {:?}", self.ui.visible_texts());
+    }
+}
+
+/// Everything about how a demo is laid out, painted and spoken of. A painted picture has an id of its own each time,
+/// so only its place counts.
+fn described(show: fn() -> Element<Msg>, act: fn(&mut Ui<Msg>)) -> Vec<String> {
+    let root = guipui::element::column().size(700, 1200).provide(Theme::DARK).child(show());
+    let mut ui = Ui::new(Size::new(700.0, 1200.0), root);
+    act(&mut ui);
+    let node = |node: &guipui::ui::layout::Node<Msg>| {
+        let content = match &node.content {
+            Content::Image(_) => "a picture".to_owned(),
+            other => format!("{other:?}"),
+        };
+        let float = |place: f32| (place * 100.0).round() / 100.0;
+        let rect = [node.rect.x, node.rect.y, node.rect.width, node.rect.height].map(float);
+        format!("{rect:?} {:?} {content} {:?} {}", node.key, node.paint, node.focusable)
+    };
+    let mut lines: Vec<String> = ui.layout().nodes.iter().map(node).collect();
+    lines.extend(ui.access_tree().iter().map(|node| {
+        format!("{:?} {:?} {:?} {:?} {:?}", node.role, node.name, node.checked, node.selected, node.value)
+    }));
+    lines
+}
+
+#[track_caller]
+fn assert_alike(entry: &Entry, act: fn(&mut Ui<Msg>)) {
+    let (rsx, builders) = (described(entry.rsx.show, act), described(entry.builders.show, act));
+    assert!(rsx.len() > 1, "{} is empty", entry.id);
+    for (from_rsx, from_builders) in rsx.iter().zip(&builders) {
+        assert_eq!(from_rsx, from_builders, "in {}", entry.id);
+    }
+    assert_eq!(rsx.len(), builders.len(), "in {}", entry.id);
+}
+
+#[test]
+fn both_ways_of_writing_every_demo_come_out_the_same() {
+    for entry in entries() {
+        assert_alike(entry, |_| {});
+    }
+}
+
+#[test]
+fn they_stay_the_same_once_everything_in_them_has_been_pressed() {
+    for entry in entries() {
+        assert_alike(entry, |ui| {
+            let pressable: Vec<String> =
+                ui.access_tree().into_iter().filter(|node| node.pressable).filter_map(|node| node.key).collect();
+            for key in pressable.iter().take(12) {
+                ui.activate_key(key);
+            }
+            ui.run(0.5);
+        });
+    }
+}
+
+#[test]
+fn the_source_shown_is_the_file_and_names_no_one() {
+    for entry in entries() {
+        assert!(entry.rsx.source.contains("rsx! {"), "{} is written with rsx!", entry.id);
+        assert!(!entry.builders.source.contains("rsx!"), "{} is written with builders", entry.id);
+        for source in [entry.rsx.source, entry.builders.source] {
+            assert!(source.contains("pub fn demo("), "{}", entry.id);
+        }
+    }
+    let ids: Vec<&str> = entries().map(|entry| entry.id).collect();
+    let mut once = ids.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), ids.len(), "every id is its own");
+}
+
+#[test]
+fn every_page_fits_the_narrowest_window() {
+    let mut driven = Driven::sized(Size::new(700.0, 600.0));
+    let edge = 700.5;
+    for entry in entries() {
+        driven.send(vec![Msg::Open(entry.id)]);
+        let nodes = &driven.ui.layout().nodes;
+        let over = nodes.iter().find(|node| {
+            let held = node.clip.right() < 700.0 - 24.0;
+            !held && node.rect.right() > edge && node.is_visible()
+        });
+        let over = over.map(|node| (node.rect, node.key.clone(), node.text().map(str::to_owned)));
+        assert_eq!(over, None, "{} runs off the side", entry.id);
+    }
+}
+
+#[test]
+fn everything_that_can_be_pressed_or_focused_has_a_name() {
+    let mut nameless = Vec::new();
+    for entry in entries() {
+        let mut driven = Driven::on(entry.id);
+        for node in driven.ui.access_tree() {
+            if node.name.trim().is_empty() && (node.pressable || node.focusable) {
+                nameless.push((entry.id, node.role, node.key));
+            }
+        }
+    }
+    assert_eq!(nameless, []);
+}
+
+#[test]
+fn search_finds_by_other_names_and_enter_opens_the_best() {
+    let ids = |search: &str| matching(search).into_iter().map(|entry| entry.id).collect::<Vec<_>>();
+    assert_eq!(ids("modal"), ["dialogs"]);
+    assert_eq!(ids("github calendar"), ["contributions"]);
+    assert_eq!(ids("pie")[0], "donut");
+    assert!(ids("chart").len() >= 3 && ids("zzz").is_empty());
+    let mut driven = Driven::sized(WIDE);
+    driven.event(Event::Modifiers(Modifiers {
+        meta: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::NONE
+    }));
+    assert_eq!(driven.ui.press(Key::Character('k')).messages, [Msg::FocusSearch]);
+    driven.ui.focus_key(SEARCH);
+    let typed = driven.ui.type_text("wizard").messages;
+    driven.send(typed);
+    driven.expect("1 found");
+    driven.event(Event::Key(Key::Enter));
+    assert_eq!(driven.app.open, Some("wizards"));
+}
+
+#[test]
+fn the_sidebar_opens_a_page_and_the_switch_changes_its_source() {
+    let mut driven = Driven::sized(WIDE);
+    driven.click("open-tab_bar");
+    driven.expect("src/demos/tab_bar/rsx.rs");
+    driven.ui.focus_key("written-1");
+    driven.event(Event::Activate);
+    driven.expect("src/demos/tab_bar/builders.rs");
+    assert_eq!(driven.app.style, Style::Builders);
+    driven.ui.focus_key("written-2");
+    driven.event(Event::Activate);
+    assert_eq!(driven.app.source, Source::Component);
+    driven.expect("src/kit/tab_bar.rs");
+}
+
+#[test]
+fn the_sidebar_scrolls_to_what_was_opened() {
+    let mut driven = Driven::sized(WIDE);
+    driven.click("card-buttons");
+    driven.send(vec![Msg::Open("images")]);
+    let (line, list) = (driven.ui.rect("open-images"), driven.ui.rect("entries"));
+    assert!(line.y >= list.y && line.bottom() <= list.bottom() + 0.5, "{line:?} in {list:?}");
+}
+
+#[test]
+fn a_changed_colour_reaches_the_whole_window_and_is_kept_as_the_custom_theme() {
+    let mut driven = Driven::on("theming");
+    driven.click("swatch-Background");
+    let code = driven.ui.rect("swatch-hex");
+    assert!(code.width > 0.0);
+    driven.ui.focus_key("swatch-hex");
+    driven.ui.press(Key::End);
+    for _ in 0..7 {
+        let messages = driven.ui.press(Key::Backspace).messages;
+        driven.send(messages);
+    }
+    let messages = driven.ui.type_text("#224466").messages;
+    driven.send(messages);
+    let wanted = Swatch::Background.of(&driven.app.theme);
+    assert_eq!(crate::kit::color::hex(wanted), "#224466");
+    assert_eq!(driven.ui.layout().nodes[0].paint.background, Some(wanted), "the window itself");
+    driven.send(vec![Msg::Theme(Preset::Light)]);
+    assert_eq!(driven.app.theme, Theme::LIGHT);
+    driven.send(vec![Msg::Theme(Preset::Custom)]);
+    assert_eq!(Swatch::Background.of(&driven.app.theme), wanted);
+}
+
+fn drawn_middle(ui: &mut Ui<Msg>, key: &str) -> Point {
+    let node = ui.find(key).expect("it's there");
+    let input = guipui::element::MotionInput::default();
+    let moved = node.motion.as_ref().map(|motion| motion(&input).transform.translate).unwrap_or_default();
+    node.rect.center() + moved
+}
+
+#[test]
+fn the_tab_bars_circle_springs_over_the_tab_that_was_picked() {
+    let mut driven = Driven::on("tab_bar");
+    driven.run(0.1);
+    driven.ui.focus_key("tabs-4");
+    driven.event(Event::Activate);
+    driven.expect("Profile");
+    assert!(driven.ui.needs_frame(), "it's on its way");
+    driven.run(3.0);
+    let (circle, tab) = (drawn_middle(&mut driven.ui, "tabs-circle"), driven.ui.rect("tabs-4").center());
+    assert!((circle.x - tab.x).abs() < 0.1, "{circle:?} over {tab:?}");
+    assert!(!driven.ui.needs_frame(), "and it rests once it's there");
+    driven.event(Event::Nav(Direction::Left));
+    driven.event(Event::Activate);
+    driven.expect("Library");
+}
+
+#[test]
+fn the_contribution_calendar_tells_each_day_to_pointer_and_keyboard() {
+    let mut driven = Driven::on("contributions");
+    let square = driven.ui.rect("year-300").center();
+    driven.point_at(square);
+    let said = |driven: &mut Driven| {
+        driven.ui.visible_texts().into_iter().find(|text| text.contains("contribution") && text.contains(" on "))
+    };
+    let first = said(&mut driven).expect("a bubble");
+    driven.point_at(Point::new(square.x + 13.0, square.y));
+    let next = said(&mut driven).expect("another");
+    assert_ne!(first, next);
+    driven.event(Event::PointerLeave);
+    assert_eq!(said(&mut driven), None);
+    driven.ui.focus_key("year-days");
+    driven.event(Event::Nav(Direction::Left));
+    let left = said(&mut driven).expect("focus shows one too");
+    assert!(left.ends_with("December 13"), "a week before the last: {left}");
+}
+
+#[test]
+fn a_date_is_picked_from_the_keyboard_and_limits_hold() {
+    let mut driven = Driven::on("date_pickers");
+    driven.ui.focus_key("from");
+    driven.event(Event::Activate);
+    assert_eq!(driven.ui.focused_key().as_deref(), Some("from-days"));
+    driven.event(Event::Nav(Direction::Left));
+    driven.event(Event::Nav(Direction::Down));
+    driven.event(Event::Activate);
+    assert!(driven.ui.find("from-calendar").is_none(), "picking closes it");
+    assert_eq!(driven.ui.focused_key().as_deref(), Some("from"));
+    driven.ui.focus_key("until");
+    driven.event(Event::Activate);
+    driven.event(Event::Key(Key::PageUp));
+    driven.event(Event::Nav(Direction::Right));
+    driven.event(Event::Nav(Direction::Down));
+    driven.event(Event::Activate);
+    driven.expect("8 nights away");
+}
+
+#[test]
+fn a_date_is_picked_with_the_pointer_in_another_month() {
+    let mut driven = Driven::on("date_pickers");
+    driven.click("from");
+    driven.click("from-after");
+    let title = driven.ui.find("from-month").and_then(|node| node.text().map(str::to_owned)).unwrap();
+    let day = driven
+        .ui
+        .layout()
+        .nodes
+        .iter()
+        .filter_map(|node| node.key.clone())
+        .find(|key| key.starts_with("from-") && key.ends_with("-15"));
+    driven.click(&day.unwrap());
+    let shown = driven.ui.visible_texts();
+    assert!(shown.iter().any(|text| text.starts_with("15 ") && title.starts_with(&text[3..6])), "{shown:?} {title}");
+}
+
+#[test]
+fn rows_are_put_in_order_by_dragging_and_from_the_keyboard() {
+    let mut driven = Driven::on("reorder");
+    driven.expect("First: Water the plants");
+    let row = driven.ui.rect("chores-Water the plants");
+    let grip = Point::new(row.x + 16.0, row.center().y);
+    driven.drag(grip, Point::new(grip.x, grip.y + 96.0));
+    driven.expect("First: Feed the cat");
+    let order = |driven: &mut Driven| {
+        let mut rows: Vec<(f32, String)> = Vec::new();
+        for chore in ["Water the plants", "Feed the cat", "Bake some bread", "Read a chapter"] {
+            rows.push((driven.ui.rect(&format!("chores-{chore}")).y, chore.to_owned()));
+        }
+        rows.sort_by(|first, second| first.0.total_cmp(&second.0));
+        rows.into_iter().map(|(_, chore)| chore).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&mut driven), ["Feed the cat", "Bake some bread", "Water the plants", "Read a chapter"]);
+    driven.ui.focus_key("chores-Read a chapter");
+    driven.event(Event::Activate);
+    for _ in 0..3 {
+        driven.event(Event::Nav(Direction::Up));
+    }
+    driven.event(Event::Activate);
+    driven.expect("First: Read a chapter");
+    assert_eq!(driven.ui.focused_key().as_deref(), Some("chores-Read a chapter"), "focus goes with it");
+}
+
+#[test]
+fn charts_answer_to_pointer_and_arrows_and_turn_into_tables() {
+    let mut driven = Driven::on("line_chart");
+    let march = driven.ui.rect("distance-2").center();
+    driven.point_at(march);
+    driven.expect("88");
+    driven.expect("41");
+    driven.event(Event::PointerLeave);
+    assert!(driven.ui.find("chart-tooltip").is_none());
+    driven.ui.focus_key("distance-plot");
+    driven.event(Event::Nav(Direction::Right));
+    driven.event(Event::Nav(Direction::Right));
+    let plot = driven.ui.access_tree().into_iter().find(|node| node.key.as_deref() == Some("distance-plot")).unwrap();
+    assert_eq!(plot.name, "Kilometres a month. Feb: Walked 71, Cycled 24, Swam 5");
+    driven.click("distance-view-1");
+    assert!(driven.ui.find("distance-plot").is_none());
+    driven.ui.by_role(Role::ColumnHeader, "Cycled");
+}
+
+#[test]
+fn a_donut_slice_is_read_in_the_middle() {
+    let mut driven = Driven::on("donut");
+    driven.expect("431 GB");
+    let ring = driven.ui.rect("storage-ring");
+    driven.point_at(Point::new(ring.right() - 16.0, ring.center().y));
+    driven.expect("Photos, 49%");
+    driven.point_at(ring.center());
+    driven.expect("Total");
+}
+
+#[test]
+fn a_wizard_waits_until_each_step_is_ready() {
+    let mut driven = Driven::on("wizards");
+    driven.click("setup-next");
+    assert!(driven.ui.find("workspace").is_some(), "not without a name");
+    driven.ui.focus_key("workspace");
+    driven.ui.type_text("Pond");
+    driven.click("setup-next");
+    driven.click("plan-1");
+    driven.click("setup-next");
+    driven.expect("Pond is ready to be made.");
+    driven.click("setup-back");
+    assert!(driven.ui.find("plan-1").is_some());
+    driven.click("setup-next");
+    driven.click("agree");
+    driven.click("setup-next");
+    driven.expect("All done!");
+}
+
+#[test]
+fn toasts_leave_by_themselves_but_not_from_under_the_pointer() {
+    let mut driven = Driven::on("toasts");
+    driven.click("save");
+    driven.click("tell");
+    driven.run(2.0);
+    driven.expect("Your changes are saved");
+    let second = driven.ui.rect("toast-2").center();
+    driven.point_at(second);
+    driven.run(3.0);
+    assert!(!driven.shows("Your changes are saved"));
+    driven.expect("A new version is ready");
+    driven.click("toast-close-2");
+    driven.run(0.1);
+    assert!(!driven.shows("A new version is ready"));
+}
+
+#[test]
+fn the_colour_square_keeps_its_hue_through_black() {
+    let mut driven = Driven::on("color_pickers");
+    let square = driven.ui.rect("paint-square");
+    let hue = |driven: &mut Driven| driven.ui.by_role(Role::Slider, "Hue").value.unwrap();
+    let before = hue(&mut driven);
+    driven.drag(square.center(), Point::new(square.x + 2.0, square.bottom() + 40.0));
+    assert!((hue(&mut driven) - before).abs() < 0.01, "black has no hue of its own");
+    driven.ui.focus_key("paint-hue");
+    driven.event(Event::Nav(Direction::Right));
+    assert!(hue(&mut driven) > before);
+}
+
+#[test]
+fn a_shortcut_changed_in_the_menu_bar_demo_runs_its_command() {
+    let mut driven = Driven::on("menu_bars");
+    let chosen = Shortcut::main(Key::Character('j'));
+    driven.click("shortcut-publish");
+    let response = driven.ui.press_shortcut(&chosen);
+    driven.send(response.messages);
+    driven.expect(&chosen.to_string());
+    let response = driven.ui.press_shortcut(&chosen);
+    driven.send(response.messages);
+    driven.expect("Published");
+}
+
+#[test]
+fn everything_in_the_trays_menu_can_be_chosen_and_the_theme_is_ticked() {
+    let mut app = App::default();
+    app.update(Msg::Theme(Preset::Light));
+    let mut ui = Ui::new(Size::new(900.0, 700.0), view(&app));
+    let commands = ui.commands();
+    for entry in tray_menu().entries {
+        let MenuEntry::Command(name) = entry else { continue };
+        let found = commands.iter().find(|command| command.name == name).expect("it's a command");
+        assert_eq!((found.unavailable.clone(), found.runs_alone()), (None, true));
+        assert_eq!(found.checked == Some(true), *name == *"light_theme");
+    }
+    assert_eq!(ui.choose_command("dark_theme").messages, [Msg::Theme(Preset::Dark)]);
+}
+
+#[test]
+fn an_accordion_opens_one_at_a_time() {
+    let mut driven = Driven::on("accordion");
+    assert!(driven.ui.find("questions-body-0").is_some());
+    driven.click("questions-2");
+    assert!(driven.ui.find("questions-body-0").is_none() && driven.ui.find("questions-body-2").is_some());
+}
+
+fn system_fonts() -> Fonts {
+    let fonts = Fonts::new();
+    fonts.load_system_fonts();
+    fonts.prefer(&["Inter", "SF Pro Text", "System Font", "Helvetica Neue", "Segoe UI", "Noto Sans", "DejaVu Sans"]);
+    fonts
+}
+
+#[test]
+fn it_draws() {
+    let Ok(folder) = std::env::var("KITCHEN_SINK_SHOTS") else { return };
+    let only = std::env::var("KITCHEN_SINK_ONLY").ok().filter(|only| !only.is_empty());
+    let fonts = system_fonts();
+    let pages = std::iter::once(None).chain(entries().map(|entry| Some(entry.id)));
+    for page in pages.filter(|page| only.as_deref().is_none_or(|only| only.split(',').any(|id| Some(id) == *page))) {
+        for (name, preset) in [("dark", Preset::Dark), ("light", Preset::Light)] {
+            let mut driven = Driven::sized(Size::new(1000.0, 720.0));
+            driven.ui.set_measure(fonts.clone());
+            driven.send(vec![Msg::Theme(preset)]);
+            driven.send(page.map(Msg::Open).into_iter().collect());
+            driven.run(0.6);
+            let picture = driven.ui.render(1.5, &fonts, &Textures::new());
+            let path = format!("{folder}/{}-{name}.png", page.unwrap_or("home"));
+            picture.save_png(path).expect("the picture saves");
+        }
+    }
+}
+
+fn save(driven: &mut Driven, fonts: &Fonts, name: &str) {
+    let Ok(folder) = std::env::var("KITCHEN_SINK_SHOTS") else { return };
+    let picture = driven.ui.render(1.5, fonts, &Textures::new());
+    picture.save_png(format!("{folder}/{name}.png")).expect("the picture saves");
+}
+
+#[test]
+fn it_draws_what_opens() {
+    if std::env::var_os("KITCHEN_SINK_SHOTS").is_none() {
+        return;
+    }
+    let fonts = system_fonts();
+    let on = |id: &'static str, preset: Preset| {
+        let mut driven = Driven::sized(Size::new(1000.0, 720.0));
+        driven.ui.set_measure(fonts.clone());
+        driven.send(vec![Msg::Theme(preset), Msg::Open(id)]);
+        driven.run(0.1);
+        driven
+    };
+    let mut dates = on("date_pickers", Preset::Light);
+    dates.click("from");
+    dates.run(0.3);
+    save(&mut dates, &fonts, "open-dates");
+    let mut menus = on("context_menus", Preset::Dark);
+    let paper = menus.ui.rect("paper").center();
+    menus.event(Event::Secondary { position: paper });
+    menus.run(0.3);
+    save(&mut menus, &fonts, "open-menu");
+    let mut bars = on("menu_bars", Preset::Dark);
+    bars.click("menu-title-File");
+    bars.run(0.3);
+    save(&mut bars, &fonts, "open-menu-bar");
+    let mut dialogs = on("dialogs", Preset::Light);
+    dialogs.click("open");
+    dialogs.run(0.3);
+    save(&mut dialogs, &fonts, "open-dialog");
+    let mut drawers = on("drawers", Preset::Light);
+    drawers.click("from-Right");
+    drawers.run(1.0);
+    save(&mut drawers, &fonts, "open-drawer");
+    let mut toasts = on("toasts", Preset::Custom);
+    for key in ["save", "tell", "wrong"] {
+        toasts.click(key);
+    }
+    toasts.run(0.5);
+    save(&mut toasts, &fonts, "open-toasts");
+    let mut line = on("line_chart", Preset::Dark);
+    line.click("wash");
+    let june = line.ui.rect("distance-5").center();
+    line.point_at(june);
+    line.run(0.3);
+    save(&mut line, &fonts, "open-line");
+    let mut bars = on("bar_chart", Preset::Light);
+    bars.click("stack");
+    let friday = bars.ui.rect("bakery-4").center();
+    bars.point_at(friday);
+    bars.run(0.3);
+    save(&mut bars, &fonts, "open-bars");
+    let mut table = on("line_chart", Preset::Light);
+    table.click("distance-view-1");
+    table.run(0.3);
+    save(&mut table, &fonts, "open-table");
+    let mut reorder = on("reorder", Preset::Dark);
+    let row = reorder.ui.rect("chores-Water the plants");
+    let grip = Point::new(row.x + 16.0, row.center().y);
+    reorder.event(Event::PointerDown { pointer: PointerId::MOUSE, position: grip, kind: PointerKind::Mouse });
+    reorder.point_at(Point::new(grip.x, grip.y + 70.0));
+    reorder.run(0.5);
+    save(&mut reorder, &fonts, "open-reorder");
+    let mut popover = on("popovers", Preset::Dark);
+    popover.click("size");
+    popover.run(0.3);
+    save(&mut popover, &fonts, "open-popover");
+    let mut calendar = on("contributions", Preset::Light);
+    let day = calendar.ui.rect("year-150").center();
+    calendar.point_at(day);
+    calendar.run(0.3);
+    save(&mut calendar, &fonts, "open-calendar");
+    let mut card = on("tooltips", Preset::Dark);
+    let whole = card.ui.rect("whole").center();
+    card.point_at(whole);
+    card.run(0.3);
+    save(&mut card, &fonts, "open-card");
+    for id in ["line_chart", "theming", "wizards"] {
+        let mut narrow = Driven::sized(Size::new(700.0, 600.0));
+        narrow.ui.set_measure(fonts.clone());
+        narrow.send(vec![Msg::Theme(Preset::Custom), Msg::Open(id)]);
+        narrow.run(0.1);
+        save(&mut narrow, &fonts, &format!("narrow-{id}"));
+    }
+    let mut moving = on("tab_bar", Preset::Dark);
+    moving.click("tabs-4");
+    moving.run(0.12);
+    save(&mut moving, &fonts, "open-tabs");
+}
+
+#[test]
+fn a_burning_button_still_works_and_the_window_can_be_a_television() {
+    let mut driven = Driven::on("shaders");
+    driven.click("press");
+    driven.expect("Pressed 1");
+    driven.click("tube");
+    assert!(driven.app.tube.0);
+    for effect in [foil(), waves(4.0), dissolve(0.5), tube().effect, flowing([0.0; 8])] {
+        assert_eq!(problem_in(effect.shader.source()), None);
+    }
+}
+
+#[test]
+fn every_side_of_the_cube_works_once_it_is_turned_to() {
+    let mut driven = Driven::on("cube");
+    driven.click("press");
+    driven.expect("Pressed 1");
+    let fan = |driven: &mut Driven| driven.ui.by_role(Role::Switch, "Fan").checked;
+    let before = fan(&mut driven);
+    assert!(!driven.shows("Fan"), "it's on the left, out of sight");
+    driven.click("Left");
+    driven.run(3.0);
+    driven.click("fan");
+    assert_ne!(fan(&mut driven), before);
+}
+
+#[test]
+fn a_hand_is_played_and_dealt_again() {
+    let mut driven = Driven::on("cards");
+    driven.run(3.0);
+    let cards = |driven: &mut Driven| -> Vec<String> {
+        let nodes = driven.ui.access_tree().into_iter();
+        nodes.filter(|node| node.pressable && node.name.contains(" of ")).map(|node| node.name).collect()
+    };
+    let before = cards(&mut driven);
+    assert_eq!(before.len(), 8);
+    let first = driven.ui.by_role(Role::Button, &before[0]).id;
+    let picked = driven.ui.perform(first, &AccessAction::Activate).unwrap().messages;
+    driven.send(picked);
+    assert!(driven.ui.visible_texts().iter().any(|words| words.starts_with("High card")));
+    driven.click("play");
+    driven.run(3.5);
+    let after = cards(&mut driven);
+    assert_eq!((after.len(), after.contains(&before[0])), (8, false));
+}
+
+#[test]
+fn controllers_show_what_they_are_doing() {
+    let mut driven = Driven::on("controller");
+    driven.expect("Connect a controller, then press something on it.");
+    let pad = Pad { name: "Pretend pad".to_owned(), left: Point::new(0.5, -1.0), ..Pad::default() };
+    driven.send(vec![Msg::Pads(vec![pad])]);
+    driven.expect("Pretend pad");
+    driven.expect("0.50, -1.00");
+    driven.click("keep");
+    assert!(driven.app.pads.kept);
+    driven.send(vec![Msg::Open("badges")]);
+    assert!(!driven.app.pads.kept, "only that page keeps them");
+}
+
+#[test]
+fn every_page_rests_once_it_has_been_used_and_left() {
+    let mut restless = Vec::new();
+    for entry in entries() {
+        let mut driven = Driven::on(entry.id);
+        let pressable: Vec<String> =
+            driven.ui.access_tree().into_iter().filter(|node| node.pressable).filter_map(|node| node.key).collect();
+        for key in pressable {
+            driven.ui.activate_key(&key);
+            driven.run(0.1);
+        }
+        let rests = |driven: &mut Driven| {
+            driven.run(12.0);
+            driven.ui.display_list();
+            !driven.ui.needs_frame()
+        };
+        let used = rests(&mut driven);
+        driven.send(vec![Msg::Behind(false), Msg::Open("badges")]);
+        let left = rests(&mut driven);
+        if !(used && left) {
+            restless.push((entry.id, left));
+        }
+    }
+    assert_eq!(
+        restless,
+        [("animation", true), ("progress", true), ("backdrops", true), ("shaders", true)],
+        "only these never stop, and only while they show"
+    );
+}
+
+#[test]
+fn a_narrow_window_keeps_the_pages_in_a_drawer() {
+    let mut driven = Driven::sized(Size::new(390.0, 780.0));
+    assert!(driven.ui.find("entries").is_none());
+    driven.click("drawer-open");
+    driven.run(0.4);
+    driven.click("open-buttons");
+    driven.run(0.6);
+    assert!(driven.ui.find("entries").is_none(), "choosing one closes it");
+    driven.expect("Buttons");
+    driven.click("drawer-open");
+    driven.run(0.4);
+    let outside = Point::new(370.0, 400.0);
+    driven.event(Event::PointerDown { pointer: PointerId::MOUSE, position: outside, kind: PointerKind::Mouse });
+    driven.event(Event::PointerUp { pointer: PointerId::MOUSE, position: outside });
+    assert!(!driven.app.drawer, "so does pressing beside it");
+    driven.ui.resize(WIDE);
+    assert!(driven.ui.find("entries").is_some() && driven.ui.find("drawer-open").is_none());
+}
+
+#[test]
+fn a_finger_opens_and_closes_the_menu_of_a_narrow_window() {
+    let mut driven = Driven::sized(Size::new(390.0, 780.0));
+    let mut swipe = |from: f32, to: f32| {
+        let messages = driven.ui.drag(Point::new(from, 400.0), Point::new(to, 400.0), 8).messages;
+        driven.send(messages);
+        driven.run(1.0);
+        (driven.app.drawer, driven.ui.find("entries").is_some())
+    };
+    assert_eq!(swipe(200.0, 380.0), (false, false), "not from the middle of the page");
+    assert_eq!(swipe(4.0, 200.0), (true, true));
+    assert_eq!(swipe(200.0, 20.0), (false, false));
+}
+
+#[test]
+fn letters_are_thrown_away_or_put_back() {
+    let mut driven = Driven::on("swipes");
+    let shows = |driven: &mut Driven, title: &str| driven.ui.visible_texts().iter().any(|words| words == title);
+    let mut throw = |title: &str, by: f32| {
+        let from = driven.ui.by_role(Role::Button, "Archive").rect.center();
+        let from = Point::new(from.x - 200.0, from.y);
+        let messages = driven.ui.drag(from, Point::new(from.x + by, from.y), 10).messages;
+        driven.send(messages);
+        driven.run(1.5);
+        shows(&mut driven, title)
+    };
+    assert!(throw("Your parcel is here", 60.0), "a short push springs back");
+    assert!(!throw("Your parcel is here", 250.0));
+    assert!(!throw("Lunch on Friday?", -250.0), "either way will do");
+    driven.click("archive-The bill for March");
+    driven.run(0.5);
+    assert!(!shows(&mut driven, "The bill for March"));
+    driven.click("back");
+    assert!(shows(&mut driven, "The bill for March"));
+}
+
+#[test]
+fn a_trip_is_counted_once_it_is_over() {
+    let mut driven = Driven::on("animation");
+    driven.click("trip");
+    driven.run(0.5);
+    driven.expect("Trips made: 0");
+    driven.run(2.0);
+    driven.expect("Trips made: 1");
+}
+
+#[test]
+fn pressed_keys_are_logged_and_can_be_changed() {
+    let mut driven = Driven::on("hotkeys");
+    driven.ui.focus_key("typing");
+    for key in [Key::End, Key::End, Key::Home] {
+        driven.event(Event::Key(key));
+    }
+    driven.expect("text.line_end");
+    driven.expect("x2");
+    driven.expect("text.line_start");
+    let mut keymap = driven.app.keymap.clone();
+    keymap.set("text.line_start", Some(Shortcut::new(Key::Function(4))));
+    driven.send(vec![Msg::Remap(keymap)]);
+    driven.event(Event::Key(Key::Function(4)));
+    driven.expect("F4");
+    assert!(!driven.shows("no command"));
+    driven.event(Event::Key(Key::Home));
+    driven.expect("no command");
+}
+
+#[test]
+fn each_creature_has_moves_of_its_own() {
+    let mut driven = Driven::on("models");
+    driven.expect("Tip hat");
+    driven.click("Lima");
+    driven.expect("Cheer");
+    driven.expect("Rake");
+    driven.click("doing-0");
+    driven.click("trick");
+    driven.click("Trine");
+    driven.expect("Slingshot");
+    driven.click("playing");
+    driven.click("stage");
+    driven.expect("Trine");
+}
+
+#[test]
+fn cards_dealt_far_from_where_they_were_laid_out_keep_their_faces() {
+    let mut driven = Driven::sized(Size::new(466.0, 467.0));
+    driven.send(vec![Msg::Open("cards")]);
+    driven.run(3.0);
+    let ranks = |driven: &mut Driven| {
+        let texts = driven.ui.visible_texts();
+        texts
+            .iter()
+            .filter(|words| words.parse::<u32>().is_ok() || ["A", "K", "Q", "J"].contains(&words.as_str()))
+            .count()
+    };
+    driven.ui.scroll_by(Point::new(230.0, 300.0), 200.0);
+    driven.run(0.5);
+    let before = ranks(&mut driven);
+    driven.ui.scroll_by(Point::new(230.0, 300.0), 190.0);
+    driven.run(0.5);
+    assert!(driven.ui.scroll_offset("page-cards") > 300.0, "where they were laid out has gone by");
+    assert!(before >= 8, "{before}");
+    assert_eq!(ranks(&mut driven), before);
+}
+
+#[test]
+fn the_theme_follows_the_system_until_one_is_picked() {
+    let mut app = App::default();
+    let light = Preferences { dark: Some(false), more_contrast: true, ..Preferences::default() };
+    app.update(Msg::Preferences(light));
+    assert_eq!((app.theme, Preset::of(&app.theme)), (Theme::LIGHT.sharper(), Preset::Light));
+    app.update(Msg::Theme(Preset::Dark));
+    app.update(Msg::Preferences(light));
+    assert_eq!(app.theme, Theme::DARK);
+}

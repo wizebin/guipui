@@ -1,0 +1,11 @@
+error[E0599]: no method named `gapp` found for struct `guipui::element::Element<M>` in the current scope
+ --> tests/ui/unknown_attribute.rs:5:41
+  |
+5 |     let _: Element<()> = rsx! { <column gapp=4 /> };
+  |                                         ^^^^
+  |
+help: there is a method `gap` with a similar name
+  |
+5 -     let _: Element<()> = rsx! { <column gapp=4 /> };
+5 +     let _: Element<()> = rsx! { <column gap=4 /> };
+  |

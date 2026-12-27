@@ -1,0 +1,728 @@
+mod compare;
+mod measure;
+mod place;
+mod sizing;
+mod snapshot;
+
+use crate::platform::Preferences;
+use crate::ui::tree::compare::{
+    border_of, builds_children, fits_rows, holds_children, props_of, same_props, same_shape,
+};
+use std::sync::Arc;
+
+use crate::access::Semantics;
+use crate::component::{Action, Provided, Screen};
+use crate::element::{Element, Kind};
+use crate::geometry::{Axis, Point, Rect, Size};
+use crate::id::{IdMap, NodeId};
+use crate::profile::{self, Phase, component_name};
+use crate::style::{Align, Justify, Style};
+use crate::text::TextMeasure;
+use crate::ui::layout::{Components, Content, Node, Props};
+
+const OVERSCAN: usize = 1;
+const MEASURE_MEMORY: usize = 6;
+/// Keeps the ids of links apart from those of the elements in the same text.
+const FIRST_LINK: usize = 1 << 24;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Pass<'a> {
+    pub screen: Size,
+    pub measure: &'a dyn TextMeasure,
+    pub offsets: &'a dyn Fn(NodeId, Axis) -> f32,
+    pub keep: Option<NodeId>,
+    pub snap: Option<f32>,
+}
+
+impl Pass<'_> {
+    fn whole(&self, along: f32) -> f32 {
+        self.snap.map_or(along, |scale| (along * scale).round() / scale)
+    }
+
+    /// Centres on whole pixels. Between them, each thing inside would round its own way, and wobble as it all moved.
+    fn aligned(&self, align: Align, space: f32, size: f32) -> f32 {
+        match align {
+            Align::Start | Align::Stretch => 0.0,
+            Align::Center => self.whole((space - size) * 0.5),
+            Align::End => space - size,
+        }
+    }
+
+    fn justified(&self, justify: Justify, free: f32, gap: f32, count: usize) -> (f32, f32) {
+        match justify {
+            Justify::Start => (0.0, gap),
+            Justify::Center => (self.whole(free * 0.5), gap),
+            Justify::End => (free, gap),
+            Justify::SpaceBetween if count > 1 => (0.0, gap + free / (count - 1) as f32),
+            Justify::SpaceBetween => (0.0, gap),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Geometry {
+    axis: Axis,
+    viewport: Rect,
+    edge: Rect,
+    content: f32,
+}
+
+#[derive(Clone)]
+struct Instance<M> {
+    owner: NodeId,
+    key: Option<Arc<str>>,
+    said: Option<Box<Semantics>>,
+    asked: Option<Arc<Element<M>>>,
+}
+
+impl<M> PartialEq for Instance<M> {
+    /// Handlers can't be compared, so one that was asked for anything is never the same.
+    fn eq(&self, other: &Instance<M>) -> bool {
+        let bare = self.asked.is_none() && other.asked.is_none();
+        bare && self.owner == other.owner && self.key == other.key && self.said == other.said
+    }
+}
+
+struct Retained<M> {
+    id: NodeId,
+    scope: NodeId,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    kind: Kind<M>,
+    style: Style,
+    border: f32,
+    props: Arc<Props<M>>,
+    provides: Vec<Provided>,
+    instances: Vec<Instance<M>>,
+    measured: Vec<(Size, Size)>,
+    offset: Point,
+    size: Size,
+    placed: bool,
+    dirty: bool,
+    scroll: Option<Geometry>,
+    across: Option<Geometry>,
+    pinned: (bool, bool),
+    rows: (usize, usize),
+    cells: Vec<(usize, usize)>,
+    pieces: Vec<Rect>,
+    rows_stale: bool,
+    seen: u64,
+}
+
+pub(crate) struct Tree<M> {
+    slots: Vec<Option<Retained<M>>>,
+    free: Vec<usize>,
+    emptied: Vec<usize>,
+    index: IdMap<usize>,
+    owners: IdMap<usize>,
+    root: Option<usize>,
+    over: Option<usize>,
+    pub components: Components<M>,
+    epoch: u64,
+    orphans: Vec<usize>,
+    boundary: Option<usize>,
+    context: Vec<Provided>,
+    screen: Option<Provided>,
+    preferences: Option<Provided>,
+}
+
+pub(super) const CARET_ROOM: f32 = 2.0;
+
+impl<M> Default for Tree<M> {
+    fn default() -> Tree<M> {
+        Tree {
+            slots: Vec::new(),
+            free: Vec::new(),
+            emptied: Vec::new(),
+            index: IdMap::default(),
+            owners: IdMap::default(),
+            root: None,
+            over: None,
+            components: Components::default(),
+            epoch: 0,
+            orphans: Vec::new(),
+            boundary: None,
+            context: Vec::new(),
+            screen: None,
+            preferences: None,
+        }
+    }
+}
+
+/// Keys mean something among the elements one component made, or that are in one list.
+fn child_id<M>(parent: NodeId, scope: NodeId, child: &Element<M>, index: usize) -> (NodeId, NodeId) {
+    match child.key.as_deref() {
+        Some(key) => {
+            let id = scope.keyed(key);
+            (id, id)
+        }
+        None => (parent.indexed(index), scope),
+    }
+}
+
+fn output_id<M>(output: &Element<M>, id: NodeId) -> NodeId {
+    if matches!(output.kind, Kind::Component(_)) { id.indexed(0) } else { id }
+}
+
+#[derive(Clone, Copy)]
+struct Floating {
+    index: usize,
+    parent: Option<usize>,
+    against: Rect,
+}
+
+struct Taken<'a, M> {
+    offsets: &'a dyn Fn(NodeId, Axis) -> f32,
+    snap: Option<f32>,
+    nodes: Vec<Node<M>>,
+    floats: Vec<Floating>,
+}
+
+struct WrapLine {
+    main: f32,
+    cross: f32,
+    items: Vec<(usize, Size)>,
+}
+
+#[derive(Clone, Copy)]
+struct Area {
+    outer: Rect,
+    inner: Rect,
+}
+
+struct Flowed {
+    child: usize,
+    style: Style,
+    scrolls: bool,
+}
+
+impl<M: Clone> Tree<M> {
+    fn child_holding(&self, holder: usize, id: Option<NodeId>) -> Option<usize> {
+        let mut at = *self.index.get(&id?)?;
+        loop {
+            let parent = self.at(at).parent?;
+            if parent == holder {
+                return Some(at);
+            }
+            at = parent;
+        }
+    }
+
+    fn at(&self, index: usize) -> &Retained<M> {
+        self.slots[index].as_ref().expect("the node is mounted")
+    }
+
+    fn at_mut(&mut self, index: usize) -> &mut Retained<M> {
+        self.slots[index].as_mut().expect("the node is mounted")
+    }
+
+    fn reclaim(&mut self) {
+        self.free.append(&mut self.emptied);
+    }
+
+    pub(crate) fn reconcile_root(&mut self, root: &Element<M>) {
+        self.reclaim();
+        self.epoch += 1;
+        let index = self.reconcile(None, root, NodeId::ROOT, NodeId::ROOT);
+        if let Some(old) = self.root.filter(|old| *old != index) {
+            self.orphans.push(old);
+        }
+        self.root = Some(index);
+        self.flush_orphans();
+    }
+
+    pub(crate) fn reconcile_over(&mut self, over: Option<&Element<M>>) {
+        self.reclaim();
+        self.epoch += 1;
+        let id = NodeId::ROOT.keyed("guipui-over");
+        let index = over.map(|over| self.reconcile(None, over, id, id));
+        if let Some(old) = self.over.filter(|old| Some(*old) != index) {
+            self.orphans.push(old);
+        }
+        self.over = index;
+        self.flush_orphans();
+    }
+
+    pub(crate) fn rerender(&mut self) {
+        self.reclaim();
+        loop {
+            let mut waiting = Vec::new();
+            for owner in self.components.states.dirty_owners() {
+                match self.owners.get(&owner) {
+                    Some(index) => waiting.push((self.depth(*index), owner)),
+                    None => self.components.states.clean(owner),
+                }
+            }
+            if waiting.is_empty() {
+                return;
+            }
+            // Outermost first: rendering a component may render or remove the ones inside it.
+            waiting.sort();
+            for (_, owner) in waiting {
+                if self.components.states.is_dirty(owner)
+                    && let Some(index) = self.owners.get(&owner).copied()
+                {
+                    self.rerender_owner(index, owner);
+                }
+            }
+        }
+    }
+
+    fn rerender_owner(&mut self, index: usize, owner: NodeId) {
+        let Some(render) = self.components.rendered(owner) else {
+            self.components.states.clean(owner);
+            return;
+        };
+        let node = self.at(index);
+        let depth = node.instances.iter().position(|instance| instance.owner == owner).unwrap_or(0);
+        let instance = node.instances.get(depth).cloned();
+        let (parent, scope) = (node.parent, node.scope);
+        let mut instances = node.instances[..depth].to_vec();
+        self.epoch += 1;
+        let mut element = Element::from_kind(Kind::Component(render));
+        if let Some(Instance { key, said, asked, .. }) = instance {
+            if let Some(asked) = asked {
+                element = element.within(&asked);
+            }
+            element.key = key.as_deref().map(str::to_owned);
+            element.semantics = said;
+        }
+        let handed_down = self.context_at(index, false);
+        let outside = std::mem::replace(&mut self.context, handed_down);
+        let rendered = self.reconcile_chain(parent, &element, owner, scope, &mut instances, false);
+        self.context = outside;
+        if rendered != index {
+            match parent {
+                Some(parent) => {
+                    for child in &mut self.at_mut(parent).children {
+                        if *child == index {
+                            *child = rendered;
+                        }
+                    }
+                    self.mark(parent, true);
+                }
+                None if self.over == Some(index) => self.over = Some(rendered),
+                None => self.root = Some(rendered),
+            }
+            self.orphans.push(index);
+        }
+        self.flush_orphans();
+    }
+
+    fn depth(&self, index: usize) -> usize {
+        let mut depth = 0;
+        let mut current = self.at(index).parent;
+        while let Some(at) = current {
+            depth += 1;
+            current = self.at(at).parent;
+        }
+        depth
+    }
+
+    fn is_taken(&self, id: NodeId) -> bool {
+        let holders = [self.index.get(&id), self.owners.get(&id)];
+        holders.into_iter().flatten().any(|index| self.at(*index).seen == self.epoch)
+    }
+
+    /// The rows already there are met before any new one, which could use a key that one of them does.
+    fn keep_seen(&mut self, list: NodeId, rows: impl IntoIterator<Item = usize>) {
+        let epoch = self.epoch;
+        let mut waiting: Vec<usize> = rows.into_iter().collect();
+        while let Some(at) = waiting.pop() {
+            let node = self.at_mut(at);
+            node.seen = epoch;
+            if node.scope == list {
+                waiting.extend(&node.children);
+            }
+        }
+    }
+
+    fn reconcile(&mut self, parent: Option<usize>, element: &Element<M>, id: NodeId, scope: NodeId) -> usize {
+        let mut instances = Vec::new();
+        if !self.is_taken(id) {
+            return self.reconcile_chain(parent, element, id, scope, &mut instances, true);
+        }
+        log::warn!("two elements that are shown together share the key {:?}", element.key);
+        let mut own = id;
+        while self.is_taken(own) {
+            own = own.keyed("guipui-again");
+        }
+        let scope = if scope == id { own } else { scope };
+        self.reconcile_chain(parent, element, own, scope, &mut instances, true)
+    }
+
+    fn reconcile_chain(
+        &mut self,
+        parent: Option<usize>,
+        element: &Element<M>,
+        id: NodeId,
+        scope: NodeId,
+        instances: &mut Vec<Instance<M>>,
+        unchanged: bool,
+    ) -> usize {
+        if let Kind::Component(render) = &element.kind {
+            let mut timing = profile::time_named(Phase::Render, || component_name(render.props_name()));
+            let outside = self.context.len();
+            self.context.extend(element.provides.iter().cloned());
+            let (output, why) = self.components.resolve(render, id, &self.context);
+            self.context.truncate(outside);
+            timing.rendered(why);
+            let fresh = why.is_some();
+            let said = element.semantics.clone();
+            let asked = element.asked();
+            let key = element.key.as_deref().map(Arc::from);
+            instances.push(Instance { owner: id, key, said, asked: asked.clone() });
+            let output_id = output_id(&output, id);
+            if element.semantics.is_none() && asked.is_none() {
+                return self.reconcile_chain(parent, &output, output_id, id, instances, unchanged && !fresh);
+            }
+            let mut output = Element::clone(&output);
+            if let Some(said) = &element.semantics {
+                output.semantics = Some(Box::new(output.semantics.unwrap_or_default().under(said)));
+            }
+            if let Some(asked) = asked {
+                output = output.within(&asked);
+            }
+            return self.reconcile_chain(parent, &output, output_id, id, instances, unchanged && !fresh);
+        }
+        let epoch = self.epoch;
+        let Some(index) = self.index.get(&id).copied() else {
+            return self.mount(parent, element, id, scope, instances);
+        };
+        self.adopt(index, parent);
+        let node = self.at_mut(index);
+        (node.seen, node.scope) = (epoch, scope);
+        if unchanged && !instances.is_empty() && self.at(index).instances == *instances {
+            return index;
+        }
+        self.set_instances(index, instances);
+        self.update(index, element);
+        index
+    }
+
+    fn mount(
+        &mut self,
+        parent: Option<usize>,
+        element: &Element<M>,
+        id: NodeId,
+        scope: NodeId,
+        instances: &[Instance<M>],
+    ) -> usize {
+        let node = Retained {
+            id,
+            scope,
+            parent,
+            children: Vec::new(),
+            kind: element.kind.clone(),
+            style: element.style,
+            border: border_of(element),
+            props: Arc::new(props_of(element)),
+            provides: element.provides.clone(),
+            instances: instances.to_vec(),
+            measured: Vec::new(),
+            offset: Point::ZERO,
+            size: Size::ZERO,
+            placed: false,
+            dirty: true,
+            scroll: None,
+            across: None,
+            pinned: (false, false),
+            rows: (0, 0),
+            cells: Vec::new(),
+            pieces: Vec::new(),
+            rows_stale: true,
+            seen: self.epoch,
+        };
+        let index = match self.free.pop() {
+            Some(index) => {
+                self.slots[index] = Some(node);
+                index
+            }
+            None => {
+                self.slots.push(Some(node));
+                self.slots.len() - 1
+            }
+        };
+        self.index.insert(id, index);
+        for instance in instances {
+            self.owners.insert(instance.owner, index);
+        }
+        if holds_children(&element.kind) {
+            let outside = self.context.len();
+            self.context.extend(element.provides.iter().cloned());
+            let children = self.reconcile_children(index, element, id, scope);
+            self.context.truncate(outside);
+            self.at_mut(index).children = children;
+        }
+        index
+    }
+
+    pub(crate) fn sized(size: Size) -> Tree<M> {
+        let mut tree = Tree::default();
+        tree.set_screen(size);
+        tree
+    }
+
+    pub(crate) fn set_screen(&mut self, size: Size) {
+        let screen = Provided::new(Screen(size));
+        self.components.context_changed(screen.kind());
+        self.screen = Some(screen);
+        self.context = self.everywhere().cloned().collect();
+    }
+
+    pub(crate) fn set_preferences(&mut self, preferences: Preferences) {
+        let preferences = Provided::new(preferences);
+        self.components.context_changed(preferences.kind());
+        self.preferences = Some(preferences);
+        self.context = self.everywhere().cloned().collect();
+    }
+
+    fn everywhere(&self) -> impl Iterator<Item = &Provided> {
+        self.screen.iter().chain(&self.preferences)
+    }
+
+    fn context_at(&self, index: usize, inside: bool) -> Vec<Provided> {
+        let mut layers = Vec::new();
+        let mut current = if inside { Some(index) } else { self.at(index).parent };
+        while let Some(at) = current {
+            let node = self.at(at);
+            if !node.provides.is_empty() {
+                layers.push(&node.provides);
+            }
+            current = node.parent;
+        }
+        self.everywhere().chain(layers.into_iter().rev().flatten()).cloned().collect()
+    }
+
+    fn provide(&mut self, index: usize, provides: &[Provided]) {
+        let node = self.at(index);
+        if node.provides.is_empty() && provides.is_empty() {
+            return;
+        }
+        let differs = |from: &[Provided], provided: &Provided| !from.iter().any(|other| other.same_as(provided));
+        let changed: Vec<_> = provides
+            .iter()
+            .filter(|provided| differs(&node.provides, provided))
+            .chain(node.provides.iter().filter(|provided| differs(provides, provided)))
+            .map(Provided::kind)
+            .collect();
+        self.at_mut(index).provides = provides.to_vec();
+        for kind in changed {
+            self.components.context_changed(kind);
+        }
+    }
+
+    fn reconcile_children(&mut self, index: usize, element: &Element<M>, id: NodeId, scope: NodeId) -> Vec<usize> {
+        let mut children = Vec::with_capacity(element.children.len());
+        for (position, child) in element.children.iter().enumerate() {
+            // A hole only holds its place among its siblings' identities.
+            if matches!(child.kind, Kind::Hole) {
+                continue;
+            }
+            let (child_id, child_scope) = child_id(id, scope, child, position);
+            children.push(self.reconcile(Some(index), child, child_id, child_scope));
+        }
+        if let (Kind::Text(content), Some(handlers)) = (&element.kind, &element.handlers)
+            && let (Some(spans), Some(follow)) = (&content.spans, &handlers.link)
+        {
+            for (place, (part, to)) in spans.links().into_iter().enumerate() {
+                let words = content.text.get(part.clone()).unwrap_or_default();
+                let link = Element::link(part.clone(), words, Action::Told(follow.clone(), to));
+                let before = spans.rooms().filter(|at| *at < part.start).count() + place;
+                let link = self.reconcile(Some(index), &link, id.indexed(FIRST_LINK + place), scope);
+                children.insert(before.min(children.len()), link);
+            }
+        }
+        children
+    }
+
+    fn update(&mut self, index: usize, element: &Element<M>) {
+        let border = border_of(element);
+        let epoch = self.epoch;
+        let node = self.at_mut(index);
+        let reshaped = !same_shape(&node.kind, &element.kind) || node.style != element.style || node.border != border;
+        let lists = builds_children(&element.kind);
+        if reshaped || lists {
+            node.kind = element.kind.clone();
+        }
+        node.style = element.style;
+        node.border = border;
+        if !same_props(&node.props, element) {
+            let mut props = props_of(element);
+            if let (Content::Image(shown), Content::Image(source)) = (&node.props.content, &props.content)
+                && shown == source
+            {
+                props.content = Content::Image(shown.clone());
+            }
+            // As it was once it had made room for what's in it.
+            if let (Content::Text(_), false) = (&node.props.content, reshaped) {
+                props.content = node.props.content.clone();
+            }
+            node.props = Arc::new(props);
+        }
+        if reshaped {
+            node.placed = false;
+            node.scroll = None;
+            node.across = None;
+        }
+        node.rows_stale |= lists;
+        let (id, scope) = (node.id, node.scope);
+        self.provide(index, &element.provides);
+        let rows_kept = lists && !reshaped;
+        let children = if holds_children(&element.kind) {
+            let outside = self.context.len();
+            self.context.extend(element.provides.iter().cloned());
+            let children = self.reconcile_children(index, element, id, scope);
+            self.context.truncate(outside);
+            children
+        } else if rows_kept {
+            std::mem::take(&mut self.at_mut(index).children)
+        } else {
+            Vec::new()
+        };
+        let old = std::mem::replace(&mut self.at_mut(index).children, children);
+        let restructured = old != self.at(index).children;
+        if restructured {
+            for child in old {
+                if self.slots[child].as_ref().is_some_and(|node| node.seen != epoch) {
+                    self.orphans.push(child);
+                }
+            }
+        }
+        if reshaped || restructured {
+            self.mark(index, true);
+        } else if lists {
+            self.mark(index, false);
+        }
+    }
+
+    fn set_instances(&mut self, index: usize, instances: &[Instance<M>]) {
+        if self.at(index).instances == instances {
+            return;
+        }
+        let old = std::mem::replace(&mut self.at_mut(index).instances, instances.to_vec());
+        for Instance { owner, .. } in old {
+            let kept = instances.iter().any(|instance| instance.owner == owner);
+            if !kept && self.owners.get(&owner) == Some(&index) {
+                self.owners.remove(&owner);
+                self.components.forget(owner);
+            }
+        }
+        for instance in instances {
+            self.owners.insert(instance.owner, index);
+        }
+    }
+
+    fn adopt(&mut self, index: usize, parent: Option<usize>) {
+        let old = self.at(index).parent;
+        if old == parent {
+            return;
+        }
+        if let Some(old) = old
+            && let Some(node) = self.slots[old].as_mut()
+        {
+            node.children.retain(|child| *child != index);
+            self.mark(old, true);
+        }
+        self.at_mut(index).parent = parent;
+        self.moved_under(index);
+    }
+
+    /// What's provided where it is now may differ, and only what asked for some of it cares.
+    fn moved_under(&mut self, index: usize) {
+        let mut waiting = vec![index];
+        while let Some(at) = waiting.pop() {
+            let Some(node) = &self.slots[at] else { continue };
+            waiting.extend(&node.children);
+            for instance in &node.instances {
+                self.components.moved(instance.owner);
+            }
+        }
+    }
+
+    fn flush_orphans(&mut self) {
+        let epoch = self.epoch;
+        for index in std::mem::take(&mut self.orphans) {
+            if self.slots[index].as_ref().is_some_and(|node| node.seen != epoch) {
+                self.unmount(index);
+            }
+        }
+    }
+
+    fn unmount(&mut self, index: usize) {
+        let Some(node) = self.slots[index].take() else { return };
+        for child in &node.children {
+            if self.slots[*child].as_ref().is_some_and(|child| child.parent == Some(index)) {
+                self.unmount(*child);
+            }
+        }
+        if self.index.get(&node.id) == Some(&index) {
+            self.index.remove(&node.id);
+        }
+        for Instance { owner, .. } in &node.instances {
+            if self.owners.get(owner) == Some(&index) {
+                self.owners.remove(owner);
+                self.components.forget(*owner);
+            }
+        }
+        self.emptied.push(index);
+    }
+
+    /// Measuring stops at a list, unless it's as wide as its rows are: nothing else outside depends on what they hold.
+    fn mark(&mut self, index: usize, mut remeasure: bool) {
+        let mut current = Some(index);
+        while let Some(at) = current {
+            if Some(at) == self.boundary {
+                return;
+            }
+            let node = self.at_mut(at);
+            if at != index && builds_children(&node.kind) && !fits_rows(&node.kind, &node.style) {
+                remeasure = false;
+            }
+            if !remeasure && node.dirty {
+                return;
+            }
+            node.dirty = true;
+            if remeasure {
+                node.measured.clear();
+            }
+            current = node.parent;
+        }
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        for node in self.slots.iter_mut().flatten() {
+            node.measured.clear();
+            node.dirty = true;
+        }
+    }
+
+    pub(crate) fn scrolled(&mut self, id: NodeId) {
+        if let Some(index) = self.index.get(&id).copied()
+            && builds_children(&self.at(index).kind)
+        {
+            self.mark(index, false);
+        }
+    }
+
+    pub(crate) fn row_span(&self, id: NodeId, row: usize) -> Option<(Axis, f32, f32)> {
+        let node = self.at(*self.index.get(&id)?);
+        match &node.kind {
+            Kind::List { axis, count, extent, .. } if row < *count => {
+                Some((*axis, row as f32 * (extent + node.style.gap), *extent))
+            }
+            Kind::Grid { rows, pinned_rows, .. } if row < rows.count() => {
+                let pinned = rows.start((*pinned_rows).min(rows.count()));
+                Some((Axis::Vertical, (rows.start(row) - pinned).max(0.0), rows.extent(row)))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn needs_layout(&self, screen: Size) -> bool {
+        self.root.is_some_and(|root| {
+            let root = self.at(root);
+            root.dirty || !root.placed || root.size != screen
+        }) || self.over.is_some_and(|over| self.at(over).dirty || !self.at(over).placed)
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "guipui-gpu"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Vertex batches and an atlas for guipui's GPU renderers"
+publish.workspace = true
+
+[dependencies]
+guipui = { path = "../guipui" }
+
+[lints]
+workspace = true

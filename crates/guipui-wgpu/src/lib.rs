@@ -1,0 +1,654 @@
+//! Draws guipui display lists with wgpu alone.
+
+mod blur;
+pub mod effects;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use guipui::paint::display::DrawCommand;
+use guipui::paint::image::{ImageId, Pixmap};
+use guipui::paint::{Blend, Color};
+use guipui::profile::{self, Phase};
+use guipui::text::fonts::Fonts;
+use guipui_gpu::SHADER;
+use guipui_gpu::atlas::{ATLAS_LIMIT, ATLAS_SIZE, Atlas};
+use guipui_gpu::mesh::{AtlasFull, Batch, Overflow, Packed, Picture, Step, build};
+use wgpu::util::DeviceExt;
+
+use crate::blur::{Blur, Blurring};
+use crate::effects::{Effects, Placed};
+
+const VERTEX_FLOATS: usize = 3 + 2 + 4 + 4 + 4 + 16 + 2 + 4 + 4;
+
+fn shader_source() -> String {
+    SHADER.replace("#{MATERIAL_BIND_GROUP}", "0")
+}
+
+struct Texture {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    shapes: Shapes,
+    puts: HashMap<Put, wgpu::RenderPipeline>,
+    blur: Option<Blur>,
+    white: Texture,
+    layer_textures: LayerTextures,
+    bindings: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    repeating: wgpu::Sampler,
+    atlas: Atlas,
+    atlas_texture: Texture,
+    blank: Texture,
+    pictures: HashMap<Picture, wgpu::TextureView>,
+    packed: Packed,
+    effects: Option<Effects>,
+    format: wgpu::TextureFormat,
+}
+
+fn make_texture(device: &wgpu::Device, width: u32, height: u32) -> Texture {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("guipui texture"),
+        size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    Texture { texture, view }
+}
+
+fn write_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, x: u32, y: u32, width: u32, height: u32, pixels: &[u8]) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        pixels,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+}
+
+/// How a batch goes onto what's there.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Put {
+    Blend(Blend),
+    /// Takes away what's under it.
+    Erase,
+    /// Adds to what's left once that's done.
+    Fill,
+}
+
+struct Drawn {
+    view: wgpu::TextureView,
+    /// None for a layer put down as it is, which the batch that closes it does.
+    placed: Option<Placed>,
+}
+
+/// Textures for layers, kept from one frame to the next.
+#[derive(Default)]
+struct LayerTextures(Vec<wgpu::Texture>);
+
+impl LayerTextures {
+    fn view(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        place: usize,
+        (width, height): (u32, u32),
+    ) -> wgpu::TextureView {
+        let fits = self.0.get(place).is_some_and(|texture| (texture.width(), texture.height()) == (width, height));
+        if !fits {
+            let made = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("guipui layer"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            match self.0.get_mut(place) {
+                Some(kept) => *kept = made,
+                None => self.0.push(made),
+            }
+        }
+        self.0[place].create_view(&wgpu::TextureViewDescriptor::default())
+    }
+}
+
+/// How each blend mode is done, in colours that already have their alpha in them.
+fn blending(put: Put) -> wgpu::BlendState {
+    use wgpu::{BlendComponent, BlendFactor, BlendOperation};
+    let add = |src_factor, dst_factor| BlendComponent { src_factor, dst_factor, operation: BlendOperation::Add };
+    let over = BlendComponent::OVER;
+    let erase = add(BlendFactor::Zero, BlendFactor::OneMinusSrcAlpha);
+    let fill = add(BlendFactor::One, BlendFactor::One);
+    let (color, alpha) = match put {
+        Put::Erase => (erase, erase),
+        Put::Fill => (fill, fill),
+        Put::Blend(Blend::Multiply) => {
+            (add(BlendFactor::Dst, BlendFactor::OneMinusSrcAlpha), add(BlendFactor::Zero, BlendFactor::One))
+        }
+        Put::Blend(Blend::Screen) => (add(BlendFactor::One, BlendFactor::OneMinusSrc), over),
+        Put::Blend(Blend::Add) => (fill, over),
+        Put::Blend(_) => (over, over),
+    };
+    wgpu::BlendState { color, alpha }
+}
+
+struct Shapes {
+    layout: wgpu::PipelineLayout,
+    module: wgpu::ShaderModule,
+    format: wgpu::TextureFormat,
+}
+
+impl Shapes {
+    fn pipeline(&self, device: &wgpu::Device, put: Put) -> wgpu::RenderPipeline {
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+            6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x2, 10 => Float32x4, 11 => Float32x4,
+        ];
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("guipui pipeline"),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState {
+                module: &self.module,
+                entry_point: Some("vertex"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: (VERTEX_FLOATS * size_of::<f32>()) as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attributes,
+                }],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..wgpu::PrimitiveState::default() },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &self.module,
+                entry_point: Some("fragment"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.format,
+                    blend: Some(blending(put)),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview: None,
+            cache: None,
+        })
+    }
+}
+
+const CLEARED: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+
+fn begin<'pass>(
+    encoder: &'pass mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'pass> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("guipui pass"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    })
+}
+
+impl Renderer {
+    /// `format` should be sRGB, so blending happens in linear light.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Renderer {
+        let texture = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("guipui bindings"),
+            entries: &[texture(1), sampler(2), texture(3), sampler(4)],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("guipui layout"),
+            bind_group_layouts: &[&bindings],
+            push_constant_ranges: &[],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("guipui shader"),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
+        });
+        let shapes = Shapes { layout, module, format };
+        let pipeline = shapes.pipeline(&device, Put::Blend(Blend::Normal));
+        let linear = |address: wgpu::AddressMode| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: address,
+                address_mode_v: address,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..wgpu::SamplerDescriptor::default()
+            })
+        };
+        let (sampler, repeating) = (linear(wgpu::AddressMode::ClampToEdge), linear(wgpu::AddressMode::Repeat));
+        let atlas_texture = make_texture(&device, ATLAS_SIZE, ATLAS_SIZE);
+        let blank = make_texture(&device, 1, 1);
+        write_pixels(&queue, &blank.texture, 0, 0, 1, 1, &[0; 4]);
+        let white = make_texture(&device, 1, 1);
+        write_pixels(&queue, &white.texture, 0, 0, 1, 1, &[255; 4]);
+        Renderer {
+            device,
+            queue,
+            pipeline,
+            shapes,
+            puts: HashMap::new(),
+            blur: None,
+            white,
+            layer_textures: LayerTextures::default(),
+            bindings,
+            sampler,
+            repeating,
+            atlas: Atlas::new(ATLAS_SIZE),
+            atlas_texture,
+            blank,
+            pictures: HashMap::new(),
+            packed: Packed::new(),
+            effects: None,
+            format,
+        }
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    pub fn set_picture(&mut self, picture: Picture, pixels: &Pixmap) {
+        let pixels = pixels.fitted(self.device.limits().max_texture_dimension_2d);
+        let texture = make_texture(&self.device, pixels.width, pixels.height);
+        let straight = pixels.to_straight();
+        write_pixels(&self.queue, &texture.texture, 0, 0, pixels.width, pixels.height, &straight.data);
+        self.pictures.insert(picture, texture.view);
+    }
+
+    /// The texture must come from this renderer's device, allow sampling, and be sRGB encoded.
+    pub fn set_texture(&mut self, id: ImageId, view: wgpu::TextureView) {
+        self.pictures.insert(Picture::Texture(id), view);
+    }
+
+    /// Lets go of a picture's memory. Whatever still shows it draws nothing there.
+    pub fn forget_texture(&mut self, id: ImageId) {
+        self.pictures.remove(&Picture::Texture(id));
+    }
+
+    pub fn pack(&mut self, path: impl Into<Arc<str>>, pixels: Pixmap) {
+        self.packed.insert(path.into(), Arc::new(pixels.to_straight()));
+    }
+
+    fn batches(&mut self, commands: &[DrawCommand], width: u32, height: u32, scale: f32, fonts: &Fonts) -> Vec<Batch> {
+        let mut overflow = Overflow::Stop;
+        loop {
+            match build(commands, (width, height), scale, fonts, &mut self.atlas, &self.packed, overflow) {
+                Ok(batches) => return batches,
+                Err(AtlasFull) => {
+                    if !self.atlas.grow(ATLAS_LIMIT.min(self.device.limits().max_texture_dimension_2d)) {
+                        self.atlas.clear();
+                        overflow = Overflow::LeaveOut;
+                    }
+                }
+            }
+        }
+    }
+
+    fn upload_canvases(&mut self, batches: &[Batch]) {
+        let drawn: Vec<&Picture> = batches.iter().filter_map(|batch| batch.picture.as_ref()).collect();
+        self.pictures.retain(|picture, _| !picture.is_drawn() || drawn.contains(&picture));
+        for batch in batches {
+            if let (Some(picture), Some(pixels)) = (&batch.picture, &batch.pixels)
+                && picture.is_drawn()
+                && !self.pictures.contains_key(picture)
+                && pixels.width > 0
+                && pixels.height > 0
+            {
+                self.set_picture(picture.clone(), pixels);
+            }
+        }
+    }
+
+    fn upload_atlas(&mut self) {
+        let size = self.atlas.size;
+        if self.atlas_texture.texture.width() != size {
+            self.atlas_texture = make_texture(&self.device, size, size);
+            self.atlas.dirty = true;
+        }
+        if self.atlas.dirty {
+            write_pixels(&self.queue, &self.atlas_texture.texture, 0, 0, size, size, &self.atlas.pixels);
+            self.atlas.dirty = false;
+            self.atlas.uploads.clear();
+            return;
+        }
+        for upload in self.atlas.uploads.drain(..) {
+            let texture = &self.atlas_texture.texture;
+            write_pixels(&self.queue, texture, upload.x, upload.y, upload.width, upload.height, &upload.pixels);
+        }
+    }
+
+    fn layers(&mut self, batches: &[Batch], width: u32, height: u32) -> Vec<Drawn> {
+        let largest = self.device.limits().max_texture_dimension_2d;
+        let mut sizes = vec![(width, height)];
+        let mut drawn = Vec::new();
+        for batch in batches {
+            let (size, layer) = match &batch.step {
+                Step::Enter(layer) => ((layer.width, layer.height), Some(layer)),
+                Step::Open { width, height, .. } => ((*width, *height), None),
+                Step::Leave | Step::Close(_) => {
+                    sizes.pop();
+                    continue;
+                }
+                Step::Draw | Step::Backdrop(_) => continue,
+            };
+            let outer = sizes.last().copied().unwrap_or((width, height));
+            sizes.push(size);
+            let fits = (size.0.min(largest), size.1.min(largest));
+            let view = self.layer_textures.view(&self.device, self.format, drawn.len(), fits);
+            let placed = layer.map(|layer| {
+                let effects = self.effects.get_or_insert_with(|| Effects::new(&self.device, self.format));
+                effects.placed(&self.device, layer, &view, outer.0, outer.1)
+            });
+            drawn.push(Drawn { view, placed });
+        }
+        drawn
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        commands: &[DrawCommand],
+        fonts: &Fonts,
+        target: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        scale: f32,
+        clear: Option<Color>,
+    ) {
+        let timing = profile::time(Phase::Draw, "mesh");
+        let batches = self.batches(commands, width, height, scale, fonts);
+        drop(timing);
+        let timing = profile::time(Phase::Draw, "upload pictures");
+        self.upload_atlas();
+        self.upload_canvases(&batches);
+        drop(timing);
+        let _timing = profile::time(Phase::Draw, "submit");
+        let mut vertices: Vec<f32> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut ranges = Vec::with_capacity(batches.len());
+        let mut sizes = vec![(width, height)];
+        for batch in &batches {
+            match &batch.step {
+                Step::Enter(layer) => sizes.push((layer.width, layer.height)),
+                Step::Open { width, height, .. } => sizes.push((*width, *height)),
+                Step::Leave | Step::Close(_) => drop(sizes.pop()),
+                Step::Draw | Step::Backdrop(_) => {}
+            }
+            let (width, height) = sizes.last().copied().unwrap_or((width, height));
+            // WebGL can't start from a vertex other than the first.
+            let first_vertex = (vertices.len() / VERTEX_FLOATS) as u32;
+            let first_index = indices.len() as u32;
+            for vertex in 0..batch.positions.len() {
+                let [x, y, far] = batch.positions[vertex];
+                vertices.extend([x / width as f32 * 2.0 - far, far - y / height as f32 * 2.0, far]);
+                vertices.extend(batch.locals[vertex]);
+                vertices.extend(batch.rects[vertex]);
+                vertices.extend(batch.params[vertex]);
+                vertices.extend(batch.fills[vertex]);
+                for side in &batch.borders {
+                    vertices.extend(side[vertex]);
+                }
+                vertices.extend(batch.uvs[vertex]);
+                vertices.extend(batch.clips[vertex]);
+                vertices.extend(batch.radii[vertex]);
+            }
+            indices.extend(batch.indices.iter().map(|index| first_vertex + index));
+            ranges.push(first_index..indices.len() as u32);
+        }
+        let buffer = |contents: &[u8], usage: wgpu::BufferUsages| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("guipui buffer"),
+                contents,
+                usage,
+            })
+        };
+        let vertex_buffer = buffer(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX);
+        let index_buffer = buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX);
+        let layers = self.layers(&batches, width, height);
+        let (mut entered, mut within) = (layers.iter(), Vec::new());
+        let mut closes: Vec<Option<&Drawn>> = Vec::with_capacity(batches.len());
+        let mut blurrings: Vec<Option<Blurring>> = Vec::with_capacity(batches.len());
+        let mut used = layers.len();
+        for batch in &batches {
+            let (mut closed, mut blurring) = (None, None);
+            let mut puts: &[Put] = &[];
+            let closing;
+            match &batch.step {
+                Step::Enter(_) | Step::Open { .. } => within.extend(entered.next()),
+                Step::Leave => drop(within.pop()),
+                Step::Close(blend) => {
+                    closed = within.pop();
+                    closing = [Put::Blend(*blend)];
+                    puts = &closing;
+                }
+                Step::Backdrop(frost) => {
+                    puts = &[Put::Erase, Put::Fill];
+                    if let Some(source) = within.last() {
+                        let blur = self.blur.get_or_insert_with(|| Blur::new(&self.device, self.format));
+                        let size = (frost.width, frost.height);
+                        let views = [used, used + 1]
+                            .map(|place| self.layer_textures.view(&self.device, self.format, place, size));
+                        used += 2;
+                        blurring = Some(blur.ready(&self.device, frost, &source.view, views));
+                    }
+                }
+                Step::Draw => {}
+            }
+            for put in puts {
+                self.puts.entry(*put).or_insert_with(|| self.shapes.pipeline(&self.device, *put));
+            }
+            closes.push(closed);
+            blurrings.push(blurring);
+        }
+        self.layer_textures.0.truncate(used);
+        let bound = |picture: &wgpu::TextureView, sampler: &wgpu::Sampler| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("guipui batch"),
+                layout: &self.bindings,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.atlas_texture.view),
+                    },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(picture) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
+                ],
+            })
+        };
+        let white = blurrings.iter().any(Option::is_some).then(|| bound(&self.white.view, &self.sampler));
+        let groups: Vec<wgpu::BindGroup> = batches
+            .iter()
+            .zip(closes.iter().zip(&blurrings))
+            .map(|(batch, (closed, blurring))| {
+                let apart = closed.map(|layer| &layer.view).or(blurring.as_ref().map(|blurring| &blurring.blurred));
+                let picture = batch.picture.as_ref().and_then(|picture| self.pictures.get(picture));
+                let tiled = matches!(batch.picture, Some(Picture::Tiled(_)));
+                bound(
+                    apart.or(picture).unwrap_or(&self.blank.view),
+                    if tiled { &self.repeating } else { &self.sampler },
+                )
+            })
+            .collect();
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("guipui") });
+        let clear = match clear {
+            Some(color) => {
+                let [red, green, blue, alpha] = color.linear_premultiplied().map(f64::from);
+                wgpu::LoadOp::Clear(wgpu::Color { r: red, g: green, b: blue, a: alpha })
+            }
+            None => wgpu::LoadOp::Load,
+        };
+        let apart = matches!(batches.first().map(|batch| &batch.step), Some(Step::Open { whole: true, .. }));
+        let clear_apart = if apart && matches!(clear, wgpu::LoadOp::Clear(_)) { clear } else { CLEARED };
+        let mut within: Vec<&Drawn> = Vec::new();
+        let mut entered = layers.iter();
+        {
+            let mut pass = begin(&mut encoder, target, clear);
+            for (place, (batch, range)) in batches.iter().zip(ranges).enumerate() {
+                match &batch.step {
+                    Step::Enter(_) | Step::Open { .. } => {
+                        let Some(layer) = entered.next() else { break };
+                        within.push(layer);
+                        drop(pass);
+                        pass = begin(&mut encoder, &layer.view, if place == 0 { clear_apart } else { CLEARED });
+                        continue;
+                    }
+                    Step::Leave | Step::Close(_) => {
+                        let Some(layer) = within.pop() else { break };
+                        drop(pass);
+                        let outer = within.last().map_or(target, |outer| &outer.view);
+                        pass = begin(&mut encoder, outer, wgpu::LoadOp::Load);
+                        if let Some(placed) = &layer.placed {
+                            placed.draw(&mut pass);
+                            continue;
+                        }
+                    }
+                    Step::Backdrop(_) => {
+                        let (Some(blurring), Some(blur)) = (&blurrings[place], &self.blur) else { continue };
+                        let Some(layer) = within.last() else { continue };
+                        drop(pass);
+                        blur.run(&mut encoder, blurring);
+                        pass = begin(&mut encoder, &layer.view, wgpu::LoadOp::Load);
+                    }
+                    Step::Draw => {}
+                }
+                pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                let mut put = |put: Option<Put>, group: &wgpu::BindGroup| {
+                    pass.set_pipeline(put.and_then(|put| self.puts.get(&put)).unwrap_or(&self.pipeline));
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                };
+                match &batch.step {
+                    Step::Close(blend) => put(Some(Put::Blend(*blend)), &groups[place]),
+                    Step::Backdrop(_) => {
+                        if let Some(white) = &white {
+                            put(Some(Put::Erase), white);
+                            put(Some(Put::Fill), &groups[place]);
+                        }
+                    }
+                    _ => put(None, &groups[place]),
+                }
+            }
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+
+    pub fn draw_to_pixmap(
+        &mut self,
+        commands: &[DrawCommand],
+        fonts: &Fonts,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Pixmap {
+        if width == 0 || height == 0 {
+            return Pixmap::new(width, height);
+        }
+        let format = self.format;
+        let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("guipui target"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        self.draw(commands, fonts, &view, width, height, scale, Some(Color::TRANSPARENT));
+        // wgpu pads rows to its copy alignment.
+        let row = width * 4;
+        let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("guipui readback"),
+            size: (padded * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("guipui read") });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: None },
+            },
+            extent,
+        );
+        self.queue.submit([encoder.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("the GPU finishes drawing");
+        let bytes = slice.get_mapped_range();
+        let mut pixels = Pixmap::new(width, height);
+        for (line, padded_line) in pixels.data.chunks_mut(row as usize).zip(bytes.chunks(padded as usize)) {
+            line.copy_from_slice(&padded_line[..row as usize]);
+        }
+        if matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {
+            for pixel in pixels.data.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
+        pixels
+    }
+}
+
+pub fn headless() -> Option<(wgpu::Device, wgpu::Queue)> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+}

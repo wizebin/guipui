@@ -1,0 +1,309 @@
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use std::any::TypeId;
+
+use crate::component::{Cx, Provided, Render, Screen, States};
+use crate::element::{Element, Handlers, InputContent, Motion, Shading, TextContent, TextEntry};
+use crate::geometry::{Axis, Insets, Point, Rect};
+use crate::group::Group;
+use crate::id::{IdMap, NodeId};
+use crate::paint::image::ImageSource;
+use crate::paint::{Color, Paint, StatePaint, Transform};
+use crate::platform::Cursor;
+use crate::platform::Preferences;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollInfo {
+    pub axis: Axis,
+    pub viewport: Rect,
+    pub edge: Rect,
+    pub content: f32,
+    pub offset: f32,
+}
+
+impl ScrollInfo {
+    /// Clips only along the scrolling axis, so content that grows sideways, like a focused button, isn't cut.
+    pub fn clip(&self) -> Rect {
+        let reach = 1.0e6;
+        let edge = self.edge;
+        match self.axis {
+            Axis::Vertical => Rect::new(-reach, edge.y, reach * 2.0, edge.height),
+            Axis::Horizontal => Rect::new(edge.x, -reach, edge.width, reach * 2.0),
+        }
+    }
+
+    pub fn max_offset(&self) -> f32 {
+        (self.content - self.axis.main(self.viewport.size())).max(0.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Content {
+    None,
+    Text(TextContent),
+    Input(InputContent),
+    Image(ImageSource),
+}
+
+/// Where an element was last laid out, for whatever happens later to read. Keep one with `cx.memo` and give it to an
+/// element with `.place_in`. Motion and transforms aren't in it.
+#[derive(Clone, Debug, Default)]
+pub struct Place(Arc<Mutex<Rect>>);
+
+impl Place {
+    pub fn get(&self) -> Rect {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set(&self, rect: Rect) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = rect;
+    }
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Place) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Clone)]
+pub struct Props<M> {
+    pub key: Option<String>,
+    pub content: Content,
+    pub paint: Paint,
+    pub states: Option<Box<StatePaint>>,
+    pub handlers: Option<Box<Handlers<M>>>,
+    pub focusable: bool,
+    pub blocks_pointer: bool,
+    pub motion: Option<Motion>,
+    pub transform: Option<Transform>,
+    pub group: Option<Group>,
+    pub clips: bool,
+    pub cursor: Option<Cursor>,
+    pub semantics: Option<Box<crate::access::Semantics>>,
+    pub hint: Option<Arc<str>>,
+    pub selectable: bool,
+    pub bare: bool,
+    pub culls: bool,
+    pub transition: Option<f32>,
+    pub focus_scope: bool,
+    pub autofocus: bool,
+    pub place: Option<Place>,
+    pub effect: Option<Shading>,
+    pub entry: Option<Box<TextEntry>>,
+    pub inset: Insets,
+}
+
+pub(crate) const EVERYWHERE: Rect = Rect::new(-1.0e6, -1.0e6, 2.0e6, 2.0e6);
+
+pub struct Node<M> {
+    pub id: NodeId,
+    pub parent: Option<usize>,
+    pub rect: Rect,
+    /// As though nothing had been moved by a transform.
+    pub clip: Rect,
+    /// What cuts it since the innermost thing around it that a transform moves, in the space of that.
+    pub(crate) within: Rect,
+    pub scroll: Option<ScrollInfo>,
+    pub across: Option<ScrollInfo>,
+    pub pinned_x: bool,
+    pub pinned_y: bool,
+    pub floating: bool,
+    pub disabled: bool,
+    /// It's what was disabled, rather than something in that.
+    pub dims: bool,
+    pub extent: Option<(usize, usize)>,
+    pub cell: Option<(usize, usize)>,
+    /// The parts of `rect` it's in, one for each line, for something over text. Empty when it's all of it.
+    pub pieces: Vec<Rect>,
+    pub(crate) props: Arc<Props<M>>,
+    /// What its words are drawn in: its own colour, or that of the nearest thing around it that has one.
+    pub ink: Color,
+    /// The keys of the components it was rendered by.
+    pub(crate) called: Vec<Arc<str>>,
+}
+
+impl<M> Deref for Node<M> {
+    type Target = Props<M>;
+
+    fn deref(&self) -> &Props<M> {
+        &self.props
+    }
+}
+
+impl<M> Node<M> {
+    pub fn child_clip(&self) -> Option<Rect> {
+        match (self.scroll, self.across) {
+            (Some(info), Some(across)) => Some(info.clip().intersect(&across.clip())),
+            (Some(info), None) => Some(info.clip()),
+            _ => self.clips.then_some(self.rect),
+        }
+    }
+
+    pub(crate) fn has_text_menu(&self) -> bool {
+        !self.disabled && (self.selectable || matches!(self.content, Content::Input(_)))
+    }
+
+    pub fn tracks(&self) -> impl Iterator<Item = ScrollInfo> {
+        self.scroll.into_iter().chain(self.across)
+    }
+
+    pub fn track(&self, axis: Axis) -> Option<ScrollInfo> {
+        self.tracks().find(|info| info.axis == axis)
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match &self.content {
+            Content::Text(content) => Some(&content.text),
+            Content::Input(content) => Some(&content.text.text),
+            Content::None => self.entry.as_ref().map(|entry| &*entry.text),
+            _ => None,
+        }
+    }
+
+    pub fn content_rect(&self) -> Rect {
+        self.rect.inset(self.inset)
+    }
+
+    pub fn visible_rect(&self) -> Rect {
+        self.rect.intersect(&self.clip)
+    }
+
+    pub fn is_visible(&self) -> bool {
+        !self.visible_rect().is_empty()
+    }
+
+    pub(crate) fn moves(&self) -> bool {
+        self.motion.is_some() || self.transform.is_some()
+    }
+
+    pub(crate) fn own_clip(&self) -> Rect {
+        if self.moves() { EVERYWHERE } else { self.within }
+    }
+
+    pub fn contains(&self, point: Point) -> bool {
+        self.covers(point) && self.clip.contains(point)
+    }
+
+    pub(crate) fn covers(&self, point: Point) -> bool {
+        let in_pieces = || self.pieces.is_empty() || self.pieces.iter().any(|piece| piece.contains(point));
+        self.rect.contains(point) && in_pieces()
+    }
+
+    pub fn takes_focus(&self) -> bool {
+        self.focusable && !self.disabled
+    }
+
+    pub fn claims_pointer(&self) -> bool {
+        let handles = self.handlers.as_ref().is_some_and(|handlers| {
+            handlers.press.is_some()
+                || handlers.pointer.is_some()
+                || handlers.double.is_some()
+                || handlers.carry.is_some()
+                || !handlers.buttons.is_empty()
+                || handlers.track.is_some()
+                || handlers.scroll.is_some()
+                || !handlers.swipes.is_empty()
+                || handlers.hover.is_some()
+        });
+        handles || self.focusable || self.blocks_pointer || self.selectable || self.scroll.is_some()
+    }
+}
+
+pub struct Layout<M> {
+    pub nodes: Vec<Node<M>>,
+    pub index: IdMap<usize>,
+}
+
+impl<M> Default for Layout<M> {
+    fn default() -> Layout<M> {
+        Layout { nodes: Vec::new(), index: IdMap::default() }
+    }
+}
+
+impl<M> Layout<M> {
+    pub fn get(&self, id: NodeId) -> Option<&Node<M>> {
+        self.index.get(&id).map(|index| &self.nodes[*index])
+    }
+
+    pub fn find(&self, key: &str) -> Option<&Node<M>> {
+        let own = self.nodes.iter().find(|node| node.key.as_deref() == Some(key));
+        own.or_else(|| self.nodes.iter().find(|node| node.called.iter().any(|called| **called == *key)))
+    }
+
+    pub fn is_within(&self, index: usize, ancestor: usize) -> bool {
+        let mut current = Some(index);
+        while let Some(at) = current {
+            if at == ancestor {
+                return true;
+            }
+            current = self.nodes[at].parent;
+        }
+        false
+    }
+}
+
+type Rendered<M> = (Arc<dyn Render<M>>, Arc<Element<M>>, Vec<TypeId>);
+
+pub struct Components<M> {
+    cache: IdMap<Rendered<M>>,
+    pub states: States,
+}
+
+impl<M> Default for Components<M> {
+    fn default() -> Components<M> {
+        Components { cache: IdMap::default(), states: States::default() }
+    }
+}
+
+impl<M> Components<M> {
+    pub(crate) fn resolve(
+        &mut self,
+        render: &Arc<dyn Render<M>>,
+        id: NodeId,
+        contexts: &[Provided],
+    ) -> (Arc<Element<M>>, Option<&'static str>) {
+        let mut why = "new";
+        if let Some((previous, output, _)) = self.cache.get(&id) {
+            if previous.kind() != render.kind() {
+                self.states.forget(id);
+            } else if !self.states.is_dirty(id) && previous.same(&**render) {
+                return (output.clone(), None);
+            } else {
+                why = if self.states.is_dirty(id) { "state" } else { "props" };
+            }
+        }
+        self.states.renders(id);
+        let mut cx = Cx::new(id, &mut self.states, contexts);
+        let output = Arc::new(render.render(&mut cx));
+        let used = cx.into_used();
+        self.states.clean(id);
+        self.cache.insert(id, (render.clone(), output.clone(), used));
+        (output, Some(why))
+    }
+
+    pub(crate) fn rendered(&self, id: NodeId) -> Option<Arc<dyn Render<M>>> {
+        self.cache.get(&id).map(|(render, ..)| render.clone())
+    }
+
+    pub(crate) fn context_changed(&mut self, kind: TypeId) {
+        for (id, (.., used)) in &self.cache {
+            if used.contains(&kind) {
+                self.states.touch(*id);
+            }
+        }
+    }
+
+    pub(crate) fn moved(&mut self, id: NodeId) {
+        let everywhere = [TypeId::of::<Screen>(), TypeId::of::<Preferences>()];
+        if self.cache.get(&id).is_some_and(|(.., used)| used.iter().any(|kind| !everywhere.contains(kind))) {
+            self.states.touch(id);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, id: NodeId) {
+        self.cache.remove(&id);
+        self.states.forget(id);
+    }
+}

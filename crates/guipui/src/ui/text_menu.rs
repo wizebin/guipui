@@ -1,0 +1,186 @@
+use crate::element::{Element, InputContent};
+use crate::geometry::Point;
+use crate::id::NodeId;
+use crate::platform::is_apple;
+use crate::style::Float;
+use crate::text::commands::TextCommand;
+use crate::text::menu::{TextMenu, TextMenuItem, text_menu};
+use crate::ui::cursors::Span;
+use crate::ui::edit::{Edit, word_round};
+use crate::ui::layout::Content;
+use crate::ui::{MenuLook, Ui};
+
+pub(super) struct Opened {
+    target: NodeId,
+    at: Point,
+    pub focus: Option<NodeId>,
+}
+
+impl Opened {
+    pub fn target(&self) -> NodeId {
+        self.target
+    }
+}
+
+impl<M: Clone> Ui<M> {
+    /// Changes how the menu on text looks, or with `None` leaves right clicks on text to the application.
+    pub fn set_text_menu(&mut self, draw: Option<impl Fn(&TextMenu) -> Element<M> + Send + Sync + 'static>) {
+        self.text_menu_look = draw.map_or(MenuLook::Off, |draw| MenuLook::Own(Box::new(draw)));
+        self.text_menu = None;
+        self.redraw_text_menu = true;
+    }
+
+    pub(super) fn menu_input(&self) -> Option<(usize, InputContent)> {
+        let index = self.layout.index.get(&self.text_menu.as_ref()?.target).copied()?;
+        match &self.layout.nodes[index].content {
+            Content::Input(content) => Some((index, content.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn close_text_menu(&mut self) {
+        if let Some(opened) = self.text_menu.take() {
+            self.focus = opened.focus.or(self.focus);
+            (self.redraw_text_menu, self.stale) = (true, true);
+            self.refresh();
+        }
+    }
+
+    pub(super) fn open_text_menu_keeping(&mut self, index: usize, at: Option<Point>) {
+        if self.open_text_menu(index, None)
+            && let (Some(at), Some(opened)) = (at, self.text_menu.as_mut())
+        {
+            opened.at = at;
+        }
+    }
+
+    pub(super) fn open_text_menu(&mut self, index: usize, position: Option<Point>) -> bool {
+        let node = &self.layout.nodes[index];
+        let id = node.id;
+        if matches!(self.text_menu_look, MenuLook::Off) || !node.has_text_menu() {
+            return false;
+        }
+        let own = |id: &NodeId| self.layout.get(*id)?.handlers.as_ref()?.context.as_ref();
+        let input = matches!(node.content, Content::Input(_));
+        // A field's own menu matters more than the one of whatever it's in, but not than one of its own.
+        let taken = if input { own(&id).is_some() } else { self.chain(Some(id)).iter().any(|id| own(id).is_some()) };
+        if taken {
+            return false;
+        }
+        let middle = node.visible_rect().center();
+        let mut index = index;
+        if input {
+            self.point_at_input(index, position);
+            let Some(now) = self.focus_at(index) else { return false };
+            index = now;
+        } else {
+            self.point_at_text(index, position);
+        }
+        let caret = || {
+            let editing = self.editing()?;
+            let inner = self.layout.nodes[index].content_rect();
+            let x = inner.x + editing.caret.x - editing.scroll.x;
+            Some(Point::new(x, inner.y + editing.caret.bottom() - editing.scroll.y))
+        };
+        let at = position.or_else(|| caret().filter(|_| input)).unwrap_or(middle);
+        self.text_menu = Some(Opened { target: id, at, focus: input.then_some(id) });
+        self.redraw_text_menu = true;
+        self.stale = true;
+        true
+    }
+
+    fn point_at_input(&mut self, index: usize, position: Option<Point>) {
+        let Content::Input(content) = &self.layout.nodes[index].content else { return };
+        let (content, id) = (content.clone(), self.layout.nodes[index].id);
+        let Some(position) = position else { return };
+        let under = self.index_under(index, &content, position);
+        let holds = |span: &Span| !span.is_empty() && (span.start()..=span.end()).contains(&under);
+        if self.spans(id, &content.text.text).iter().any(holds) {
+            return;
+        }
+        if is_apple() && !content.masked && !content.is_empty() {
+            let (start, end) = word_round(&content.text.text, under);
+            self.place_caret(id, end, start);
+        } else {
+            self.place_caret(id, under, under);
+        }
+    }
+
+    fn point_at_text(&mut self, index: usize, position: Option<Point>) {
+        let (Some(view), id) = (self.text_view(index), self.layout.nodes[index].id) else { return };
+        let marked = self.marked.as_ref().filter(|marked| marked.id() == id).map(|marked| marked.ends());
+        let under = position.map(|position| self.mark_under(index, &view, position));
+        let kept =
+            marked.is_some_and(|(start, end)| start < end && under.is_none_or(|under| (start..=end).contains(&under)));
+        if !kept {
+            let whole = (0, view.shown.text.len());
+            let (start, end) = under.map_or(whole, |under| word_round(&view.shown.text, under));
+            self.mark(id, start, end);
+        }
+    }
+
+    fn text_menu_items(&self, target: NodeId) -> Vec<TextMenuItem> {
+        let item = |command, enabled, apart| TextMenuItem { command, enabled, apart };
+        let Some((index, content)) = self.menu_input() else {
+            let selected = self.marked.as_ref().is_some_and(|marked| marked.ends().0 < marked.ends().1);
+            return vec![item(TextCommand::Copy, selected, false), item(TextCommand::SelectAll, true, false)];
+        };
+        let copies = !content.masked && !self.picked_text(&self.sites(index, &content)).is_empty();
+        let edit = self.edits.get(&target);
+        vec![
+            item(TextCommand::Undo, edit.is_some_and(Edit::can_undo), false),
+            item(TextCommand::Redo, edit.is_some_and(Edit::can_redo), false),
+            item(TextCommand::Cut, copies, true),
+            item(TextCommand::Copy, copies, false),
+            item(TextCommand::Paste, true, false),
+            item(TextCommand::SelectAll, !content.is_empty(), true),
+        ]
+    }
+
+    pub(super) fn drawn_text_menu(&self) -> Option<Element<M>> {
+        let opened = self.text_menu.as_ref()?;
+        let ink = self.layout.get(opened.target)?.ink;
+        let menu = TextMenu { at: opened.at, items: self.text_menu_items(opened.target), ink };
+        let drawn = match &self.text_menu_look {
+            MenuLook::Usual => text_menu(&menu),
+            MenuLook::Own(draw) => draw(&menu),
+            MenuLook::Off => return None,
+        };
+        let place = drawn.style.float.unwrap_or(Float::at(opened.at));
+        Some(drawn.float(place))
+    }
+
+    pub(super) fn text_command(&mut self, command: TextCommand, messages: &mut Vec<M>) {
+        if self.keeps_from(command) {
+            return;
+        }
+        let input = self.menu_input();
+        let Some(opened) = self.text_menu.take() else {
+            messages.extend(self.run_text_command(command).messages);
+            return;
+        };
+        self.redraw_text_menu = true;
+        self.stale = true;
+        if let Some((index, content)) = input {
+            self.focus = Some(opened.target);
+            // The answer is typed in once it comes.
+            if command == TextCommand::Paste && self.platform.ask_to_paste() {
+                return;
+            }
+            messages.extend(self.edit_command(index, &content, command).messages);
+            return;
+        }
+        match command {
+            TextCommand::Copy => {
+                if let Some(text) = self.marked_text() {
+                    self.platform.write_clipboard(&text);
+                }
+            }
+            TextCommand::SelectAll => {
+                let length = self.layout.get(opened.target).and_then(|node| Some(node.text()?.len()));
+                self.mark(opened.target, 0, length.unwrap_or(0));
+            }
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "guipui-hotkeys"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shortcuts for guipui applications that work whatever application is in front"
+publish.workspace = true
+
+[dependencies]
+global-hotkey = "0.11"
+guipui = { path = "../guipui" }
+
+[lints]
+workspace = true

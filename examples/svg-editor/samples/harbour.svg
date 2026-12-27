@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e2a5a"/>
+      <stop offset="0.55" stop-color="#c0587e"/>
+      <stop offset="1" stop-color="#ffb347"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b5b92"/>
+      <stop offset="1" stop-color="#14213d"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="0.6" stop-color="#ff8c42"/>
+      <stop offset="1" stop-color="#ff8c42" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="porthole"><circle cx="355" cy="452" r="9"/></clipPath>
+  </defs>
+  <rect id="sky" width="800" height="400" fill="url(#dusk)"><title>Sky</title></rect>
+  <circle id="sun" cx="560" cy="330" r="110" fill="url(#glow)"><title>Sun</title><desc>Low over the water</desc></circle>
+  <path fill="#26304f" d="M0 400 L0 330 C80 280 140 300 200 330 S320 380 400 400 Z"><title>Hills</title></path>
+  <rect y="400" width="800" height="200" fill="url(#water)"><title>Water</title></rect>
+  <g id="ripples" fill="none" stroke="#ffd6a5" stroke-width="3" stroke-linecap="round" opacity="0.6">
+    <title>Ripples</title>
+    <path d="M500 430 H620"/>
+    <path d="M520 455 H600"/>
+    <path d="M470 485 Q560 475 650 485"/>
+  </g>
+  <g id="boat">
+    <title>Boat</title>
+    <desc>A small sailing boat</desc>
+    <path d="M250 430 L470 430 C455 480 430 490 400 490 L310 490 C280 490 260 470 250 430 Z" fill="#7c2d12" stroke="#431407" stroke-width="4"><title>Hull</title></path>
+    <line x1="350" y1="430" x2="350" y2="170" stroke="#431407" stroke-width="7" stroke-linecap="round"><title>Mast</title></line>
+    <path d="M360 180 C430 230 460 330 450 410 L360 410 Z" fill="#fef3c7"><title>Sail</title></path>
+    <polygon points="340,220 340,410 262,410" fill="#fca5a5"><title>Jib</title></polygon>
+    <g clip-path="url(#porthole)"><title>Porthole</title><rect x="340" y="440" width="30" height="30" fill="#fde68a"/></g>
+  </g>
+  <text x="40" y="70" font-family="Helvetica, Arial, sans-serif" font-size="34" fill="#fef3c7">Harbour at dusk</text>
+</svg>

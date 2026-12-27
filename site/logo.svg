@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300" viewBox="0 0 300 300">
+  <rect x="0" y="0" width="198" height="198" rx="54" fill="#3b82f6" stroke="none" stroke-width="0"><title>back window</title></rect>
+  <circle cx="99" cy="99" r="48" fill="#ffffff" stroke="none" stroke-width="0"><title>eye</title></circle>
+  <circle cx="113" cy="113" r="22" fill="#14161c" stroke="none" stroke-width="0"><title>pupil</title></circle>
+  <rect x="102" y="102" width="198" height="198" rx="54" fill="#ec4899" stroke="none" stroke-width="0"><title>front window</title></rect>
+  <circle cx="201" cy="201" r="48" fill="#ffffff" stroke="none" stroke-width="0"><title>eye</title></circle>
+  <circle cx="187" cy="187" r="22" fill="#14161c" stroke="none" stroke-width="0"><title>pupil</title></circle>
+</svg>

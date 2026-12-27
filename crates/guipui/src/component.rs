@@ -1,0 +1,959 @@
+use std::any::{Any, TypeId};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use crate::animation::Animated;
+use crate::element::{Changed, Element};
+use crate::geometry::Size;
+use crate::id::NodeId;
+use crate::platform::Preferences;
+use crate::style::Number;
+use crate::text::commands::TextCommand;
+use crate::text::rich::Restyle;
+
+/// A change to a component's state, for a handler, a timer or `Proxy::apply`. Nothing changes until one of them has it.
+#[derive(Clone)]
+#[must_use = "an update does nothing until it's given to a handler, a timer or a Proxy"]
+pub struct Update(Arc<dyn Fn(&mut States) + Send + Sync>);
+
+/// One that changes nothing.
+impl Default for Update {
+    fn default() -> Update {
+        Update::new(|_| {})
+    }
+}
+
+/// Only equal to its own clones.
+impl PartialEq for Update {
+    fn eq(&self, other: &Update) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for Update {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Update")
+    }
+}
+
+impl Update {
+    pub(crate) fn new(change: impl Fn(&mut States) + Send + Sync + 'static) -> Update {
+        Update(Arc::new(change))
+    }
+
+    pub(crate) fn make(&self, states: &mut States) {
+        (self.0)(states);
+    }
+}
+
+#[derive(Clone)]
+pub struct SideEffect(pub Arc<dyn Fn() + Send + Sync>);
+
+#[non_exhaustive]
+pub enum Action<M> {
+    Send(M),
+    Compute(Arc<dyn Fn() -> M + Send + Sync>),
+    Update(Update),
+    SideEffect(SideEffect),
+    Batch(Vec<Action<M>>),
+    /// Does whatever the handler says for these words, asking it only once it's to be done.
+    Told(Changed<M>, Arc<str>),
+    Copy(Arc<str>),
+    Text(TextCommand),
+    Restyle(Restyle),
+    Nothing,
+}
+
+pub fn copy<M>(text: impl Into<Arc<str>>) -> Action<M> {
+    Action::Copy(text.into())
+}
+
+impl<M: Clone> Clone for Action<M> {
+    fn clone(&self) -> Action<M> {
+        match self {
+            Action::Send(message) => Action::Send(message.clone()),
+            Action::Compute(compute) => Action::Compute(compute.clone()),
+            Action::Update(update) => Action::Update(update.clone()),
+            Action::SideEffect(effect) => Action::SideEffect(effect.clone()),
+            Action::Batch(actions) => Action::Batch(actions.clone()),
+            Action::Told(told, words) => Action::Told(told.clone(), words.clone()),
+            Action::Copy(text) => Action::Copy(text.clone()),
+            Action::Text(command) => Action::Text(*command),
+            Action::Restyle(change) => Action::Restyle(change.clone()),
+            Action::Nothing => Action::Nothing,
+        }
+    }
+}
+
+/// How a component's messages become its parent's.
+pub(crate) struct Mapping<M, N> {
+    map: Arc<dyn Fn(M) -> N + Send + Sync>,
+    /// What it is, for one that holds nothing: any other like it does the same.
+    plain: Option<TypeId>,
+}
+
+impl<M, N> Clone for Mapping<M, N> {
+    fn clone(&self) -> Mapping<M, N> {
+        Mapping { map: self.map.clone(), plain: self.plain }
+    }
+}
+
+impl<M, N> Mapping<M, N> {
+    pub(crate) fn new<Map: Fn(M) -> N + Send + Sync + 'static>(map: Map) -> Mapping<M, N> {
+        Mapping { map: Arc::new(map), plain: (size_of::<Map>() == 0).then(TypeId::of::<Map>) }
+    }
+
+    pub(crate) fn message(&self, message: M) -> N {
+        (self.map)(message)
+    }
+
+    fn same(&self, other: &Mapping<M, N>) -> bool {
+        Arc::ptr_eq(&self.map, &other.map) || (self.plain.is_some() && self.plain == other.plain)
+    }
+}
+
+impl<M: Send + Sync + 'static> Action<M> {
+    pub fn map<N: 'static>(self, map: impl Fn(M) -> N + Send + Sync + 'static) -> Action<N> {
+        self.mapped(&Mapping::new(map))
+    }
+
+    pub(crate) fn mapped<N: 'static>(self, map: &Mapping<M, N>) -> Action<N> {
+        let map = map.clone();
+        match self {
+            Action::Send(message) => Action::Send(map.message(message)),
+            Action::Compute(compute) => Action::Compute(Arc::new(move || map.message(compute()))),
+            Action::Update(update) => Action::Update(update),
+            Action::SideEffect(effect) => Action::SideEffect(effect),
+            Action::Batch(actions) => Action::Batch(actions.into_iter().map(|action| action.mapped(&map)).collect()),
+            Action::Told(told, words) => Action::Told(Arc::new(move |words| told(words).mapped(&map)), words),
+            Action::Copy(text) => Action::Copy(text),
+            Action::Text(command) => Action::Text(command),
+            Action::Restyle(change) => Action::Restyle(change),
+            Action::Nothing => Action::Nothing,
+        }
+    }
+}
+
+pub struct Emitter<T>(Arc<dyn Fn(T) + Send + Sync>);
+
+impl<T> Clone for Emitter<T> {
+    fn clone(&self) -> Emitter<T> {
+        Emitter(self.0.clone())
+    }
+}
+
+impl<T> PartialEq for Emitter<T> {
+    fn eq(&self, other: &Emitter<T>) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T> std::fmt::Debug for Emitter<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Emitter")
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> Emitter<T> {
+    pub fn new(sink: impl Fn(T) + Send + Sync + 'static) -> Emitter<T> {
+        Emitter(Arc::new(sink))
+    }
+
+    pub fn send(&self, value: T) {
+        (self.0)(value);
+    }
+
+    pub fn emit(&self, value: T) -> SideEffect {
+        let sink = self.0.clone();
+        SideEffect(Arc::new(move || sink(value.clone())))
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> From<std::sync::mpsc::Sender<T>> for Emitter<T> {
+    fn from(sender: std::sync::mpsc::Sender<T>) -> Emitter<T> {
+        // A dropped listener has nothing to hear.
+        Emitter::new(move |value| sender.send(value).unwrap_or(()))
+    }
+}
+
+pub struct Message;
+pub struct Local;
+pub struct Computed;
+pub struct Effected;
+pub struct OnText;
+pub struct OnStyle;
+
+pub trait IntoAction<M, Marker> {
+    fn into_action(self) -> Action<M>;
+}
+
+impl<M> IntoAction<M, Message> for M {
+    fn into_action(self) -> Action<M> {
+        Action::Send(self)
+    }
+}
+
+impl<M> IntoAction<M, Local> for Update {
+    fn into_action(self) -> Action<M> {
+        Action::Update(self)
+    }
+}
+
+impl<M, F: Fn() -> M + Send + Sync + 'static> IntoAction<M, Computed> for F {
+    fn into_action(self) -> Action<M> {
+        Action::Compute(Arc::new(self))
+    }
+}
+
+impl<M> IntoAction<M, Effected> for SideEffect {
+    fn into_action(self) -> Action<M> {
+        Action::SideEffect(self)
+    }
+}
+
+impl<M> IntoAction<M, OnText> for TextCommand {
+    fn into_action(self) -> Action<M> {
+        Action::Text(self)
+    }
+}
+
+impl<M> IntoAction<M, OnStyle> for Restyle {
+    fn into_action(self) -> Action<M> {
+        Action::Restyle(self)
+    }
+}
+
+impl<M, First, Second, FirstMarker, SecondMarker> IntoAction<M, (FirstMarker, SecondMarker)> for (First, Second)
+where
+    First: IntoAction<M, FirstMarker>,
+    Second: IntoAction<M, SecondMarker>,
+{
+    fn into_action(self) -> Action<M> {
+        Action::Batch(vec![self.0.into_action(), self.1.into_action()])
+    }
+}
+
+pub struct Maybe<Marker>(Marker);
+
+impl<M, Inner: IntoAction<M, Marker>, Marker> IntoAction<M, Maybe<Marker>> for Option<Inner> {
+    fn into_action(self) -> Action<M> {
+        self.map_or(Action::Nothing, IntoAction::into_action)
+    }
+}
+
+pub struct Ready;
+
+impl<M> IntoAction<M, Ready> for Action<M> {
+    fn into_action(self) -> Action<M> {
+        self
+    }
+}
+
+fn same_value<T: PartialEq + 'static>(first: &dyn Any, second: &dyn Any) -> bool {
+    match (first.downcast_ref::<T>(), second.downcast_ref::<T>()) {
+        (Some(first), Some(second)) => first == second,
+        _ => false,
+    }
+}
+
+#[derive(Clone)]
+pub struct Provided {
+    kind: TypeId,
+    value: Arc<dyn Any + Send + Sync>,
+    same: fn(&dyn Any, &dyn Any) -> bool,
+}
+
+impl Provided {
+    pub fn new<T: PartialEq + Send + Sync + 'static>(value: T) -> Provided {
+        Provided { kind: TypeId::of::<T>(), value: Arc::new(value), same: same_value::<T> }
+    }
+
+    pub(crate) fn kind(&self) -> TypeId {
+        self.kind
+    }
+
+    pub(crate) fn same_as(&self, other: &Provided) -> bool {
+        self.kind == other.kind && (self.same)(&*self.value, &*other.value)
+    }
+}
+
+#[derive(Clone)]
+pub enum Task {
+    Update(Update),
+    SideEffect(SideEffect),
+}
+
+impl From<Update> for Task {
+    fn from(update: Update) -> Task {
+        Task::Update(update)
+    }
+}
+
+impl From<SideEffect> for Task {
+    fn from(effect: SideEffect) -> Task {
+        Task::SideEffect(effect)
+    }
+}
+
+type Cleanup = Box<dyn FnOnce() + Send + Sync>;
+
+#[derive(Default)]
+pub struct Effects {
+    updates: Vec<Update>,
+    timers: Vec<(f32, Task)>,
+    cleanups: Vec<Cleanup>,
+}
+
+impl Effects {
+    pub fn apply(&mut self, update: Update) {
+        self.updates.push(update);
+    }
+
+    pub fn after(&mut self, seconds: impl Number, task: impl Into<Task>) {
+        self.timers.push((seconds.to_f32(), task.into()));
+    }
+
+    pub fn cleanup(&mut self, undo: impl FnOnce() + Send + Sync + 'static) {
+        self.cleanups.push(Box::new(undo));
+    }
+}
+
+struct Pending {
+    owner: NodeId,
+    name: &'static str,
+    deps: Box<dyn Any + Send + Sync>,
+    same: fn(&dyn Any, &dyn Any) -> bool,
+    run: Box<dyn FnOnce(&mut Effects) + Send + Sync>,
+}
+
+struct Running {
+    deps: Box<dyn Any + Send + Sync>,
+    cleanups: Vec<Cleanup>,
+    timers: Vec<u64>,
+}
+
+struct Timer {
+    id: u64,
+    due: f64,
+    /// There was a frame since it was set, so time spent idle counts.
+    settled: bool,
+    task: Task,
+}
+
+type Values = HashMap<(&'static str, TypeId), Box<dyn Any + Send + Sync>>;
+
+#[derive(Default)]
+pub struct States {
+    values: HashMap<NodeId, Values>,
+    dirty: HashSet<NodeId>,
+    pending: Vec<Pending>,
+    effects: HashMap<NodeId, HashMap<&'static str, Running>>,
+    timers: Vec<Timer>,
+    timer_ids: u64,
+    animated: HashMap<(NodeId, &'static str), Vec<Animated>>,
+    now: f64,
+    rendered: HashSet<NodeId>,
+}
+
+impl States {
+    pub fn is_dirty(&self, owner: NodeId) -> bool {
+        self.dirty.contains(&owner)
+    }
+
+    pub fn any_dirty(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    pub(crate) fn clean(&mut self, owner: NodeId) {
+        self.dirty.remove(&owner);
+    }
+
+    pub(crate) fn dirty_owners(&self) -> Vec<NodeId> {
+        self.dirty.iter().copied().collect()
+    }
+
+    pub(crate) fn forget(&mut self, owner: NodeId) {
+        self.values.remove(&owner);
+        self.animated.retain(|(other, _), _| *other != owner);
+        self.dirty.remove(&owner);
+        if self.rendered.remove(&owner) {
+            self.pending.retain(|pending| pending.owner != owner);
+        }
+        for running in self.effects.remove(&owner).into_iter().flat_map(HashMap::into_values) {
+            self.stop(running);
+        }
+    }
+
+    fn stop(&mut self, running: Running) {
+        if !running.timers.is_empty() {
+            self.timers.retain(|timer| !running.timers.contains(&timer.id));
+        }
+        for cleanup in running.cleanups {
+            cleanup();
+        }
+    }
+
+    /// Before a render, which declares its effects anew. Those it leaves out are stopped.
+    pub(crate) fn renders(&mut self, owner: NodeId) {
+        if !self.rendered.insert(owner) {
+            self.pending.retain(|pending| pending.owner != owner);
+        }
+    }
+
+    fn stop_undeclared(&mut self) {
+        let rendered = std::mem::take(&mut self.rendered);
+        let declared: HashSet<_> = self.pending.iter().map(|pending| (pending.owner, pending.name)).collect();
+        let mut gone = Vec::new();
+        for owner in rendered {
+            let Some(effects) = self.effects.get_mut(&owner) else { continue };
+            gone.extend(effects.extract_if(|name, _| !declared.contains(&(owner, *name))));
+        }
+        for (_, running) in gone {
+            self.stop(running);
+        }
+    }
+
+    pub(crate) fn touch(&mut self, owner: NodeId) {
+        self.dirty.insert(owner);
+    }
+
+    pub(crate) fn commit(&mut self) {
+        self.stop_undeclared();
+        for Pending { owner, name, deps, same, run } in std::mem::take(&mut self.pending) {
+            let running = self.effects.entry(owner).or_default();
+            if running.get(name).is_some_and(|running| same(&*running.deps, &*deps)) {
+                continue;
+            }
+            if let Some(running) = running.remove(name) {
+                self.stop(running);
+            }
+            let mut effects = Effects::default();
+            run(&mut effects);
+            let Effects { updates, timers, cleanups } = effects;
+            for update in updates {
+                update.make(self);
+            }
+            let timers = timers.into_iter().map(|(seconds, task)| self.schedule(seconds, task)).collect();
+            self.effects.entry(owner).or_default().insert(name, Running { deps, cleanups, timers });
+        }
+    }
+
+    fn schedule(&mut self, seconds: f32, task: Task) -> u64 {
+        self.timer_ids += 1;
+        self.timers.push(Timer { id: self.timer_ids, due: self.now + seconds.max(0.0) as f64, settled: false, task });
+        self.timer_ids
+    }
+
+    /// Moves whatever is moving, and returns what was to follow.
+    pub(crate) fn animate(&self, seconds: f32, less_motion: bool) -> Vec<Task> {
+        let mut due = Vec::new();
+        self.animated.values().flatten().for_each(|animated| animated.advance(seconds, less_motion, &mut due));
+        due
+    }
+
+    pub(crate) fn animating(&self) -> bool {
+        self.animated.values().flatten().any(Animated::is_moving)
+    }
+
+    /// Whether anything has moved since this was last asked.
+    pub(crate) fn take_moved(&self) -> bool {
+        self.animated.values().flatten().fold(false, |moved, animated| animated.take_undrawn() | moved)
+    }
+
+    pub(crate) fn advance(&mut self, now: f64) -> Vec<Task> {
+        self.now = now;
+        let (mut due, waiting): (Vec<Timer>, Vec<Timer>) =
+            std::mem::take(&mut self.timers).into_iter().partition(|timer| timer.due <= now);
+        self.timers = waiting;
+        due.sort_by(|first, second| first.due.total_cmp(&second.due));
+        due.into_iter().map(|timer| timer.task).collect()
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(crate) fn settle(&mut self) {
+        self.timers.iter_mut().for_each(|timer| timer.settled = true);
+    }
+
+    pub(crate) fn idle(&mut self, seconds: f64) {
+        self.timers.iter_mut().filter(|timer| timer.settled).for_each(|timer| timer.due -= seconds);
+    }
+
+    pub(crate) fn next_due(&self) -> Option<f64> {
+        self.timers.iter().map(|timer| timer.due - self.now).min_by(f64::total_cmp)
+    }
+
+    pub fn modify<T: 'static>(&mut self, owner: NodeId, name: &'static str, change: impl FnOnce(&mut T)) {
+        let value = self.values.get_mut(&owner).and_then(|values| values.get_mut(&(name, TypeId::of::<T>())));
+        if let Some(value) = value.and_then(|value| value.downcast_mut::<T>()) {
+            change(value);
+            self.dirty.insert(owner);
+        }
+    }
+}
+
+pub struct Cx<'a> {
+    id: NodeId,
+    states: &'a mut States,
+    contexts: &'a [Provided],
+    used: Vec<TypeId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Screen(pub Size);
+
+impl<'a> Cx<'a> {
+    pub(crate) fn new(id: NodeId, states: &'a mut States, contexts: &'a [Provided]) -> Cx<'a> {
+        Cx { id, states, contexts, used: Vec::new() }
+    }
+
+    pub(crate) fn into_used(self) -> Vec<TypeId> {
+        self.used
+    }
+
+    pub fn context<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
+        let kind = TypeId::of::<T>();
+        if !self.used.contains(&kind) {
+            self.used.push(kind);
+        }
+        let provided = self.contexts.iter().rev().find(|provided| provided.kind == kind)?;
+        provided.value.clone().downcast::<T>().ok()
+    }
+
+    /// The size of the window. Whatever asks is rendered again as it changes.
+    pub fn screen(&mut self) -> Size {
+        self.context::<Screen>().map_or(Size::ZERO, |screen| screen.0)
+    }
+
+    /// What the person has asked of their system. Whatever asks is rendered again as it changes.
+    pub fn preferences(&mut self) -> Preferences {
+        self.context::<Preferences>().map_or_else(Preferences::default, |preferences| *preferences)
+    }
+
+    pub fn effect<Deps: PartialEq + Send + Sync + 'static>(
+        &mut self,
+        name: &'static str,
+        deps: Deps,
+        run: impl FnOnce(&mut Effects) + Send + Sync + 'static,
+    ) {
+        self.states.pending.retain(|pending| (pending.owner, pending.name) != (self.id, name));
+        self.states.pending.push(Pending {
+            owner: self.id,
+            name,
+            deps: Box::new(deps),
+            same: same_value::<Deps>,
+            run: Box::new(run),
+        });
+    }
+
+    pub fn memo<Deps: PartialEq + Send + Sync + 'static, T: Clone + Send + Sync + 'static>(
+        &mut self,
+        name: &'static str,
+        deps: Deps,
+        compute: impl FnOnce() -> T,
+    ) -> T {
+        let key = (name, TypeId::of::<(Deps, T)>());
+        let values = self.states.values.entry(self.id).or_default();
+        if let Some((known, value)) = values.get(&key).and_then(|held| held.downcast_ref::<(Deps, T)>())
+            && *known == deps
+        {
+            return value.clone();
+        }
+        let value = compute();
+        values.insert(key, Box::new((deps, value.clone())));
+        value
+    }
+
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    /// A number for `.motion(..)` that starts at `start` and moves when it's aimed or played.
+    pub fn animated(&mut self, name: &'static str, start: impl Number) -> Animated {
+        let start = start.to_f32();
+        self.animated_many(name, 1, |_| start).remove(0)
+    }
+
+    /// One for each of `count` things, as with the lines of a list.
+    pub fn animated_many(&mut self, name: &'static str, count: usize, start: impl Fn(usize) -> f32) -> Vec<Animated> {
+        let many = self.states.animated.entry((self.id, name)).or_default();
+        many.truncate(count);
+        many.extend((many.len()..count).map(|place| Animated::new(start(place))));
+        many.clone()
+    }
+
+    pub fn state<T: Clone + Send + Sync + 'static>(
+        &mut self,
+        name: &'static str,
+        initial: impl FnOnce() -> T,
+    ) -> State<T> {
+        let values = self.states.values.entry(self.id).or_default();
+        let entry = values.entry((name, TypeId::of::<T>())).or_insert_with(|| Box::new(initial()));
+        let value = entry.downcast_ref::<T>().expect("state is keyed by its type").clone();
+        State { owner: self.id, name, value }
+    }
+}
+
+#[derive(Clone)]
+pub struct State<T> {
+    owner: NodeId,
+    name: &'static str,
+    value: T,
+}
+
+impl<T: Clone + Send + Sync + 'static> State<T> {
+    pub fn get(&self) -> &T {
+        &self.value
+    }
+
+    pub fn set(&self, value: T) -> Update {
+        let (owner, name) = (self.owner, self.name);
+        Update::new(move |states: &mut States| {
+            let value = value.clone();
+            states.modify(owner, name, move |current: &mut T| *current = value);
+        })
+    }
+
+    pub fn update(&self, change: impl Fn(&mut T) + Send + Sync + 'static) -> Update {
+        let (owner, name) = (self.owner, self.name);
+        let change = Arc::new(change);
+        Update::new(move |states: &mut States| {
+            let change = change.clone();
+            states.modify(owner, name, move |current: &mut T| change(current));
+        })
+    }
+}
+
+impl State<bool> {
+    pub fn toggle(&self) -> Update {
+        self.update(|value| *value = !*value)
+    }
+}
+
+impl<T> State<T> {
+    pub fn setter(&self) -> Setter<T> {
+        Setter { owner: self.owner, name: self.name, value: std::marker::PhantomData }
+    }
+}
+
+pub struct Setter<T> {
+    owner: NodeId,
+    name: &'static str,
+    value: std::marker::PhantomData<fn(T)>,
+}
+
+impl<T> Clone for Setter<T> {
+    fn clone(&self) -> Setter<T> {
+        *self
+    }
+}
+
+impl<T> Copy for Setter<T> {}
+
+impl<T> PartialEq for Setter<T> {
+    fn eq(&self, other: &Setter<T>) -> bool {
+        (self.owner, self.name) == (other.owner, other.name)
+    }
+}
+
+impl<T> std::fmt::Debug for Setter<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Setter({:?})", self.name)
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> Setter<T> {
+    pub fn set(&self, value: T) -> Update {
+        let (owner, name) = (self.owner, self.name);
+        Update::new(move |states: &mut States| {
+            let value = value.clone();
+            states.modify(owner, name, move |current: &mut T| *current = value);
+        })
+    }
+
+    pub fn update(&self, change: impl Fn(&mut T) + Send + Sync + 'static) -> Update {
+        let (owner, name) = (self.owner, self.name);
+        Update::new(move |states: &mut States| states.modify(owner, name, |current: &mut T| change(current)))
+    }
+}
+
+pub trait Render<M>: Send + Sync {
+    fn render(&self, cx: &mut Cx) -> Element<M>;
+    fn same(&self, other: &dyn Render<M>) -> bool;
+    fn kind(&self) -> ComponentKind;
+    fn props_name(&self) -> &'static str;
+    fn as_any(&self) -> &dyn Any;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ComponentKind(TypeId);
+
+struct Component<P, R> {
+    props: P,
+    render: R,
+}
+
+impl<P, M, R> Render<M> for Component<P, R>
+where
+    P: PartialEq + Send + Sync + 'static,
+    M: 'static,
+    R: Fn(&mut Cx, &P) -> Element<M> + Send + Sync + 'static,
+{
+    fn render(&self, cx: &mut Cx) -> Element<M> {
+        (self.render)(cx, &self.props)
+    }
+
+    fn same(&self, other: &dyn Render<M>) -> bool {
+        other.as_any().downcast_ref::<Component<P, R>>().is_some_and(|other| other.props == self.props)
+    }
+
+    fn kind(&self) -> ComponentKind {
+        ComponentKind(TypeId::of::<(P, R)>())
+    }
+
+    fn props_name(&self) -> &'static str {
+        std::any::type_name::<P>()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+pub(crate) struct Mapped<M, N> {
+    pub(crate) inner: Arc<dyn Render<M>>,
+    pub(crate) map: Mapping<M, N>,
+}
+
+impl<M, N> Render<N> for Mapped<M, N>
+where
+    M: Clone + Send + Sync + 'static,
+    N: Clone + Send + Sync + 'static,
+{
+    fn render(&self, cx: &mut Cx) -> Element<N> {
+        self.inner.render(cx).mapped(&self.map)
+    }
+
+    fn same(&self, other: &dyn Render<N>) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Mapped<M, N>>()
+            .is_some_and(|other| self.map.same(&other.map) && self.inner.same(&*other.inner))
+    }
+
+    fn kind(&self) -> ComponentKind {
+        self.inner.kind()
+    }
+
+    fn props_name(&self) -> &'static str {
+        self.inner.props_name()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// An element that `render` makes from `props`, with state of its own. It's made again only when they change, or its
+/// state does. `render` is told apart by its type, so it's a function by name, or a closure that captures nothing.
+pub fn component<P, M, R>(render: R, props: P) -> Element<M>
+where
+    P: PartialEq + Send + Sync + 'static,
+    M: 'static,
+    R: Fn(&mut Cx, &P) -> Element<M> + Send + Sync + 'static,
+{
+    const {
+        assert!(
+            size_of::<R>() == 0,
+            "name the function, as a pointer to it or a closure with captures can't be told apart"
+        )
+    };
+    Element::from_kind(crate::element::Kind::Component(Arc::new(Component { props, render })))
+}
+
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct Proxy {
+    queue: Arc<Mutex<Vec<Update>>>,
+    waker: Arc<Mutex<Option<Waker>>>,
+}
+
+impl Proxy {
+    pub fn apply(&self, update: Update) {
+        self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(update);
+        let waker = self.waker.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+
+    pub(crate) fn set_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        *self.waker.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(wake));
+    }
+
+    pub(crate) fn take(&self) -> Vec<Update> {
+        std::mem::take(&mut *self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        !self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty()
+    }
+}
+
+/// A function kept in a component's props. Two are equal if they're the same code given equal values, so a component
+/// isn't made again just because its caller was.
+pub struct Function<In, Out> {
+    call: Arc<dyn Fn(In) -> Out + Send + Sync>,
+    given: Option<Given>,
+}
+
+/// Which code it is, what it was given, and how to compare that.
+#[derive(Clone)]
+struct Given {
+    code: TypeId,
+    values: Arc<dyn Any + Send + Sync>,
+    same: fn(&dyn Any, &dyn Any) -> bool,
+}
+
+impl<In, Out> Function<In, Out> {
+    /// One that captures something is only equal to its own clones. Give it that through `with` instead.
+    pub fn new<Call: Fn(In) -> Out + Send + Sync + 'static>(call: Call) -> Function<In, Out> {
+        let given = (size_of::<Call>() == 0).then(|| Given {
+            code: TypeId::of::<Call>(),
+            values: Arc::new(()),
+            same: same_value::<()>,
+        });
+        Function { call: Arc::new(call), given }
+    }
+
+    /// `call` captures nothing, and is given `values` each time instead.
+    pub fn with<Values, Call>(values: Values, call: Call) -> Function<In, Out>
+    where
+        Values: PartialEq + Send + Sync + 'static,
+        Call: Fn(&Values, In) -> Out + Send + Sync + 'static,
+    {
+        const { assert!(size_of::<Call>() == 0, "this can't capture anything, so pass it in `values`") };
+        let values = Arc::new(values);
+        let given = Given { code: TypeId::of::<Call>(), values: values.clone(), same: same_value::<Values> };
+        Function { call: Arc::new(move |input| call(&values, input)), given: Some(given) }
+    }
+
+    pub fn call(&self, input: In) -> Out {
+        (self.call)(input)
+    }
+}
+
+impl<In, Out> Clone for Function<In, Out> {
+    fn clone(&self) -> Function<In, Out> {
+        Function { call: self.call.clone(), given: self.given.clone() }
+    }
+}
+
+impl<In, Out> PartialEq for Function<In, Out> {
+    fn eq(&self, other: &Function<In, Out>) -> bool {
+        let alike = match (&self.given, &other.given) {
+            (Some(mine), Some(theirs)) => mine.code == theirs.code && (mine.same)(&*mine.values, &*theirs.values),
+            _ => false,
+        };
+        alike || Arc::ptr_eq(&self.call, &other.call)
+    }
+}
+
+impl<In, Out> std::fmt::Debug for Function<In, Out> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Function")
+    }
+}
+
+/// What a component does with something it has to tell, equal to another as a `Function` is.
+pub enum Callback<T, M> {
+    Nothing,
+    Set(Setter<T>),
+    Call(Function<T, Action<M>>),
+}
+
+impl<T, M> Clone for Callback<T, M> {
+    fn clone(&self) -> Callback<T, M> {
+        match self {
+            Callback::Nothing => Callback::Nothing,
+            Callback::Set(setter) => Callback::Set(*setter),
+            Callback::Call(function) => Callback::Call(function.clone()),
+        }
+    }
+}
+
+impl<T, M> PartialEq for Callback<T, M> {
+    fn eq(&self, other: &Callback<T, M>) -> bool {
+        match (self, other) {
+            (Callback::Nothing, Callback::Nothing) => true,
+            (Callback::Set(mine), Callback::Set(theirs)) => mine == theirs,
+            (Callback::Call(mine), Callback::Call(theirs)) => mine == theirs,
+            _ => false,
+        }
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static, M> Callback<T, M> {
+    pub fn new<Marker, Done: IntoAction<M, Marker>>(
+        call: impl Fn(T) -> Done + Send + Sync + 'static,
+    ) -> Callback<T, M> {
+        Callback::Call(Function::new(move |value| call(value).into_action()))
+    }
+
+    /// `call` captures nothing, and is given `values` each time instead. That's how one that depends on something, such
+    /// as which row it's for, is still equal to the one made last time.
+    pub fn with<Values, Marker, Done, Call>(values: Values, call: Call) -> Callback<T, M>
+    where
+        Values: PartialEq + Send + Sync + 'static,
+        Done: IntoAction<M, Marker>,
+        Call: Fn(&Values, T) -> Done + Send + Sync + 'static,
+    {
+        Callback::Call(Function::with(values, move |values: &Values, input| call(values, input).into_action()))
+    }
+
+    pub fn call(&self, value: T) -> Action<M> {
+        match self {
+            Callback::Nothing => Action::Nothing,
+            Callback::Set(setter) => Action::Update(setter.set(value)),
+            Callback::Call(function) => function.call(value),
+        }
+    }
+}
+
+/// What a control can be given to call: a `Callback`, the `Setter` of a state, a message that holds what it gives, or a
+/// closure.
+pub trait IntoCallback<T, M, Marker> {
+    fn into_callback(self) -> Callback<T, M>;
+}
+
+impl<T, M> IntoCallback<T, M, Message> for Callback<T, M> {
+    fn into_callback(self) -> Callback<T, M> {
+        self
+    }
+}
+
+impl<T, M> IntoCallback<T, M, Local> for Setter<T> {
+    fn into_callback(self) -> Callback<T, M> {
+        Callback::Set(self)
+    }
+}
+
+impl<T, M, Marker, Done, Call> IntoCallback<T, M, (Marker, Done)> for Call
+where
+    T: Clone + Send + Sync + 'static,
+    Done: IntoAction<M, Marker>,
+    Call: Fn(T) -> Done + Send + Sync + 'static,
+{
+    fn into_callback(self) -> Callback<T, M> {
+        Callback::new(self)
+    }
+}
+
+impl<T, M> From<Setter<T>> for Callback<T, M> {
+    fn from(setter: Setter<T>) -> Callback<T, M> {
+        Callback::Set(setter)
+    }
+}

@@ -1,0 +1,200 @@
+Description: Where the guipui website is kept and served from. One bucket, one distribution, and a folder for each name.
+
+Parameters:
+  Domain:
+    Type: String
+  Zone:
+    Type: AWS::Route53::HostedZone::Id
+  Bucket:
+    Type: String
+  Listed:
+    Type: String
+    Description: Whether search engines may list it.
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+
+Conditions:
+  Unlisted: !Equals [!Ref Listed, "no"]
+
+Resources:
+  Pages:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref Bucket
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: forget-old-pages
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+            AbortIncompleteMultipartUpload: {DaysAfterInitiation: 2}
+
+  OnlyTheDistributionReads:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Pages
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: s3:GetObject
+            Resource: !Sub "${Pages.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Pages.Arn, !Sub "${Pages.Arn}/*"]
+            Condition: {Bool: {aws:SecureTransport: "false"}}
+
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref Domain
+      SubjectAlternativeNames: [!Sub "*.${Domain}"]
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - {DomainName: !Ref Domain, HostedZoneId: !Ref Zone}
+
+  Access:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-pages"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Finder:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub "${AWS::StackName}-finder"
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Finds the folder that a name is for.
+        Runtime: cloudfront-js-2.0
+      FunctionCode: !Sub |
+        const domain = '${Domain}';
+        const examples = ['animator', 'contacts', 'disk-space', 'kitchen-sink', 'screenshot', 'svg-editor'];
+        const folders = { '': '/home' };
+        examples.forEach(name => { folders[name.replace('-', '')] = '/examples/' + name; });
+
+        function go(place) {
+          return { statusCode: 302, statusDescription: 'Found', headers: { location: { value: place } } };
+        }
+
+        function handler(event) {
+          const request = event.request;
+          const host = request.headers.host.value.toLowerCase();
+          const name = host === domain ? '' : host.slice(0, -domain.length - 1).replace(/-/g, '');
+          const folder = Object.keys(folders).includes(name) ? folders[name] : null;
+          if (folder === null) {
+            return go('https://' + domain + '/');
+          }
+          const last = request.uri.slice(request.uri.lastIndexOf('/') + 1);
+          if (last === '') {
+            request.uri += 'index.html';
+          } else if (last.indexOf('.') < 0) {
+            return go('https://' + host + request.uri.replace(/^\/+/, '/') + '/');
+          }
+          const docs = name === '' && request.uri.startsWith('/docs/');
+          request.uri = (docs ? '' : folder) + request.uri;
+          return request;
+        }
+
+  Caching:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-pages"
+        MinTTL: 0
+        DefaultTTL: 86400
+        MaxTTL: 31536000
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingBrotli: true
+          EnableAcceptEncodingGzip: true
+          CookiesConfig: {CookieBehavior: none}
+          HeadersConfig: {HeaderBehavior: none}
+          QueryStringsConfig: {QueryStringBehavior: all}
+
+  Headers:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-pages"
+        SecurityHeadersConfig:
+          ContentTypeOptions: {Override: true}
+          FrameOptions: {FrameOption: SAMEORIGIN, Override: true}
+          ReferrerPolicy: {ReferrerPolicy: strict-origin-when-cross-origin, Override: true}
+          StrictTransportSecurity: {AccessControlMaxAgeSec: 31536000, IncludeSubdomains: true, Override: true}
+        CustomHeadersConfig: !If
+          - Unlisted
+          - Items: [{Header: X-Robots-Tag, Value: noindex, Override: true}]
+          - !Ref AWS::NoValue
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Ref Domain
+        Aliases: [!Ref Domain, !Sub "*.${Domain}"]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          AcmCertificateArn: !Ref Certificate
+          MinimumProtocolVersion: TLSv1.2_2021
+          SslSupportMethod: sni-only
+        Origins:
+          - Id: pages
+            DomainName: !GetAtt Pages.RegionalDomainName
+            OriginAccessControlId: !Ref Access
+            S3OriginConfig: {OriginAccessIdentity: ""}
+        DefaultCacheBehavior:
+          TargetOriginId: pages
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: !Ref Caching
+          ResponseHeadersPolicyId: !Ref Headers
+          FunctionAssociations:
+            - {EventType: viewer-request, FunctionARN: !GetAtt Finder.FunctionARN}
+        # The bucket says 403 for whatever isn't there, as it may not be listed.
+        CustomErrorResponses:
+          - {ErrorCode: 403, ResponseCode: 404, ResponsePagePath: /home/404.html, ErrorCachingMinTTL: 60}
+
+  Names:
+    Type: AWS::Route53::RecordSetGroup
+    Properties:
+      HostedZoneId: !Ref Zone
+      RecordSets:
+        - Name: !Ref Domain
+          Type: A
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+        - Name: !Ref Domain
+          Type: AAAA
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+        - Name: !Sub "*.${Domain}"
+          Type: A
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+        - Name: !Sub "*.${Domain}"
+          Type: AAAA
+          AliasTarget: {DNSName: !GetAtt Distribution.DomainName, HostedZoneId: Z2FDTNDATAQYW2}
+
+Outputs:
+  Distribution:
+    Value: !Ref Distribution

@@ -1,0 +1,25 @@
+[package]
+name = "guipui-macros"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The rsx! and #[component] macros for guipui"
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+rstml = "0.12"
+syn = { version = "2", features = ["full", "extra-traits"] }
+
+[dev-dependencies]
+guipui = { path = "../guipui", features = ["testing"] }
+trybuild = "1"
+
+[lints]
+workspace = true

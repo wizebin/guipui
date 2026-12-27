@@ -1,0 +1,77 @@
+[package]
+name = "guipui-window"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A window on winit and wgpu with a guipui interface in it"
+publish.workspace = true
+
+[features]
+default = ["controllers"]
+# Game controllers, which need libudev on Linux.
+controllers = ["dep:gilrs"]
+# An icon in the menu bar, taskbar or panel, with a menu.
+tray = ["dep:muda", "dep:tray-icon"]
+# The system's windows for opening and saving files.
+dialogs = ["dep:rfd"]
+
+[dependencies]
+accesskit_winit = "0.34.3"
+guipui = { path = "../guipui" }
+guipui-accesskit = { path = "../guipui-accesskit" }
+guipui-gpu = { path = "../guipui-gpu" }
+guipui-host = { path = "../guipui-host" }
+guipui-wgpu = { path = "../guipui-wgpu" }
+wgpu = "27"
+winit = "0.30"
+gilrs = { version = "0.11", optional = true }
+log = "0.4"
+pollster = "0.4"
+web-time = "1.1"
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], optional = true }
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+accesskit = "0.25.2"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+wgpu = { version = "27", features = ["webgl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.js-sys]
+version = "0.3"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3"
+features = ["Blob", "Clipboard", "ClipboardEvent", "DataTransfer", "DragEvent", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "MouseEvent", "PointerEvent", "Url", "CompositionEvent", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "HtmlCanvasElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "Navigator", "Screen", "VisualViewport", "Window", "Node", "Performance", "Text", "console"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event"] }
+zbus = "5"
+muda = { version = "0.22.3", default-features = false, optional = true }
+smithay-client-toolkit = { version = "0.19.2", default-features = false }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+muda = { version = "0.22.3", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+drag = "2.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSAccessibility", "NSView", "NSWindow", "NSWorkspace", "objc2-quartz-core"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDate", "NSGeometry", "NSString", "NSURL"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-graphics"] }
+
+[dev-dependencies]
+guipui = { path = "../guipui", features = ["testing"] }
+guipui-widgets = { path = "../guipui-widgets" }
+
+[lints]
+workspace = true

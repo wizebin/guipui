@@ -1,0 +1,305 @@
+use crate::event::{Direction, Response, ScrollEvent};
+use crate::geometry::{Axis, Point, Rect};
+use crate::id::NodeId;
+use crate::paint::display::{Bar, Scrollbars, pose_of, scrollbar};
+use crate::ui::layout::{Node, ScrollInfo};
+use crate::ui::{BAR_GROWTH, FOCUS_MARGIN, SCROLL_STEP, Track, Ui};
+
+impl<M: Clone> Ui<M> {
+    pub fn set_scrollbars(&mut self, scrollbars: Option<Scrollbars>) {
+        self.scrollbars = scrollbars;
+        self.undrawn = true;
+    }
+
+    pub(super) fn thumb_at(&self, position: Point) -> Option<(Track, f32)> {
+        let style = self.scrollbars?;
+        let top = self.hit(position, |_| true)?;
+        self.scroll_chain(top).into_iter().find_map(|(region, info)| {
+            if self.layout.nodes[region].bare {
+                return None;
+            }
+            let (bar, thumb) = scrollbar(&info, &Scrollbars { thickness: style.wide, ..style })?;
+            let axis = info.axis;
+            let held = if thumb.contains(position) {
+                axis.of(position) - axis.start(&thumb)
+            } else {
+                axis.main(thumb.size()) * 0.5
+            };
+            bar.contains(position).then_some((self.track(region, &info), held))
+        })
+    }
+
+    fn held_bar(&self, track: Track) -> bool {
+        self.presses.iter().any(|press| press.thumb.is_some_and(|(held, _)| held == track))
+    }
+
+    pub(super) fn bar(&self, track: Track) -> Bar {
+        let held = self.held_bar(track);
+        let state = self.scrolls.get(&track).copied().unwrap_or_default();
+        let shown = match self.scrollbars.and_then(|style| style.linger) {
+            Some(linger) if !held && self.bar != Some(track) => state.shown(self.now, linger),
+            _ => 1.0,
+        };
+        Bar { shown, grown: state.grown, held }
+    }
+
+    pub(super) fn hover_bar(&mut self, position: Option<Point>) {
+        let bar = position.and_then(|position| self.thumb_at(position)).map(|(track, _)| track);
+        if bar != self.bar {
+            let left = std::mem::replace(&mut self.bar, bar);
+            self.undrawn = true;
+            for track in left.into_iter().chain(bar) {
+                self.scrolls.entry(track).or_default().stirred = self.now;
+            }
+        }
+    }
+
+    pub(super) fn grow_bars(&mut self, seconds: f32) {
+        let tracks: Vec<Track> = self.scrolls.keys().copied().collect();
+        for track in tracks {
+            let wanted = if self.bar == Some(track) || self.held_bar(track) { 1.0 } else { 0.0 };
+            let Some(state) = self.scrolls.get_mut(&track) else { continue };
+            if state.grown != wanted {
+                let step = seconds / BAR_GROWTH;
+                state.grown = state.grown + (wanted - state.grown).clamp(-step, step);
+                state.stirred = self.now;
+            }
+        }
+    }
+
+    pub(super) fn bars_changing(&self) -> bool {
+        let Some(style) = self.scrollbars else { return false };
+        let shows = |track: &Track| {
+            let node = self.layout.get(track.0).filter(|node| !node.bare);
+            node.and_then(|node| node.track(track.1)).is_some_and(|info| info.max_offset() > 0.5)
+        };
+        self.scrolls.iter().any(|(track, state)| {
+            let wide = self.bar == Some(*track) || self.held_bar(*track);
+            let growing = state.grown != if wide { 1.0 } else { 0.0 };
+            let fading = !wide && style.linger.is_some_and(|linger| state.shown(self.now, linger) > 0.0);
+            (growing || fading) && shows(track)
+        })
+    }
+
+    pub(super) fn drag_thumb(&mut self, track: Track, held: f32, position: Point) {
+        let (id, axis) = track;
+        let Some(style) = self.scrollbars else { return };
+        let Some(info) = self.layout.get(id).and_then(|node| node.track(axis)) else { return };
+        let Some((bar, thumb)) = scrollbar(&info, &style) else { return };
+        let room = axis.main(bar.size()) - axis.main(thumb.size());
+        if room <= 0.0 {
+            return;
+        }
+        let along = ((axis.of(position) - held - axis.start(&bar)) / room).clamp(0.0, 1.0);
+        self.scroll_region(track, along * info.max_offset() - info.offset);
+    }
+
+    pub(super) fn scroll_chain(&self, index: usize) -> Vec<(usize, ScrollInfo)> {
+        let mut chain = Vec::new();
+        let mut current = Some(index);
+        while let Some(at) = current {
+            chain.extend(self.layout.nodes[at].tracks().map(|info| (at, info)));
+            current = self.layout.nodes[at].parent;
+        }
+        chain
+    }
+
+    pub(super) fn track(&self, index: usize, info: &ScrollInfo) -> Track {
+        (self.layout.nodes[index].id, info.axis)
+    }
+
+    pub(super) fn scroll_region(&mut self, track: Track, amount: f32) -> f32 {
+        let (id, axis) = track;
+        let Some(info) = self.layout.get(id).and_then(|node| node.track(axis)) else { return amount };
+        let state = self.scrolls.entry(track).or_default();
+        let was = f64::from(state.offset) + f64::from(state.owed);
+        let target = (was + f64::from(amount)).clamp(0.0, f64::from(info.max_offset()));
+        let moved = (target - was) as f32;
+        if moved != 0.0 {
+            state.offset = target as f32;
+            state.owed = (target - f64::from(state.offset)) as f32;
+            state.stirred = self.now;
+            self.stale = true;
+            self.reading_on = false;
+            self.tree.scrolled(id);
+        }
+        let leftover = amount - moved;
+        // Float rounding leaves crumbs of leftover that would read as hitting the end.
+        if leftover.abs() < 1e-3 { 0.0 } else { leftover }
+    }
+
+    pub(super) fn scroll_at(&mut self, position: Point, delta: Point) -> Response<M> {
+        let Some(index) = self.hit(position, |_| true) else { return Response::ignored() };
+        let takes =
+            |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.scroll.is_some());
+        let nearest = self.nearest(index, |node| takes(node) || node.tracks().next().is_some());
+        if let Some(taker) = nearest.filter(|nearest| takes(&self.layout.nodes[*nearest])) {
+            let node = &self.layout.nodes[taker];
+            let within = self.local_point(taker, position).unwrap_or(position);
+            let local = Point::new(within.x - node.rect.x, within.y - node.rect.y);
+            let event = ScrollEvent { delta, local, size: node.rect.size(), modifiers: self.modifiers };
+            let action = node.handlers.as_ref().and_then(|handlers| Some(handlers.scroll.as_ref()?(&event)));
+            let mut messages = Vec::new();
+            if let Some(action) = action {
+                self.act(action, &mut messages);
+            }
+            return Response { messages, consumed: true };
+        }
+        let chain = self.scroll_chain(index);
+        let mut remaining = delta;
+        for (region, info) in &chain {
+            let axis = info.axis;
+            let leftover = self.scroll_region(self.track(*region, info), axis.of(remaining));
+            match axis {
+                Axis::Horizontal => remaining.x = leftover,
+                Axis::Vertical => remaining.y = leftover,
+            }
+        }
+        let blocked = self.hit(position, Node::claims_pointer).is_some();
+        Response { messages: Vec::new(), consumed: !chain.is_empty() || blocked }
+    }
+
+    pub(super) fn fling(&mut self, position: Point, velocity: Point) -> Response<M> {
+        let Some(index) = self.hit(position, |_| true) else { return Response::ignored() };
+        let chain = self.scroll_chain(index);
+        let along = chain.iter().find(|(_, info)| info.axis.of(velocity) != 0.0);
+        if let Some((region, info)) = along {
+            self.scrolls.entry(self.track(*region, info)).or_default().velocity = info.axis.of(velocity);
+        }
+        Response { messages: Vec::new(), consumed: !chain.is_empty() }
+    }
+
+    pub fn coasting(&self) -> bool {
+        self.scrolls.values().any(|state| state.velocity != 0.0)
+    }
+
+    pub(super) fn region_of(&self, index: usize) -> Option<usize> {
+        self.scroll_chain(index).into_iter().map(|(region, _)| region).find(|region| *region != index)
+    }
+
+    pub fn scrolls_along(&mut self, key: &str, axis: Axis) -> bool {
+        self.refresh();
+        let mut current = self.layout.nodes.iter().position(|node| node.key.as_deref() == Some(key));
+        while let Some(at) = current {
+            if self.layout.nodes[at].track(axis).is_some() {
+                return true;
+            }
+            current = self.layout.nodes[at].parent;
+        }
+        false
+    }
+
+    pub fn scroll_focused(&mut self, amount: f32) {
+        self.refresh();
+        let owner = self.focused_index().and_then(|index| self.region_of(index));
+        let main = |node: &Node<M>| node.scroll.map(|info| (node.id, info.axis));
+        let regions: Vec<Track> = match owner {
+            Some(region) => main(&self.layout.nodes[region]).into_iter().collect(),
+            None => self.layout.nodes.iter().filter_map(main).collect(),
+        };
+        for region in regions {
+            self.scroll_region(region, amount);
+        }
+    }
+
+    pub fn scroll_focused_by(&mut self, amount: Point) {
+        self.refresh();
+        let mut chain = self.focused_index().map(|index| self.scroll_chain(index)).unwrap_or_default();
+        if chain.is_empty() {
+            let nodes = self.layout.nodes.iter().enumerate();
+            chain = nodes.flat_map(|(index, node)| node.tracks().map(move |info| (index, info))).collect();
+        }
+        let mut left = amount;
+        for (region, info) in chain {
+            let leftover = self.scroll_region(self.track(region, &info), info.axis.of(left));
+            match info.axis {
+                Axis::Horizontal => left.x = leftover,
+                Axis::Vertical => left.y = leftover,
+            }
+        }
+    }
+
+    /// Brings a row of the list or grid with this key into view, though it only has the rows near what's showing. It
+    /// moves no further than it has to. False if there's no such row.
+    pub fn scroll_to_row(&mut self, key: &str, row: usize) -> bool {
+        self.refresh();
+        let Some(node) = self.layout.find(key) else { return false };
+        let Some((axis, start, extent)) = self.tree.row_span(node.id, row) else { return false };
+        let Some(info) = node.track(axis) else { return false };
+        let track = (node.id, axis);
+        let length = axis.main(info.viewport.size());
+        let (before, after) = (start - info.offset, start + extent - info.offset - length);
+        let shift = if before < 0.0 { before } else { after.max(0.0).min(before) };
+        self.scrolls.entry(track).or_default().velocity = 0.0;
+        self.scroll_region(track, shift);
+        true
+    }
+
+    pub fn scroll_into_view(&mut self, id: NodeId) {
+        self.reveal(id, |ui, index| ui.layout.nodes[index].rect);
+    }
+
+    pub(super) fn reveal(&mut self, id: NodeId, part: impl Fn(&Ui<M>, usize) -> Rect) {
+        for _ in 0..16 {
+            self.refresh();
+            let Some(index) = self.layout.index.get(&id).copied() else { return };
+            let rect = part(self, index);
+            let mut shifts = Vec::new();
+            let mut rect = rect;
+            let mut inside = &self.layout.nodes[index];
+            while let Some(at) = inside.parent {
+                // One on its way somewhere is as good as at its laid out place, where most come to rest.
+                let rested =
+                    self.with_interaction(|interaction| pose_of(inside, interaction)).filter(|pose| pose.settled);
+                rect = rested.and_then(|pose| pose.transform.projection(&inside.rect).bounds(&rect)).unwrap_or(rect);
+
+                let node = &self.layout.nodes[at];
+                for info in node.tracks() {
+                    let pinned = match info.axis {
+                        Axis::Horizontal => inside.pinned_x,
+                        Axis::Vertical => inside.pinned_y,
+                    };
+                    let shift = reveal_shift(info.axis, &info.viewport, &rect);
+                    if shift != 0.0 && !pinned {
+                        shifts.push(((node.id, info.axis), shift));
+                    }
+                }
+                inside = node;
+            }
+            let moved = shifts.into_iter().any(|(region, shift)| {
+                self.scrolls.entry(region).or_default().velocity = 0.0;
+                self.scroll_region(region, shift) != shift && shift.abs() >= 1e-3
+            });
+            if !moved {
+                return;
+            }
+        }
+    }
+}
+
+pub(super) fn scroll_step(info: &ScrollInfo, direction: Direction) -> Option<f32> {
+    let step = info.axis.main(info.viewport.size()) * SCROLL_STEP;
+    let along = matches!(
+        (info.axis, direction),
+        (Axis::Vertical, Direction::Up | Direction::Down) | (Axis::Horizontal, Direction::Left | Direction::Right)
+    );
+    let forward = matches!(direction, Direction::Down | Direction::Right);
+    match (along, forward) {
+        (true, true) if info.offset < info.max_offset() - 0.5 => Some(step.min(info.max_offset() - info.offset)),
+        (true, false) if info.offset > 0.5 => Some(-step.min(info.offset)),
+        _ => None,
+    }
+}
+
+fn reveal_shift(axis: Axis, viewport: &Rect, rect: &Rect) -> f32 {
+    let (start, end) = (axis.start(viewport), axis.end(viewport));
+    let (node_start, node_end) = (axis.start(rect), axis.end(rect));
+    let margin = FOCUS_MARGIN.min(((end - start) - (node_end - node_start)).max(0.0) * 0.5);
+    if node_start < start + margin {
+        node_start - start - margin
+    } else if node_end > end - margin {
+        (node_end - end + margin).min(node_start - start - margin)
+    } else {
+        0.0
+    }
+}

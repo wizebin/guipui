@@ -1,0 +1,27 @@
+[package]
+name = "guipui-accesskit"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hands a guipui interface to screen readers through AccessKit"
+publish.workspace = true
+
+[dependencies]
+guipui = { path = "../guipui" }
+accesskit = { version = "0.25.2", optional = true }
+# The version Bevy 0.18 is held to.
+accesskit_bevy = { package = "accesskit", version = "0.21.1", optional = true }
+
+[features]
+default = ["window"]
+window = ["dep:accesskit"]
+bevy = ["dep:accesskit_bevy"]
+
+[dev-dependencies]
+guipui = { path = "../guipui", features = ["testing"] }
+accesskit_consumer = "0.39.3"
+
+[lints]
+workspace = true

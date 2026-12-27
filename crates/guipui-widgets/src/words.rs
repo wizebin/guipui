@@ -1,0 +1,92 @@
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use guipui::component::Cx;
+
+type Phrase = Cow<'static, str>;
+
+/// What the controls say of their own accord. `.provide(Words { .. })` around an interface gives it another language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words {
+    pub commands: Phrase,
+    pub find_a_command: Phrase,
+    pub no_such_command: Phrase,
+    pub menus: Phrase,
+    pub pick_a_value: Phrase,
+    pub press_the_keys: Phrase,
+    pub no_shortcut: Phrase,
+    pub how_to_choose_a_shortcut: Phrase,
+    pub reset: Phrase,
+    /// `{}` is what's reset.
+    pub reset_named: Phrase,
+    /// The first `{}` is the shortcut, and the second what uses it.
+    pub shortcut_is_taken: Phrase,
+    pub take_the_shortcut: Phrase,
+    pub cancel: Phrase,
+    pub close: Phrase,
+    /// `{}` is what's closed.
+    pub close_named: Phrase,
+    pub resize: Phrase,
+    pub split_left: Phrase,
+    pub split_right: Phrase,
+    pub split_up: Phrase,
+    pub split_down: Phrase,
+    /// `{}` is the panel it joins.
+    pub join_named: Phrase,
+    pub join_the_others: Phrase,
+    pub text_style: Phrase,
+    pub bold: Phrase,
+    pub italic: Phrase,
+    pub underline: Phrase,
+    pub strike: Phrase,
+    pub plain: Phrase,
+}
+
+impl Default for Words {
+    fn default() -> Words {
+        Words {
+            commands: "Commands".into(),
+            find_a_command: "Find a command".into(),
+            no_such_command: "Nothing by that name".into(),
+            menus: "Menus".into(),
+            pick_a_value: "Pick a value".into(),
+            press_the_keys: "Press the keys".into(),
+            no_shortcut: "None".into(),
+            how_to_choose_a_shortcut: "Escape leaves it as it was, and Backspace takes it away".into(),
+            reset: "Reset".into(),
+            reset_named: "Reset {}".into(),
+            shortcut_is_taken: "{} is used by {}".into(),
+            take_the_shortcut: "Use it here".into(),
+            cancel: "Cancel".into(),
+            close: "Close".into(),
+            close_named: "Close {}".into(),
+            resize: "Resize".into(),
+            split_left: "Split left".into(),
+            split_right: "Split right".into(),
+            split_up: "Split up".into(),
+            split_down: "Split down".into(),
+            join_named: "Join {}".into(),
+            join_the_others: "Join the others".into(),
+            text_style: "Text style".into(),
+            bold: "Bold".into(),
+            italic: "Italic".into(),
+            underline: "Underline".into(),
+            strike: "Strike out".into(),
+            plain: "Plain".into(),
+        }
+    }
+}
+
+pub fn words(cx: &mut Cx) -> Arc<Words> {
+    cx.context::<Words>().unwrap_or_default()
+}
+
+pub(crate) fn filled(phrase: &str, names: &[&str]) -> String {
+    let mut parts = phrase.split("{}");
+    let mut words = parts.next().unwrap_or_default().to_owned();
+    for (place, part) in parts.enumerate() {
+        words.push_str(names.get(place).copied().unwrap_or_default());
+        words.push_str(part);
+    }
+    words
+}

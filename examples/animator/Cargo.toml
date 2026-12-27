@@ -1,0 +1,52 @@
+[package]
+name = "animator"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crc32fast = "1.5"
+flate2 = "1.1"
+gif = "0.14"
+guipui.workspace = true
+guipui-widgets.workspace = true
+guipui-window = { workspace = true, features = ["dialogs"] }
+web-time = "1.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-media",
+    "objc2-core-video",
+    "AVAssetWriter",
+    "AVAssetWriterInput",
+    "AVMediaFormat",
+    "AVVideoSettings",
+] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
+objc2-core-video = { version = "0.3", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVReturn",
+] }
+objc2-foundation = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com"] }
+
+[dev-dependencies]
+guipui = { workspace = true, features = ["testing"] }
+guipui-wgpu = { path = "../../crates/guipui-wgpu" }
+tempfile = "3"
+wgpu = "27"
+
+[lints]
+workspace = true

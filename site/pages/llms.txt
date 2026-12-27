@@ -1,0 +1,21 @@
+# guipui
+
+> A user interface library for Rust. One application for macOS, Windows, Linux and the browser, drawn on the GPU, with components, state, text editing, animations, shaders, 3D turns, screen reader support and an MCP server for any application made with it.
+
+It's free under the MIT license, with no warranty and no promise of support. Versions don't follow semver: any of them may break the last. Pin the one you use.
+
+Everything below in one file: https://guipui.com/llms-full.txt
+
+## Docs
+
+- [Introduction](https://guipui.com/llms/README.md): what it is, how to start, and a first application
+- [Guide](https://guipui.com/llms/guide.md): how to do things, from state and layout to files, windows and web builds
+- [Reference](https://guipui.com/llms/reference.md): elements, styles, widgets and events, in tables
+- [Accessibility](https://guipui.com/llms/accessibility.md): roles, names and what screen readers are told
+- [MCP](https://guipui.com/llms/mcp.md): letting a model see and use an application
+
+## Optional
+
+- [Source](https://github.com/wizebin/guipui): the repository, with the examples
+- [Rust docs](https://guipui.com/docs/): every type and function
+- [Kitchen sink](https://kitchensink.guipui.com): every feature running, with its code beside it

@@ -1,0 +1,5 @@
+body { margin: 0; background: light-dark(#f4f5f7, #0f1420); color: light-dark(#1c2333, #e6eaf2); font: 17px/1.6 system-ui, sans-serif }
+main { max-width: 42em; margin: 0 auto; padding: 2.5em 1.25em }
+a { color: light-dark(#1d4ed8, #93c5fd) }
+pre { padding: 1em; overflow-x: auto; white-space: pre-wrap; border-radius: 10px; background: light-dark(#ffffff, #161d2e); border: 1px solid light-dark(#d8dce5, #2e3958) }
+.home { display: inline-flex; align-items: center; gap: 0.6em; font-weight: 700; font-size: 1.2em; color: inherit; text-decoration: none }

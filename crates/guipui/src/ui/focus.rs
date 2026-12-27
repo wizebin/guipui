@@ -1,0 +1,193 @@
+use std::iter::successors;
+
+use crate::event::{Event, Key, Response};
+use crate::geometry::Rect;
+use crate::id::NodeId;
+use crate::paint::display::transforms;
+use crate::paint::projection::Projection;
+use crate::ui::layout::Content;
+use crate::ui::{Blink, Ui};
+
+impl<M: Clone> Ui<M> {
+    pub fn focused(&self) -> Option<NodeId> {
+        self.focus
+    }
+
+    pub fn focused_key(&mut self) -> Option<String> {
+        self.refresh();
+        let focused = self.focus?;
+        self.layout.get(focused).and_then(|node| node.key.clone())
+    }
+
+    /// Scrolling a field into view lays everything out again, so what was known by its place has to be found again.
+    pub(super) fn focus_at(&mut self, index: usize) -> Option<usize> {
+        let id = self.layout.nodes[index].id;
+        self.set_focus(Some(id));
+        self.layout.index.get(&id).copied()
+    }
+
+    pub fn set_focus(&mut self, id: Option<NodeId>) {
+        if id.and_then(|id| self.layout.get(id)).is_some_and(|node| node.disabled) {
+            return;
+        }
+        // The menu on text takes the focus only to give it back.
+        if self.text_menu.is_none() {
+            self.leave_field(id);
+        }
+        self.focus = id;
+        self.steady();
+        self.reading_on = false;
+        if let Some(id) = id {
+            self.scroll_into_view(id);
+        }
+    }
+
+    pub fn focus_key(&mut self, key: &str) -> bool {
+        let id = self.layout().find(key).filter(|node| !node.disabled).map(|node| node.id);
+        if id.is_some() {
+            self.set_focus(id);
+        }
+        id.is_some()
+    }
+
+    pub(super) fn keep_focus_place(&mut self) {
+        if let Some(focused) = self.focused_index().map(|index| &self.layout.nodes[index]) {
+            self.focus_place = Some(focused.rect.clamp_into(&focused.clip).center());
+        }
+    }
+
+    pub(super) fn scope(&self) -> Option<usize> {
+        self.scopes.last().and_then(|(id, _)| self.layout.index.get(id).copied())
+    }
+
+    pub(super) fn focus_order(&self) -> Vec<usize> {
+        let scope = self.scope();
+        let nodes = &self.layout.nodes;
+        let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
+        let away = |index: usize| moved.as_ref().is_some_and(|moved| moved[index] == Projection::NOWHERE);
+        let reachable = |index: &usize| {
+            nodes[*index].takes_focus()
+                && !away(*index)
+                && scope.is_none_or(|scope| self.layout.is_within(*index, scope))
+        };
+        (0..nodes.len()).filter(reachable).collect()
+    }
+
+    pub(super) fn tab(&mut self, forward: bool) -> bool {
+        let order = self.focus_order();
+        let Some(last) = order.len().checked_sub(1) else { return false };
+        let place = self.focused_index().and_then(|focused| order.iter().position(|index| *index == focused));
+        let next = match (place, forward) {
+            (Some(place), true) if place < last => place + 1,
+            (Some(place), false) if place > 0 => place - 1,
+            (_, true) => 0,
+            (_, false) => last,
+        };
+        let id = self.layout.nodes[order[next]].id;
+        self.set_focus(Some(id));
+        true
+    }
+
+    pub(super) fn sync_scopes(&mut self) {
+        let present: Vec<NodeId> =
+            self.layout.nodes.iter().filter(|node| node.focus_scope).map(|node| node.id).collect();
+        while let Some((id, before)) = self.scopes.last().copied() {
+            if present.contains(&id) {
+                break;
+            }
+            self.scopes.pop();
+            self.focus = before.filter(|before| self.layout.index.contains_key(before));
+        }
+        for id in present {
+            if self.scopes.iter().any(|(known, _)| *known == id) {
+                continue;
+            }
+            self.scopes.push((id, self.focus));
+            let order = self.focus_order();
+            let first = order.iter().find(|index| self.layout.nodes[**index].autofocus).or(order.first());
+            self.focus = first.map(|index| self.layout.nodes[*index].id);
+        }
+        self.focus_arrivals();
+    }
+
+    fn focus_arrivals(&mut self) {
+        let asking: Vec<NodeId> = self.layout.nodes.iter().filter(|node| node.autofocus).map(|node| node.id).collect();
+        let known = std::mem::replace(&mut self.autofocused, asking);
+        // Rows of a list in a dialog come and go as it's scrolled or searched, and mustn't take the focus from it.
+        if !self.scopes.is_empty() || self.autofocused.iter().all(|id| known.contains(id)) {
+            return;
+        }
+        let order = self.focus_order();
+        let arrived = order.into_iter().map(|index| &self.layout.nodes[index]);
+        let arrived = arrived.filter(|node| node.autofocus && !known.contains(&node.id)).map(|node| node.id).next();
+        self.focus = arrived.or(self.focus);
+    }
+
+    pub(super) fn shown_focus(&self) -> Option<NodeId> {
+        let is_field = |id: &NodeId| self.layout.get(*id).is_some_and(|node| matches!(node.content, Content::Input(_)));
+        self.focus.filter(|id| !self.pointing || self.options.always_show_focus || is_field(id))
+    }
+
+    pub(super) fn follow_means(&mut self, event: &Event) {
+        let pointing = match event {
+            Event::PointerDown { .. } | Event::Secondary { .. } => true,
+            Event::Nav(_) | Event::Activate | Event::Menu => false,
+            Event::Key(Key::Tab | Key::Up | Key::Down | Key::Left | Key::Right) => false,
+            _ => self.pointing,
+        };
+        self.undrawn |= pointing != self.pointing;
+        self.pointing = pointing;
+        if matches!(event, Event::PointerDown { .. } | Event::Key(_) | Event::Text(_) | Event::Compose(_)) {
+            self.steady();
+        }
+    }
+
+    pub(super) fn steady(&mut self) {
+        self.undrawn |= self.blink.hidden;
+        self.blink = Blink::default();
+    }
+
+    pub(super) fn focused_index(&self) -> Option<usize> {
+        self.focus.and_then(|id| self.layout.index.get(&id).copied())
+    }
+
+    pub fn focusables(&mut self) -> Vec<(String, Rect, Rect)> {
+        self.layout()
+            .nodes
+            .iter()
+            .filter(|node| node.takes_focus())
+            .filter_map(|node| Some((node.key.clone()?, node.rect, node.clip)))
+            .collect()
+    }
+
+    pub(super) fn activate_focus(&mut self) -> Response<M> {
+        let Some(index) = self.focused_index() else { return Response::ignored() };
+        let node = &self.layout.nodes[index];
+        let action = node.handlers.as_ref().filter(|_| !node.disabled).and_then(|handlers| handlers.press.clone());
+        let mut messages = Vec::new();
+        if let Some(action) = action {
+            self.act(action, &mut messages);
+        }
+        Response { messages, consumed: true }
+    }
+
+    /// What going back would use: the nearest thing round the focus that takes it, or else the last there is.
+    pub(super) fn goes_back(&self) -> Option<usize> {
+        let takes = |index: &usize| {
+            let handlers = self.layout.nodes[*index].handlers.as_ref();
+            handlers.is_some_and(|handlers| handlers.back.is_some() || handlers.dismiss.is_some())
+        };
+        let mut around = successors(self.focused_index(), |index| self.layout.nodes[*index].parent);
+        around.find(takes).or_else(|| (0..self.layout.nodes.len()).rev().find(takes))
+    }
+
+    pub(super) fn back(&mut self) -> Response<M> {
+        let handlers = self.goes_back().and_then(|index| self.layout.nodes[index].handlers.as_ref());
+        let Some(action) = handlers.and_then(|handlers| handlers.back.clone().or(handlers.dismiss.clone())) else {
+            return Response::ignored();
+        };
+        let mut messages = Vec::new();
+        self.act(action, &mut messages);
+        Response { messages, consumed: true }
+    }
+}

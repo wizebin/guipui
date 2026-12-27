@@ -1,0 +1,43 @@
+use guipui::component::Cx;
+use guipui::element::{Element, column, row, text};
+use guipui::geometry::Edge;
+use guipui::style::Length;
+use guipui_macros::component;
+use guipui_widgets::controls::{Tone, button};
+use guipui_widgets::drawer::{DrawerProps, drawer};
+use guipui_widgets::theme::theme;
+
+use crate::app::Msg;
+
+const EDGES: [(Edge, &str); 4] =
+    [(Edge::Left, "Left"), (Edge::Right, "Right"), (Edge::Top, "Top"), (Edge::Bottom, "Bottom")];
+
+#[component]
+pub fn demo(cx: &mut Cx) -> Element<Msg> {
+    let theme = theme(cx);
+    let open = cx.state("open", || false);
+    let edge = cx.state("edge", || Edge::Left);
+    let props = DrawerProps {
+        name: "places",
+        label: "Places".into(),
+        edge: *edge.get(),
+        open: *open.get(),
+        size: 180.0,
+        on_change: open.setter().into(),
+    };
+    let places = ["Home", "Library", "Settings"]
+        .map(|name| button(&theme, name, Tone::Plain).key(name).width(Length::Fill(1.0)).on_press(open.set(false)));
+    let from = EDGES.map(|(side, name)| {
+        let tone = if side == *edge.get() { Tone::Primary } else { Tone::Plain };
+        button(&theme, name, tone).key(format!("from-{name}")).on_press((edge.set(side), open.set(true)))
+    });
+    let page = column()
+        .fill()
+        .pad(20)
+        .gap(14)
+        .background(theme.raised)
+        .child(text("Open one, or pull the last one out from its edge.").color(theme.text))
+        .child(row().gap(8).children(from));
+    let shelf = column().pad(12).gap(8).children(places);
+    column().height(320).radius(theme.radius).clip().child(drawer(props, shelf, page))
+}

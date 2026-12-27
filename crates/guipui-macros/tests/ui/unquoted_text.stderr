@@ -1,0 +1,5 @@
+error: text needs quotes: "like this"
+ --> tests/ui/unquoted_text.rs:5:39
+  |
+5 |     let _: Element<()> = rsx! { <text>Hello</text> };
+  |                                       ^^^^^

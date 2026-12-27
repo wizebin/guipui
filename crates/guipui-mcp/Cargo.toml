@@ -1,0 +1,30 @@
+[package]
+name = "guipui-mcp"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lets an AI client read and use a guipui application, when the application allows it"
+publish.workspace = true
+
+[dependencies]
+guipui = { path = "../guipui" }
+guipui-macros = { path = "../guipui-macros" }
+log = "0.4"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+interprocess = "2.4"
+widestring = "1"
+
+[dev-dependencies]
+guipui-widgets = { path = "../guipui-widgets" }
+guipui-window = { path = "../guipui-window" }
+
+[[test]]
+name = "stdio"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,335 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread;
+use std::time::Duration;
+
+use guipui::element::Element;
+use guipui::file::File;
+use guipui::paint::image::ImageId;
+use guipui::platform::Preferences;
+use guipui::ui::Ui;
+
+use crate::multi_window::Windows;
+use crate::pad::Pad;
+#[cfg(feature = "tray")]
+use crate::tray::TrayEvent;
+#[cfg(target_arch = "wasm32")]
+use crate::web;
+use crate::{Hooks, Parts, RawInput, Request, RunError, Viewport, Waker, Window, start};
+
+/// An application: what it knows, what it shows of that, and what it does about each message. Only `view` and `update`
+/// are needed, and the rest say when something else happens.
+pub trait App: 'static {
+    type Message: Clone + Send + 'static;
+
+    fn view(&self) -> Element<Self::Message>;
+
+    fn update(&mut self, message: Self::Message, ui: &mut Ui<Self::Message>);
+
+    /// Called after each message and whatever else could change what's shown. One that does more as it's shown, or
+    /// that's sometimes left as it was, has its own.
+    fn show(&mut self, ui: &mut Ui<Self::Message>) {
+        ui.set_root(self.view());
+    }
+
+    fn opened(&mut self, _ui: &mut Ui<Self::Message>) {}
+
+    /// Runs `idle` at least this often. Asked once, as it starts.
+    fn tick(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Called once anything has happened, and as often as `tick` says. Returns whether to `show` what's new.
+    fn idle(&mut self, _ui: &mut Ui<Self::Message>) -> bool {
+        false
+    }
+
+    /// Messages from somewhere that gives them out when asked, as an MCP server does. A `Handle` is simpler.
+    fn incoming(&mut self, _ui: &mut Ui<Self::Message>) -> Vec<Self::Message> {
+        Vec::new()
+    }
+
+    /// A file was dropped where nothing in the interface takes one.
+    fn dropped(&mut self, _file: File, _ui: &mut Ui<Self::Message>) {}
+
+    /// The user is closing the window. Returns false to keep it open.
+    fn close_requested(&mut self, _ui: &mut Ui<Self::Message>) -> bool {
+        true
+    }
+
+    fn closing(&mut self, _ui: &mut Ui<Self::Message>) {}
+
+    /// Told as the window opens and as they change, for one that keeps its own theme.
+    fn preferences(&mut self, _preferences: &Preferences) -> Option<Self::Message> {
+        None
+    }
+
+    /// Told as controllers come, go and are used. Returns true to keep them from moving the focus and pressing things.
+    fn pads(&mut self, _pads: &[Pad], _ui: &mut Ui<Self::Message>) -> bool {
+        false
+    }
+
+    /// Every key and button before the interface has it. Returns true to keep it from the interface. This alone isn't
+    /// followed by `show`, as the pointer moves often.
+    fn raw(&mut self, _input: &RawInput, _ui: &mut Ui<Self::Message>) -> bool {
+        false
+    }
+
+    /// Called along with `idle`, to open and close others.
+    fn windows(&mut self, _windows: &mut Windows<Self::Message>) {}
+
+    /// Asked once, as it starts.
+    fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
+        Vec::new()
+    }
+
+    #[cfg(feature = "tray")]
+    fn tray(&mut self, _event: TrayEvent, _ui: &mut Ui<Self::Message>) {}
+}
+
+/// Sends an application messages from any thread, and wakes it to hear them.
+pub struct Handle<M> {
+    sender: Sender<M>,
+    waker: Option<Waker>,
+}
+
+impl<M> Clone for Handle<M> {
+    fn clone(&self) -> Handle<M> {
+        Handle { sender: self.sender.clone(), waker: self.waker.clone() }
+    }
+}
+
+impl<M> Handle<M> {
+    fn new(waker: Option<Waker>) -> (Handle<M>, Receiver<M>) {
+        let (sender, receiver) = channel();
+        (Handle { sender, waker }, receiver)
+    }
+
+    /// One with no window, for a test, and what's sent through it.
+    pub fn apart() -> (Handle<M>, Receiver<M>) {
+        Handle::new(None)
+    }
+
+    /// Does nothing once the application has closed.
+    pub fn send(&self, message: M) {
+        self.sender.send(message).ok();
+        self.wake();
+    }
+
+    pub fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+
+    pub fn request(&self, request: Request) {
+        if let Some(waker) = &self.waker {
+            waker.request(request);
+        }
+    }
+
+    pub fn waker(&self) -> Option<&Waker> {
+        self.waker.as_ref()
+    }
+}
+
+impl<M: Send + 'static> Handle<M> {
+    /// Does something slow without holding up the window, and sends what came of it. A browser has no threads, so there
+    /// the page waits, but not before it has drawn what led to this.
+    pub fn work(&self, work: impl FnOnce() -> M + Send + 'static) {
+        self.after(Duration::ZERO, work);
+    }
+
+    pub fn send_after(&self, wait: Duration, message: M) {
+        self.after(wait, move || message);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn after(&self, wait: Duration, work: impl FnOnce() -> M + Send + 'static) {
+        let handle = self.clone();
+        thread::spawn(move || {
+            thread::sleep(wait);
+            handle.send(work());
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn after(&self, wait: Duration, work: impl FnOnce() -> M + Send + 'static) {
+        let handle = self.clone();
+        web::later(wait, move || handle.send(work()));
+    }
+}
+
+/// Runs an application until its window closes. `make` is given a handle to it, and can change the window to suit what
+/// was made, as with a theme that was saved. Whether it's in the dock is settled by then.
+///
+/// ```no_run
+/// use guipui::element::{Element, column, text};
+/// use guipui::ui::Ui;
+/// use guipui_window::app::{App, Handle, run_app};
+/// use guipui_window::{RunError, Window};
+///
+/// struct Counter {
+///     count: u32,
+/// }
+///
+/// #[derive(Clone)]
+/// struct More;
+///
+/// impl App for Counter {
+///     type Message = More;
+///
+///     fn view(&self) -> Element<More> {
+///         column().child(text(format!("{}", self.count))).on_press(More)
+///     }
+///
+///     fn update(&mut self, _more: More, _ui: &mut Ui<More>) {
+///         self.count += 1;
+///     }
+/// }
+///
+/// fn main() -> Result<(), RunError> {
+///     run_app(Window::default(), |_handle: Handle<More>, _window| Counter { count: 0 })
+/// }
+/// ```
+pub fn run_app<Own: App>(
+    window: Window,
+    make: impl FnOnce(Handle<Own::Message>, &mut Window) -> Own,
+) -> Result<(), RunError> {
+    start(window, move |waker, window| {
+        let (handle, sent) = Handle::new(Some(waker));
+        parts(make(handle, window), sent)
+    })
+}
+
+fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message> {
+    let (root, tick) = (app.view(), app.tick());
+    let app = Rc::new(RefCell::new(app));
+    let viewports = app.borrow_mut().viewports();
+    let own = || app.clone();
+    let (updated, idling, asking, dropped, asked, closing) = (own(), own(), own(), own(), own(), own());
+    let (preferred, padded, raw, windows) = (own(), own(), own(), own());
+    #[cfg(feature = "tray")]
+    let tray = own();
+    let mut opened = false;
+    let hooks = Hooks {
+        each_frame: None,
+        idle: Some(Box::new(move |ui| {
+            let mut app = idling.borrow_mut();
+            let first = !std::mem::replace(&mut opened, true);
+            if first {
+                app.opened(ui);
+            }
+            if app.idle(ui) || first {
+                app.show(ui);
+            }
+        })),
+        tick,
+        incoming: Some(Box::new(move |ui| {
+            let mut messages: Vec<_> = sent.try_iter().collect();
+            messages.extend(asking.borrow_mut().incoming(ui));
+            messages
+        })),
+        close_requested: Some(Box::new(move |ui| {
+            let mut app = asked.borrow_mut();
+            let closes = app.close_requested(ui);
+            app.show(ui);
+            closes
+        })),
+        closing: Some(Box::new(move |ui| closing.borrow_mut().closing(ui))),
+        dropped: Some(Box::new(move |ui, file| {
+            let mut app = dropped.borrow_mut();
+            app.dropped(file, ui);
+            app.show(ui);
+        })),
+        windows: Some(Box::new(move |shown| windows.borrow_mut().windows(shown))),
+        #[cfg(feature = "tray")]
+        tray: Some(Box::new(move |ui, event| {
+            let mut app = tray.borrow_mut();
+            app.tray(event, ui);
+            app.show(ui);
+        })),
+        raw: Some(Box::new(move |ui, input| raw.borrow_mut().raw(input, ui))),
+        pads: Some(Box::new(move |ui, pads| {
+            let mut app = padded.borrow_mut();
+            let kept = app.pads(pads, ui);
+            app.show(ui);
+            kept
+        })),
+        preferences: Some(Box::new(move |now| preferred.borrow_mut().preferences(now))),
+        viewports,
+    };
+    let on_message = move |ui: &mut Ui<Own::Message>, message| {
+        let mut app = updated.borrow_mut();
+        app.update(message, ui);
+        app.show(ui);
+    };
+    Parts { root, on_message: Box::new(on_message), hooks }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use guipui::element::{Element, column, text};
+    use guipui::geometry::Size;
+    use guipui::ui::Ui;
+
+    use super::{App, Handle, parts};
+
+    #[derive(Clone)]
+    enum Msg {
+        Add(u32),
+    }
+
+    struct Counter {
+        count: u32,
+        watched: bool,
+    }
+
+    impl App for Counter {
+        type Message = Msg;
+
+        fn view(&self) -> Element<Msg> {
+            column().child(text(format!("{} {}", self.count, self.watched)))
+        }
+
+        fn update(&mut self, message: Msg, _ui: &mut Ui<Msg>) {
+            let Msg::Add(more) = message;
+            self.count += more;
+        }
+
+        fn opened(&mut self, _ui: &mut Ui<Msg>) {
+            self.watched = true;
+        }
+    }
+
+    #[test]
+    fn work_and_timers_send_what_came_of_them() {
+        let (handle, sent) = Handle::apart();
+        handle.send_after(Duration::from_millis(50), "later");
+        handle.work(|| "worked");
+        let patience = Duration::from_secs(10);
+        assert_eq!([sent.recv_timeout(patience), sent.recv_timeout(patience)], [Ok("worked"), Ok("later")]);
+    }
+
+    #[test]
+    fn messages_from_another_thread_reach_the_view() {
+        let (handle, sent) = Handle::apart();
+        let mut made = parts(Counter { count: 1, watched: false }, sent);
+        let mut ui = Ui::new(Size::new(100.0, 100.0), made.root);
+        assert_eq!(ui.visible_texts(), ["1 false"]);
+        made.hooks.idle.as_mut().unwrap()(&mut ui);
+        assert_eq!(ui.visible_texts(), ["1 true"]);
+        let other = handle.clone();
+        std::thread::spawn(move || other.send(Msg::Add(5))).join().unwrap();
+        for message in made.hooks.incoming.as_mut().unwrap()(&mut ui) {
+            (made.on_message)(&mut ui, message);
+        }
+        assert_eq!(ui.visible_texts(), ["6 true"]);
+        drop(made.hooks);
+        handle.send(Msg::Add(1));
+    }
+}

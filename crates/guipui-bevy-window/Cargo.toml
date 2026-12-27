@@ -1,0 +1,19 @@
+[package]
+name = "guipui-bevy-window"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A Bevy window with a guipui interface in it"
+publish.workspace = true
+
+[dependencies]
+guipui = { path = "../guipui" }
+guipui-accesskit = { path = "../guipui-accesskit", default-features = false, features = ["bevy"] }
+guipui-bevy = { path = "../guipui-bevy" }
+guipui-host = { path = "../guipui-host" }
+bevy = { version = "0.18.1", default-features = false, features = ["default_app", "default_platform", "3d_bevy_render", "bevy_sprite_render", "bevy_audio"] }
+
+[lints]
+workspace = true
