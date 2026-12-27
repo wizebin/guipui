@@ -36,6 +36,12 @@ jobs:
             pkg-config libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev \
             libxcursor-dev libxrandr-dev libxi-dev
 
+      # The pages say to install this version, so it has to be there.
+      - name: Check that the version has its tag
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          git ls-remote --exit-code --tags origin "refs/tags/v$version"
+
       - run: site/build.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -17,7 +17,11 @@
 //! It isn't on crates.io yet, so cargo gets it from GitHub. It needs Rust 1.92 or later, and on Linux the libudev headers.
 //!
 //! ```sh
-//! cargo add --git https://github.com/wizebin/guipui --tag v0.1.0 guipui guipui-macros guipui-widgets guipui-window
+#![doc = concat!(
+    "cargo add --git https://github.com/wizebin/guipui --tag v",
+    env!("CARGO_PKG_VERSION"),
+    " guipui guipui-macros guipui-widgets guipui-window"
+)]
 //! ```
 //!
 //! # Where to look
@@ -53,3 +57,6 @@ pub mod style;
 pub mod text;
 pub mod tracks;
 pub mod ui;
+
+/// The version of guipui something was built with, which is also its tag on GitHub after a `v`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -987,8 +987,7 @@ before committing remove it and run `git checkout Cargo.lock`.
 
 1. Run `cargo test --workspace` on a machine with a GPU. GitHub's have none, so its run skips the tests that compare
    what the GPU draws.
-2. Set `version` in `Cargo.toml` and the tags in this guide and the README, run `cargo check` so `Cargo.lock` follows,
-   and commit.
+2. Run `scripts/set-version.sh <version>`, which changes it everywhere that people are told to install it, and commit.
 3. `git tag v<version>`, then `git push origin main v<version>`. Never move a tag that's been pushed.
 
 ## Writing it like HTML

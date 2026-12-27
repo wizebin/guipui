@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+
+use guipui::VERSION;
 use guipui::access::Role;
 use guipui::component::Cx;
 use guipui::element::{Element, column, row, scroll, spacer, stack, text, tiles, wrap};
@@ -22,10 +25,10 @@ const NARROW: f32 = 820.0;
 const WIDEST: f32 = 1060.0;
 
 const COUNTER: &str = include_str!("counter.rs");
-const INSTALL: &str = "\
-cargo new hello
-cd hello
-cargo add --git https://github.com/wizebin/guipui --tag v0.1.0 guipui guipui-macros guipui-widgets guipui-window";
+static INSTALL: LazyLock<String> = LazyLock::new(|| {
+    let crates = "guipui guipui-macros guipui-widgets guipui-window";
+    format!("cargo new hello\ncd hello\ncargo add --git {SOURCE} --tag v{VERSION} {crates}")
+});
 
 struct Example {
     title: &'static str,
@@ -214,7 +217,7 @@ pub fn page(cx: &mut Cx, flow: Flow) -> Element<Msg> {
     let install = code_view(CodeViewProps {
         name: "install",
         title: "In a terminal".to_owned(),
-        source: INSTALL,
+        source: INSTALL.as_str(),
         plain: true,
         ..CodeViewProps::default()
     });
