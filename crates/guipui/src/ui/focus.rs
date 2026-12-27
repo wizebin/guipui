@@ -22,11 +22,30 @@ impl<M: Clone> Ui<M> {
     /// Scrolling a field into view lays everything out again, so what was known by its place has to be found again.
     pub(super) fn focus_at(&mut self, index: usize) -> Option<usize> {
         let id = self.layout.nodes[index].id;
-        self.set_focus(Some(id));
+        self.focus_pressed(id);
         self.layout.index.get(&id).copied()
     }
 
+    /// What's pressed is in view already, and only comes further into it if all of it can.
+    pub(super) fn focus_pressed(&mut self, id: NodeId) {
+        self.give_focus(Some(id));
+        if self.fits_in_view(id) {
+            self.scroll_into_view(id);
+        }
+    }
+
     pub fn set_focus(&mut self, id: Option<NodeId>) {
+        self.give_focus(id);
+        let Some(id) = id.filter(|id| self.focus == Some(*id)) else { return };
+        // One that hasn't been in has its caret at the end, and is better seen from the start.
+        if self.edits.contains_key(&id) && !self.fits_in_view(id) {
+            self.reveals_caret = true;
+        } else {
+            self.scroll_into_view(id);
+        }
+    }
+
+    fn give_focus(&mut self, id: Option<NodeId>) {
         if id.and_then(|id| self.layout.get(id)).is_some_and(|node| node.disabled) {
             return;
         }
@@ -37,9 +56,6 @@ impl<M: Clone> Ui<M> {
         self.focus = id;
         self.steady();
         self.reading_on = false;
-        if let Some(id) = id {
-            self.scroll_into_view(id);
-        }
     }
 
     pub fn focus_key(&mut self, key: &str) -> bool {

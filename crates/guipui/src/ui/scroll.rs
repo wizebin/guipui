@@ -1,3 +1,5 @@
+use std::iter::successors;
+
 use crate::event::{Direction, Response, ScrollEvent};
 use crate::geometry::{Axis, Point, Rect};
 use crate::id::NodeId;
@@ -262,6 +264,14 @@ impl<M: Clone> Ui<M> {
         true
     }
 
+    pub(super) fn fits_in_view(&self, id: NodeId) -> bool {
+        let Some(node) = self.layout.get(id) else { return true };
+        let holders = successors(node.parent, |at| self.layout.nodes[*at].parent);
+        holders
+            .flat_map(|at| self.layout.nodes[at].tracks())
+            .all(|info| info.axis.main(node.rect.size()) <= info.axis.main(info.viewport.size()))
+    }
+
     pub fn scroll_into_view(&mut self, id: NodeId) {
         self.reveal(id, |ui, index| ui.layout.nodes[index].rect);
     }
@@ -322,7 +332,9 @@ fn reveal_shift(axis: Axis, viewport: &Rect, rect: &Rect) -> f32 {
     let (start, end) = (axis.start(viewport), axis.end(viewport));
     let (node_start, node_end) = (axis.start(rect), axis.end(rect));
     let margin = FOCUS_MARGIN.min(((end - start) - (node_end - node_start)).max(0.0) * 0.5);
-    if node_start < start + margin {
+    if node_start <= start && node_end >= end {
+        0.0
+    } else if node_start < start + margin {
         node_start - start - margin
     } else if node_end > end - margin {
         (node_end - end + margin).min(node_start - start - margin)

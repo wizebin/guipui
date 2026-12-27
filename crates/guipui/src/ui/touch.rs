@@ -128,7 +128,7 @@ impl<M: Clone> Ui<M> {
         if let Content::Input(content) = &self.layout.nodes[index].content {
             let content = content.clone();
             let under = self.index_under(index, &content, position);
-            self.set_focus(Some(id));
+            self.focus_pressed(id);
             let whole = content.text.text.len();
             let word = if content.masked { (0, whole) } else { word_round(&content.text.text, under) };
             let (start, end) = if content.is_empty() { (0, 0) } else { word };

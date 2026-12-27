@@ -1055,7 +1055,7 @@ impl<M: Clone> Ui<M> {
         let (under, leans) = self.side_under(index, &content, position);
         // This may scroll the field into view, and then neither the place pressed nor the index means what it did.
         if !adding {
-            self.set_focus(Some(id));
+            self.focus_pressed(id);
         }
         let (_, anchor) = self.ends(id, text);
         let picked = Self::word_or_all(text, under, count);
