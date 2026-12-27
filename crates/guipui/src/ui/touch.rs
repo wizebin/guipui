@@ -4,7 +4,7 @@ use crate::geometry::{Point, Rect};
 use crate::paint::display::DrawCommand;
 use crate::paint::{Border, Color, Corners, Sides};
 use crate::style::TextAlign;
-use crate::ui::edit::word_round;
+use crate::ui::edit::{Marked, word_round};
 use crate::ui::layout::Content;
 use crate::ui::{Press, Ui};
 
@@ -15,12 +15,20 @@ const LENS: (f32, f32) = (132.0, 44.0);
 const LENS_ABOVE: f32 = 26.0;
 const MAGNIFIED: f32 = 1.6;
 
+struct Handle {
+    index: usize,
+    knob: Point,
+    stem: Rect,
+    first: bool,
+}
+
 impl<M: Clone> Ui<M> {
     pub(super) fn is_text(&self, index: usize) -> bool {
         self.layout.nodes[index].has_text_menu()
     }
 
-    fn selected_ends(&self) -> Option<(usize, Rect, Rect)> {
+    /// Where what's selected begins and ends, and which each is in.
+    fn selected_ends(&self) -> Option<[Option<(usize, Rect)>; 2]> {
         let several = self.marked.as_ref().is_some_and(|marked| !marked.others.is_empty());
         let (index, boxes, origin) = match self.editing() {
             Some(editing) if !editing.carets.is_empty() => return None,
@@ -33,38 +41,40 @@ impl<M: Clone> Ui<M> {
                 let centred = if content.multiline { 0.0 } else { ((inner.height - content.text.size) * 0.5).max(0.0) };
                 (index, editing.selection, Point::new(inner.x, inner.y + centred) - editing.scroll)
             }
+            None if self.is_together() => return self.ends_together(),
             None => {
-                let (id, boxes) = self.marking()?;
-                let index = self.layout.index.get(&id).copied()?;
+                let index = self.layout.index.get(&self.marked.as_ref()?.id()).copied()?;
                 let rect = self.layout.nodes[index].rect;
-                (index, boxes, Point::new(rect.x, rect.y))
+                (index, self.marking(index), Point::new(rect.x, rect.y))
             }
         };
         let (first, last) = (boxes.first()?.translate(origin), boxes.last()?.translate(origin));
-        Some((index, first, last))
+        Some([
+            Some((index, Rect { width: 0.0, ..first })),
+            Some((index, Rect::new(last.right(), last.y, 0.0, last.height))),
+        ])
     }
 
-    fn handles(&self) -> Option<(usize, [Point; 2], [Rect; 2])> {
-        let (index, first, last) = self.selected_ends().filter(|_| self.by_finger)?;
-        let knobs = [Point::new(first.x, first.y - KNOB * 0.5), Point::new(last.right(), last.bottom() + KNOB * 0.5)];
-        Some((
-            index,
-            knobs,
-            [Rect::new(first.x, first.y, 0.0, first.height), Rect::new(last.right(), last.y, 0.0, last.height)],
-        ))
+    fn handles(&self) -> Vec<Handle> {
+        let Some([first, last]) = self.selected_ends().filter(|_| self.by_finger) else { return Vec::new() };
+        let above = |(index, stem): (usize, Rect)| (index, Point::new(stem.x, stem.y - KNOB * 0.5), stem, true);
+        let below = |(index, stem): (usize, Rect)| (index, Point::new(stem.x, stem.bottom() + KNOB * 0.5), stem, false);
+        let made = first.map(above).into_iter().chain(last.map(below));
+        made.map(|(index, knob, stem, first)| Handle { index, knob, stem, first }).collect()
     }
 
     pub(super) fn grab_handle(&mut self, position: Point) -> Option<usize> {
-        let (index, knobs, _) = self.handles()?;
-        let away = knobs.map(|knob| (knob - position).length());
-        let first = away[0] < away[1];
-        if away[0].min(away[1]) > REACH {
-            return None;
-        }
+        let away = |handle: &Handle| (handle.knob - position).length();
+        let handles = self.handles().into_iter().filter(|handle| away(handle) <= REACH);
+        let Handle { index, first, .. } = handles.min_by(|one, other| away(one).total_cmp(&away(other)))?;
         let id = self.layout.nodes[index].id;
         self.close_text_menu();
         let index = self.layout.index.get(&id).copied()?;
         self.picked = None;
+        if self.is_together() {
+            self.hold_end(first);
+            return Some(index);
+        }
         if let Some(marked) = self.marked.as_ref().filter(|marked| marked.id() == id) {
             let (start, end) = marked.ends();
             let (anchor, caret) = if first { (end, start) } else { (start, end) };
@@ -95,8 +105,9 @@ impl<M: Clone> Ui<M> {
             }
             self.edit_press(index, position);
         } else {
-            let inside = self.marked.as_ref().filter(|marked| marked.id() == id).is_some_and(|marked| {
-                let (start, end) = marked.ends();
+            let own = self.marked.as_ref().filter(|marked| marked.together.is_none() && marked.id() == id);
+            let ends = own.map(|marked| marked.ends()).or_else(|| self.span_together(index));
+            let inside = ends.is_some_and(|(start, end)| {
                 let under = self.text_view(index).map(|view| self.mark_under(index, &view, position));
                 start < end && under.is_some_and(|under| (start..=end).contains(&under))
             });
@@ -138,45 +149,41 @@ impl<M: Clone> Ui<M> {
             let under = self.mark_under(index, &view, position);
             let (start, end) = word_round(&view.shown.text, under);
             self.picked = Some((start, end));
-            self.mark(id, start, end);
+            if !self.mark_in_group(id, start, end, true) {
+                self.mark(id, start, end);
+            }
         }
     }
 
     pub(super) fn release_text(&mut self, index: usize) {
-        let above = self
-            .selected_ends()
-            .map(|(_, first, last)| Point::new(first.x, last.bottom().max(first.bottom()) + KNOB * 1.5));
+        let above = self.selected_ends().and_then(|[first, last]| {
+            let ((_, first), (_, last)) = (first.or(last)?, last.or(first)?);
+            Some(Point::new(first.x, last.bottom().max(first.bottom()) + KNOB * 1.5))
+        });
         self.open_text_menu_keeping(index, above);
     }
 
     fn holding(&self) -> Option<(PointerId, Point, usize)> {
         let press = self.presses.iter().find(|press| press.selecting && !press.kind.is_precise())?;
-        let index = self.layout.index.get(&press.target?).copied()?;
+        let marked = self.marked.as_ref().filter(|_| self.drags_together(press)).map(Marked::id);
+        let index = self.layout.index.get(&marked.or(press.target)?).copied()?;
         Some((press.pointer, press.last, index))
     }
 
     pub(super) fn touch_marks(&self) -> Vec<DrawCommand> {
         let mut commands = Vec::new();
-        if let Some((index, knobs, stems)) = self.handles() {
+        for Handle { index, knob, stem, .. } in self.handles() {
             let node = &self.layout.nodes[index];
             let clip = node.clip;
-            if clip.is_empty() {
-                return commands;
+            if clip.is_empty() || !clip.contains(Point::new(stem.x.clamp(clip.x, clip.right() - 0.5), stem.center().y))
+            {
+                continue;
             }
             let fill = node.paint.selection.map_or(HANDLE, |marked| marked.with_alpha(1.0));
-            for (knob, stem) in knobs.into_iter().zip(stems) {
-                if !clip.contains(Point::new(stem.x.clamp(clip.x, clip.right() - 0.5), stem.center().y)) {
-                    continue;
-                }
-                let plain = |rect: Rect, radius: f32| DrawCommand::Rect {
-                    rect,
-                    fill,
-                    radius: Corners::all(radius),
-                    border: None,
-                };
-                commands.push(plain(Rect::new(stem.x - 1.0, stem.y, 2.0, stem.height), 0.0));
-                commands.push(plain(Rect::new(knob.x - KNOB * 0.5, knob.y - KNOB * 0.5, KNOB, KNOB), KNOB * 0.5));
-            }
+            let plain =
+                |rect: Rect, radius: f32| DrawCommand::Rect { rect, fill, radius: Corners::all(radius), border: None };
+            commands.push(plain(Rect::new(stem.x - 1.0, stem.y, 2.0, stem.height), 0.0));
+            commands.push(plain(Rect::new(knob.x - KNOB * 0.5, knob.y - KNOB * 0.5, KNOB, KNOB), KNOB * 0.5));
         }
         commands.extend(self.lens());
         commands

@@ -23,6 +23,7 @@ use crate::text::rich::{HOLE, Restyle, RichText, TextStyle};
 use crate::ui::Ui;
 use crate::ui::code::{closing, first_letter, new_line, unspaced_part};
 use crate::ui::cursors::{Part, Span, Work, joined};
+use crate::ui::group::Together;
 use crate::ui::layout::Content;
 use crate::ui::tree::CARET_ROOM;
 
@@ -309,9 +310,14 @@ pub(super) struct Marked {
     anchor: usize,
     caret: usize,
     pub(super) others: Vec<Span>,
+    pub(super) together: Option<Box<Together>>,
 }
 
 impl Marked {
+    pub(super) fn new(id: NodeId, anchor: usize, caret: usize) -> Marked {
+        Marked { id, anchor, caret, others: Vec::new(), together: None }
+    }
+
     pub(super) fn id(&self) -> NodeId {
         self.id
     }
@@ -350,7 +356,7 @@ pub(super) fn cleaned(text: &str, content: &InputContent) -> String {
     lines.chars().map(|letter| if keeps(letter, content.multiline) { letter } else { ' ' }).collect()
 }
 
-fn settle(text: &str, index: usize) -> usize {
+pub(super) fn settle(text: &str, index: usize) -> usize {
     (0..=index.min(text.len())).rev().find(|at| text.is_char_boundary(*at)).unwrap_or(0)
 }
 
@@ -1046,10 +1052,7 @@ impl<M: Clone> Ui<M> {
         }
         let content = content.clone();
         let id = self.layout.nodes[index].id;
-        let (last, at, count) = self.clicks;
-        let again = self.now - last < self.click_seconds() && (position - at).length() < CLICK_DISTANCE;
-        let count = if again { count + 1 } else { 1 };
-        self.clicks = (self.now, position, count);
+        let count = self.count_click(position);
         let adding = self.adds_cursor(index, &content);
         let text = &content.text.text;
         let (under, leans) = self.side_under(index, &content, position);
@@ -1122,13 +1125,21 @@ impl<M: Clone> Ui<M> {
         view.nearest(view.line_at(local.y - node.rect.y), local.x - node.rect.x).0
     }
 
-    pub(super) fn mark_press(&mut self, index: usize, position: Point) -> bool {
-        let Some(view) = self.text_view(index) else { return false };
-        let id = self.layout.nodes[index].id;
+    pub(super) fn count_click(&mut self, position: Point) -> u32 {
         let (last, at, count) = self.clicks;
         let again = self.now - last < self.click_seconds() && (position - at).length() < CLICK_DISTANCE;
         let count = if again { count + 1 } else { 1 };
         self.clicks = (self.now, position, count);
+        count
+    }
+
+    pub(super) fn mark_press(&mut self, index: usize, position: Point) -> bool {
+        if self.press_together(index, position) {
+            return true;
+        }
+        let Some(view) = self.text_view(index) else { return false };
+        let id = self.layout.nodes[index].id;
+        let count = self.count_click(position);
         let under = self.mark_under(index, &view, position);
         let span = if count == 1 { Span::at(under) } else { Self::word_or_all(&view.shown.text, under, count) };
         self.picked = (count > 1).then_some((span.anchor, span.caret));
@@ -1136,7 +1147,7 @@ impl<M: Clone> Ui<M> {
         let before = same.map(|marked| marked.spans()).unwrap_or_default();
         // The second press of two replaces what the first one added.
         let others = before.into_iter().skip(usize::from(count > 1));
-        let mut marked = Marked { id, anchor: span.anchor, caret: span.caret, others: Vec::new() };
+        let mut marked = Marked::new(id, span.anchor, span.caret);
         marked.place([span].into_iter().chain(others).collect());
         self.whole_words = false;
         self.marked = Some(marked);
@@ -1162,20 +1173,31 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn mark(&mut self, id: NodeId, anchor: usize, caret: usize) {
+        if self.mark_in_group(id, anchor, caret, false) {
+            return;
+        }
         self.whole_words = false;
-        self.marked = Some(Marked { id, anchor, caret, others: Vec::new() });
+        self.marked = Some(Marked::new(id, anchor, caret));
         self.undrawn = true;
     }
 
-    pub(super) fn marking(&self) -> Option<(NodeId, Vec<Rect>)> {
-        let marked = self.marked.as_ref()?;
-        let index = self.layout.index.get(&marked.id).copied()?;
-        let view = self.text_view(index)?;
-        Some((marked.id, marked.spans().iter().flat_map(|span| view.spans(span.start(), span.end())).collect()))
+    /// Where a text is selected.
+    pub(super) fn marking(&self, index: usize) -> Vec<Rect> {
+        let Some(marked) = &self.marked else { return Vec::new() };
+        let spans = match self.span_together(index) {
+            Some((start, end)) => vec![Span::new(start, end)],
+            None if marked.together.is_none() && marked.id == self.layout.nodes[index].id => marked.spans(),
+            None => return Vec::new(),
+        };
+        let Some(view) = self.text_view(index) else { return Vec::new() };
+        spans.iter().flat_map(|span| view.spans(span.start(), span.end())).collect()
     }
 
     pub fn marked_text(&mut self) -> Option<String> {
         self.refresh();
+        if self.is_together() {
+            return self.text_together();
+        }
         let marked = self.marked.as_ref()?;
         let node = self.layout.get(marked.id)?;
         let text = node.text()?;
@@ -1189,7 +1211,22 @@ impl<M: Clone> Ui<M> {
         self.marked.as_ref()?;
         let copies =
             |command| matches!(command, TextCommand::Copy | TextCommand::SelectNext | TextCommand::SelectMatches);
-        let command = self.own_command(pressed, copies)?;
+        let group = self.is_together();
+        let command = self.own_command(pressed, |command| {
+            copies(command) || (group && command == TextCommand::SelectAll && self.focused_input().is_none())
+        })?;
+        if group {
+            match command {
+                TextCommand::Copy if self.has_marked() && !self.keeps_from(command) => {
+                    let text = self.marked_text()?;
+                    self.platform.write_clipboard(&text);
+                }
+                TextCommand::SelectAll => self.mark_all_together(),
+                _ => return None,
+            }
+            self.did = Some(command.name().into());
+            return Some(Response::consumed());
+        }
         let text = self.marked_text()?;
         let takes = !text.is_empty() || self.focused_input().is_none();
         if takes && self.keeps_from(command) {

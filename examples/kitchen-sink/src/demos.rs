@@ -170,6 +170,10 @@ pub mod scrolling {
     pub mod builders;
     pub mod rsx;
 }
+pub mod selecting {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod selects {
     pub mod builders;
     pub mod rsx;

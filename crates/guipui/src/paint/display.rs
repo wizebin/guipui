@@ -99,7 +99,7 @@ pub struct Interaction<'a> {
     pub age: &'a dyn Fn(NodeId) -> f32,
     pub time: f32,
     pub easing: &'a dyn Fn(NodeId) -> Option<Paint>,
-    pub marked: Option<&'a (NodeId, Vec<Rect>)>,
+    pub marked: &'a dyn Fn(usize) -> Vec<Rect>,
     pub under: &'a dyn Fn(usize) -> Vec<(Rect, Color)>,
     /// How much room a field gives its text to lie in, which is no end of it for one that scrolls sideways.
     pub wide: &'a dyn Fn(usize) -> f32,
@@ -478,9 +478,7 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
                             border: None,
                         });
                     }
-                    for selected in
-                        interaction.marked.filter(|(id, _)| *id == node.id).iter().flat_map(|(_, boxes)| boxes)
-                    {
+                    for selected in (interaction.marked)(index) {
                         commands.push(DrawCommand::Rect {
                             rect: selected.translate(corner),
                             fill: selection_fill(&paint, node.ink),

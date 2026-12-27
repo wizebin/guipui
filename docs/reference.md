@@ -169,7 +169,12 @@ A right click opens a menu to copy, paste and so on, and `ui.set_text_menu` chan
 picks a word, with a magnifier and handles.
 
 Ordinary text marked `.selectable()` can be selected by dragging, a word by a double click and all of it by a
-triple, and copied with Control or Command and C.
+triple, and copied with Control or Command and C. `.selection_group()` on what holds several, such as a chat, a log or a
+table, has them selected as one: a drag goes from one to the next and scrolls on past the edge, Shift and a press extends
+it, and Control or Command and A takes them all. They're copied in order, with a tab between what's side by side and a new
+line between the rest. Text that isn't `.selectable()`, such as line numbers, is left out. Rows of a `list` or `grid` that
+haven't been built are built to be copied, and dropped again.
+
 `.placeholder(..)` shows while it's empty and `.password()` shows dots and keeps the text off the clipboard. Text
 longer than the box scrolls to keep the caret in view. `ui.text_input_area()` says where typing is happening, for
 raising an on-screen keyboard, and `ui.cursor()` what the pointer should look like (an element's `.cursor(..)`, or a

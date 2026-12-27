@@ -1,4 +1,5 @@
 mod compare;
+pub(crate) mod gather;
 mod measure;
 mod place;
 mod sizing;

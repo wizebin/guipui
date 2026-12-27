@@ -291,6 +291,12 @@ pub const GROUPS: &[Group] = &[
                 "list performance many rows"
             ),
             entry!(
+                selecting,
+                "Selecting a log",
+                "Text selected and copied across rows, whether or not they've been built.",
+                "select copy text chat console group rows"
+            ),
+            entry!(
                 reorder from reorder,
                 "Drag to reorder",
                 "Drag a row by its handle, or pick it up with Enter.",

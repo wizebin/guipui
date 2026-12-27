@@ -7,6 +7,7 @@ pub mod driver;
 pub mod edit;
 mod entry;
 mod focus;
+mod group;
 mod held;
 mod inspect;
 mod keys;
@@ -550,6 +551,7 @@ impl<M: Clone> Ui<M> {
                     .last = now;
             }
         }
+        self.follow_together();
         if let Some(id) = self.unseen.take() {
             self.scroll_into_view(id);
         }
@@ -786,6 +788,7 @@ impl<M: Clone> Ui<M> {
             }
         }
         self.hold_text();
+        self.pull_together(seconds);
         let dragged: Vec<Track> = self.presses.iter().filter_map(|press| press.dragging).collect();
         let moving: Vec<(Track, f32)> = self
             .scrolls
@@ -925,6 +928,7 @@ impl<M: Clone> Ui<M> {
             holding || hint_due || self.bars_changing() || self.fades.values().any(|fade| fade.under_way(self.now));
         let playing = self.tree.components.states.animating();
         coasting
+            || self.pulled().is_some_and(|(_, pulled)| !pulled.is_empty())
             || shading
             || moving
             || easing

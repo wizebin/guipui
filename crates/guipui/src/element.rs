@@ -422,6 +422,7 @@ pub struct Element<M> {
     pub(crate) selectable: bool,
     pub(crate) bare: bool,
     pub(crate) culls: bool,
+    pub(crate) selection_group: bool,
     pub(crate) transition: Option<f32>,
     pub(crate) focus_scope: bool,
     pub(crate) autofocus: bool,
@@ -581,6 +582,7 @@ impl<M> Element<M> {
             selectable: false,
             bare: false,
             culls: false,
+            selection_group: false,
             transition: None,
             focus_scope: false,
             autofocus: false,
@@ -666,7 +668,7 @@ impl<M> Element<M> {
         self.style == Style::default()
             && self.provides.is_empty()
             && !(self.focusable || self.blocks_pointer || self.clips || self.selectable || self.bare)
-            && !(self.culls || self.focus_scope || self.autofocus)
+            && !(self.culls || self.selection_group || self.focus_scope || self.autofocus)
             && self.states.is_none()
             && self.handlers.is_none()
             && self.motion.is_none()
@@ -726,6 +728,7 @@ impl<M> Element<M> {
             selectable: outer.selectable || self.selectable,
             bare: outer.bare || self.bare,
             culls: outer.culls || self.culls,
+            selection_group: outer.selection_group || self.selection_group,
             transition: outer.transition.or(self.transition),
             focus_scope: outer.focus_scope || self.focus_scope,
             autofocus: outer.autofocus || self.autofocus,
@@ -1311,6 +1314,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Has the `selectable` texts in this selected and copied as one, as in a chat, a log or a table. What's side by side is
+    /// copied with a tab between, and the rest with a new line. Rows of a list that haven't been built are for copying.
+    pub fn selection_group(mut self) -> Self {
+        self.selection_group = true;
+        self
+    }
+
     /// Leaves children far outside the view out of layout until they're scrolled near. They keep their state.
     pub fn cull(mut self) -> Self {
         self.culls = true;
@@ -1794,6 +1804,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             selectable: self.selectable,
             bare: self.bare,
             culls: self.culls,
+            selection_group: self.selection_group,
             transition: self.transition,
             focus_scope: self.focus_scope,
             autofocus: self.autofocus,

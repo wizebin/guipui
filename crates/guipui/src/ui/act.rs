@@ -140,7 +140,9 @@ impl<M: Clone> Ui<M> {
             return taken.is_some() && !(selects && content.masked);
         }
         match self.own_command(pressed, |command| !command.only_for_code()) {
-            Some(TextCommand::Copy) => self.marked_text().is_some_and(|text| !text.is_empty()),
+            Some(TextCommand::Copy) => self.has_marked(),
+            Some(TextCommand::SelectAll) => self.is_together(),
+            Some(TextCommand::SelectNext | TextCommand::SelectMatches) if self.is_together() => false,
             Some(TextCommand::SelectNext | TextCommand::SelectMatches) => self.marked.is_some(),
             _ => false,
         }

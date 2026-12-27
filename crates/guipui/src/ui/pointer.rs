@@ -403,6 +403,11 @@ impl<M: Clone> Ui<M> {
         if press.swiping.is_some() {
             return self.follow_swipe(press_index, SwipePhase::Moved, position);
         }
+        if self.drags_together(press) {
+            self.presses[press_index].last = position;
+            self.drag_together(position);
+            return Response::consumed();
+        }
         let Some(target) = press.target.and_then(|id| self.layout.index.get(&id).copied()) else {
             return Response::ignored();
         };

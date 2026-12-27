@@ -6,6 +6,7 @@ use crate::style::Float;
 use crate::text::commands::TextCommand;
 use crate::text::menu::{TextMenu, TextMenuItem, text_menu};
 use crate::ui::cursors::Span;
+use crate::ui::edit::Marked;
 use crate::ui::edit::{Edit, word_round};
 use crate::ui::layout::Content;
 use crate::ui::{MenuLook, Ui};
@@ -108,7 +109,8 @@ impl<M: Clone> Ui<M> {
 
     fn point_at_text(&mut self, index: usize, position: Option<Point>) {
         let (Some(view), id) = (self.text_view(index), self.layout.nodes[index].id) else { return };
-        let marked = self.marked.as_ref().filter(|marked| marked.id() == id).map(|marked| marked.ends());
+        let marked = self.marked.as_ref().filter(|marked| marked.together.is_none() && marked.id() == id);
+        let marked = marked.map(Marked::ends).or_else(|| self.span_together(index));
         let under = position.map(|position| self.mark_under(index, &view, position));
         let kept =
             marked.is_some_and(|(start, end)| start < end && under.is_none_or(|under| (start..=end).contains(&under)));
@@ -122,7 +124,7 @@ impl<M: Clone> Ui<M> {
     fn text_menu_items(&self, target: NodeId) -> Vec<TextMenuItem> {
         let item = |command, enabled, apart| TextMenuItem { command, enabled, apart };
         let Some((index, content)) = self.menu_input() else {
-            let selected = self.marked.as_ref().is_some_and(|marked| marked.ends().0 < marked.ends().1);
+            let selected = self.has_marked();
             return vec![item(TextCommand::Copy, selected, false), item(TextCommand::SelectAll, true, false)];
         };
         let copies = !content.masked && !self.picked_text(&self.sites(index, &content)).is_empty();
@@ -177,6 +179,10 @@ impl<M: Clone> Ui<M> {
                 }
             }
             TextCommand::SelectAll => {
+                let target = self.layout.index.get(&opened.target).copied();
+                if target.is_some_and(|index| self.mark_group(index)) {
+                    return;
+                }
                 let length = self.layout.get(opened.target).and_then(|node| Some(node.text()?.len()));
                 self.mark(opened.target, 0, length.unwrap_or(0));
             }

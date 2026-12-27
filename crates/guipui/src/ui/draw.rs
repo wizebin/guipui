@@ -87,7 +87,7 @@ impl<M: Clone> Ui<M> {
             age: &age,
             time: now as f32,
             easing: &|id| self.fades.get(&id).map(|fade| fade.at(now)),
-            marked: self.marking().as_ref(),
+            marked: &|index| self.marking(index),
             under: &|index| self.under_text(index),
             wide: &|index| self.wide(index),
             editing: self.all_editing(),

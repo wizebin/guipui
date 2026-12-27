@@ -12,7 +12,7 @@ impl<M: Clone> Tree<M> {
         let bounds = Rect::new(0.0, 0.0, screen.width, screen.height);
         let mut taken = Taken { offsets, snap, nodes: Vec::with_capacity(self.index.len()), floats: Vec::new() };
         if let Some(root) = self.root {
-            self.emit(root, None, None, Point::ZERO, [bounds; 2], &mut taken);
+            self.emit(root, None, None, 0, Point::ZERO, [bounds; 2], &mut taken);
         }
         self.emit_floats(bounds, &mut taken);
         if let Some(over) = self.over {
@@ -34,12 +34,12 @@ impl<M: Clone> Tree<M> {
             let Some(float) = node.style.float else { continue };
             let corner = float.place(&against, node.size, &bounds);
             let at = taken.nodes.len();
-            self.emit(index, parent, None, corner, [bounds; 2], taken);
+            self.emit(index, parent, None, 0, corner, [bounds; 2], taken);
             taken.nodes[at].floating = true;
         }
     }
 
-    fn cell_of(&self, index: usize, place: usize) -> Option<(usize, usize)> {
+    pub(super) fn cell_of(&self, index: usize, place: usize) -> Option<(usize, usize)> {
         let node = self.at(index);
         match &node.kind {
             Kind::List { .. } => {
@@ -52,11 +52,13 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "each is one thing about where it is")]
     fn emit(
         &self,
         index: usize,
         parent: Option<usize>,
         cell: Option<(usize, usize)>,
+        place: usize,
         origin: Point,
         [clip, within]: [Rect; 2],
         taken: &mut Taken<M>,
@@ -65,8 +67,8 @@ impl<M: Clone> Tree<M> {
         let corner = origin + node.offset;
         let rect = Rect::new(corner.x, corner.y, node.size.width, node.size.height);
         let rect = taken.snap.map_or(rect, |scale| snapped(rect, scale));
-        if let Some(place) = &node.props.place {
-            place.set(rect);
+        if let Some(told) = &node.props.place {
+            told.set(rect);
         }
         let track = |geometry: Geometry| {
             let Geometry { axis, viewport, edge, content } = geometry;
@@ -100,6 +102,7 @@ impl<M: Clone> Tree<M> {
                 _ => None,
             },
             cell,
+            place_among: cell.unwrap_or((place, 0)),
             pieces: node
                 .pieces
                 .iter()
@@ -153,7 +156,7 @@ impl<M: Clone> Tree<M> {
                 None => child_clips,
             };
             let cell = if builds { self.cell_of(index, place) } else { None };
-            self.emit(*child, Some(at), cell, origin, clips, taken);
+            self.emit(*child, Some(at), cell, place, origin, clips, taken);
         }
     }
 }

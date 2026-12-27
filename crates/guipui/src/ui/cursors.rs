@@ -368,7 +368,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn mark_matches(&mut self, all: bool) -> bool {
-        let Some(marked) = &self.marked else { return false };
+        let Some(marked) = self.marked.as_ref().filter(|marked| marked.together.is_none()) else { return false };
         let Some(text) = self.layout.get(marked.id()).and_then(|node| node.text()).map(str::to_owned) else {
             return false;
         };

@@ -86,6 +86,7 @@ pub struct Props<M> {
     pub selectable: bool,
     pub bare: bool,
     pub culls: bool,
+    pub selection_group: bool,
     pub transition: Option<f32>,
     pub focus_scope: bool,
     pub autofocus: bool,
@@ -115,6 +116,8 @@ pub struct Node<M> {
     pub dims: bool,
     pub extent: Option<(usize, usize)>,
     pub cell: Option<(usize, usize)>,
+    /// Which it is of what it's in, or its cell.
+    pub(crate) place_among: (usize, usize),
     /// The parts of `rect` it's in, one for each line, for something over text. Empty when it's all of it.
     pub pieces: Vec<Rect>,
     pub(crate) props: Arc<Props<M>>,
@@ -207,7 +210,24 @@ impl<M> Node<M> {
                 || !handlers.swipes.is_empty()
                 || handlers.hover.is_some()
         });
-        handles || self.focusable || self.blocks_pointer || self.selectable || self.scroll.is_some()
+        handles
+            || self.focusable
+            || self.blocks_pointer
+            || self.selectable
+            || self.selection_group
+            || self.scroll.is_some()
+    }
+
+    /// Whether pressing it does something of its own.
+    pub(crate) fn takes_press(&self) -> bool {
+        let heard = self.handlers.as_ref().is_some_and(|handlers| {
+            handlers.press.is_some()
+                || handlers.pointer.is_some()
+                || handlers.double.is_some()
+                || handlers.carry.is_some()
+                || !handlers.swipes.is_empty()
+        });
+        heard || self.focusable || matches!(self.content, Content::Input(_))
     }
 }
 
