@@ -273,6 +273,22 @@ list(found.len(), ROW, move |place| person(found[place], &people[found[place]]))
 
 `people` is an `Arc`, so giving it to the closure copies nothing. `ui.scroll_to_row("people", place)` brings one into view.
 
+**Text to copy from several places.** Labels aren't selectable until they're marked so, and `.selection_group()` on what holds
+them has a chat, a log or a table selected and copied as one:
+
+```rust
+let line = |place: usize| {
+    row()
+        .child(text(format!("{place}")).width(40))
+        .child(text(times[place].clone()).selectable())
+        .child(text(lines[place].clone()).selectable())
+};
+list(lines.len(), 22, line).key("log").expand(1).selection_group()
+```
+
+The line numbers are left out of it, as they aren't `.selectable()`. What's side by side is copied with a tab between, so a
+table goes into a spreadsheet as one, and rows that are scrolled out of sight are copied too.
+
 **A dialog that checks.** What's being typed is a `Draft` in the application, and the dialog shows while there is one.
 Each field is a `form_row`, which has its name over it and what's wrong under it:
 
