@@ -268,6 +268,8 @@ pub struct Ui<M> {
     fades: HashMap<NodeId, Fade>,
     scopes: Vec<(NodeId, Option<NodeId>)>,
     autofocused: Vec<NodeId>,
+    /// What took the focus as something opened, and may have to be scrolled to.
+    unseen: Option<NodeId>,
     bar: Option<Track>,
     clicks: (f64, Point, u32),
     counted: Presses,
@@ -339,6 +341,7 @@ impl<M: Clone> Ui<M> {
             fades: HashMap::new(),
             scopes: Vec::new(),
             autofocused: Vec::new(),
+            unseen: None,
             bar: None,
             clicks: (f64::NEG_INFINITY, Point::ZERO, 0),
             counted: Presses { button: PointerButton::Main, at: f64::NEG_INFINITY, position: Point::ZERO, count: 0 },
@@ -544,6 +547,9 @@ impl<M: Clone> Ui<M> {
                     })
                     .last = now;
             }
+        }
+        if let Some(id) = self.unseen.take() {
+            self.scroll_into_view(id);
         }
     }
 

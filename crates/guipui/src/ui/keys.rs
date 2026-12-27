@@ -2,7 +2,7 @@ use crate::command::{Command as Offer, Value};
 use crate::event::{Key, Modifiers, Response, Shortcut};
 use crate::geometry::Axis;
 use crate::keymap::Keymap;
-use crate::text::commands::SeenKey;
+use crate::text::commands::{SeenKey, TextCommand};
 use crate::ui::layout::{Node, ScrollInfo};
 use crate::ui::{Bound, Ui};
 
@@ -106,7 +106,26 @@ impl<M: Clone> Ui<M> {
         self.press_bound(Shortcut { key, modifiers: self.modifiers })
     }
 
+    fn paste_into_own(&mut self, pressed: &Shortcut) -> Option<Response<M>> {
+        let paste = TextCommand::Paste;
+        let keys = self.keymap.all(paste.name()).unwrap_or(paste.shortcuts());
+        if !keys.contains(pressed) {
+            return None;
+        }
+        let nodes = self.chain(self.focus).into_iter().filter_map(|id| self.layout.get(id));
+        let told = nodes.filter(|node| !node.disabled).find_map(|node| node.handlers.as_ref()?.paste.clone())?;
+        if self.keeps_from(paste) {
+            return Some(Response::ignored());
+        }
+        self.did = Some(paste.name().into());
+        let pasted = self.platform.read_clipboard();
+        Some(pasted.map_or_else(Response::consumed, |text| self.answer(told(&text))))
+    }
+
     fn press_bound(&mut self, pressed: Shortcut) -> Response<M> {
+        if let Some(response) = self.paste_into_own(&pressed) {
+            return response;
+        }
         let key = pressed.key;
         for id in self.chain(self.focus) {
             let node = self.layout.get(id).filter(|node| !node.disabled);

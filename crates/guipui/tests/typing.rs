@@ -273,3 +273,17 @@ fn a_password_gives_away_neither_its_length_nor_its_letters() {
     assert_eq!(width("a"), width("correct horse battery staple"));
     assert!(!format!("{:?}", ui(secret("hunter2")).layout().nodes[1].content).contains("hunter2"));
 }
+
+#[test]
+fn an_element_of_your_own_hears_what_is_pasted() {
+    let own = || column().key("own").size(50, 50).focusable(true).on_paste(|text: &str| Msg::Text(text.to_owned()));
+    let mut ui = Ui::new(ROOM, column().child(own()));
+    let mut clipboard = MemoryClipboard::default();
+    clipboard.write_clipboard("two words");
+    ui.set_platform(clipboard);
+    assert_eq!(ui.press_shortcut(&Shortcut::main(Key::Character('v'))).messages, []);
+    ui.focus_key("own");
+    assert_eq!(ui.press_shortcut(&Shortcut::main(Key::Character('v'))).messages, [Msg::Text("two words".to_owned())]);
+    let (response, wanted) = ui.without_clipboard(|ui| ui.press_shortcut(&Shortcut::main(Key::Character('v'))));
+    assert!(response.messages.is_empty() && wanted);
+}

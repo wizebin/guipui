@@ -104,7 +104,9 @@ impl<M: Clone> Ui<M> {
             }
             self.scopes.push((id, self.focus));
             let order = self.focus_order();
-            let first = order.iter().find(|index| self.layout.nodes[**index].autofocus).or(order.first());
+            let asking = order.iter().find(|index| self.layout.nodes[**index].autofocus);
+            self.unseen = asking.map(|index| self.layout.nodes[*index].id);
+            let first = asking.or(order.first());
             self.focus = first.map(|index| self.layout.nodes[*index].id);
         }
         self.focus_arrivals();

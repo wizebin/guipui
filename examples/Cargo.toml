@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["animator", "contacts", "disk-space", "home", "kitchen-sink", "screenshot", "svg-editor"]
+members = ["animator", "byte-explorer", "contacts", "disk-space", "home", "kitchen-sink", "screenshot", "svg-editor"]
 
 [workspace.package]
 edition = "2024"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 guipui = { path = "../crates/guipui" }
+guipui-host = { path = "../crates/guipui-host" }
 guipui-model = { path = "../crates/guipui-model" }
 guipui-macros = { path = "../crates/guipui-macros" }
 guipui-widgets = { path = "../crates/guipui-widgets" }

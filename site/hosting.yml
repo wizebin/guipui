@@ -89,7 +89,7 @@ Resources:
         Runtime: cloudfront-js-2.0
       FunctionCode: !Sub |
         const domain = '${Domain}';
-        const examples = ['animator', 'contacts', 'disk-space', 'kitchen-sink', 'screenshot', 'svg-editor'];
+        const examples = ['animator', 'byte-explorer', 'disk-space', 'kitchen-sink', 'screenshot', 'svg-editor'];
         const folders = { '': '/home' };
         examples.forEach(name => { folders[name.replace('-', '')] = '/examples/' + name; });
 

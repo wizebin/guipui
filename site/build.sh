@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 site=examples/target/site
 front=$site/home
 source=https://github.com/wizebin/guipui
-examples="animator contacts disk-space kitchen-sink screenshot svg-editor"
+examples="animator byte-explorer disk-space kitchen-sink screenshot svg-editor"
 
 for app in home $examples; do
     scripts/build-web.sh "$app"
@@ -34,7 +34,7 @@ done > "$front/llms-full.txt"
 . scripts/remap.sh
 made=target/site-docs
 rm -rf "$made/doc"
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --target-dir "$made"
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps --target-dir "$made"
 cp -R "$made/doc" "$site/docs"
 rm -f "$site/docs/.lock"
 cat > "$site/docs/index.html" <<'HTML'

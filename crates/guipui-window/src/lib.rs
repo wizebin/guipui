@@ -68,6 +68,7 @@ pub struct Window {
     pub width: u32,
     pub height: u32,
     pub assets: Option<PathBuf>,
+    /// The whole interface is written in the first, unless it asks for another by name. `families` then goes unused.
     pub fonts: Vec<Vec<u8>>,
     pub system_fonts: bool,
     pub families: Vec<String>,

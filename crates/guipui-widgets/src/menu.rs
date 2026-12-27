@@ -142,7 +142,7 @@ fn filled<M>(holder: Element<M>, theme: &Theme, items: Vec<MenuItem<M>>) -> Elem
                 None => choice.disabled(true).disabled_look(|paint| paint).cursor(Cursor::Default),
             };
             let choice = if autofocus { choice.autofocus() } else { choice };
-            let choice = if chosen { choice.selected(true) } else { choice };
+            let choice = if chosen { choice.selected(true).background(theme.accent.with_alpha(0.12)) } else { choice };
             let choice = if confirm { choice.needs_confirmation() } else { choice };
             // What a private part is labelled can still be read. Its words can't, except by screen readers.
             let choice = if private { choice.private() } else { choice.label(label) };

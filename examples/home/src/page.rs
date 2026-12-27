@@ -45,7 +45,11 @@ const EXAMPLES: [Example; 6] = [
         host: "svgeditor",
     },
     Example { title: "Animator", about: "Onion skin simple animations.", host: "animator" },
-    Example { title: "Contacts", about: "Keep track of people.", host: "contacts" },
+    Example {
+        title: "Byte explorer",
+        about: "Open a file of any size, see its bytes in many formats, highlight and edit them.",
+        host: "byteexplorer",
+    },
     Example {
         title: "Disk space",
         about: "A tree view of what's taking up space on your hard drive.",

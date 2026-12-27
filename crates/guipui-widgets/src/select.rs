@@ -7,8 +7,10 @@ use guipui::platform::Cursor;
 use guipui::style::{Align, Float};
 
 use crate::icons::chevron;
-use crate::menu::{MenuItem, menu, popup};
+use crate::menu::{MenuItem, popup, tall_menu};
 use crate::theme::theme;
+
+const MOST_SHOWN: f32 = 10.5;
 
 pub struct SelectProps<M> {
     pub name: &'static str,
@@ -57,8 +59,12 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &SelectProps<M>)
         let choice = choice.key(format!("{name}-{place}"));
         if selected == Some(place) { choice.autofocus().chosen() } else { choice }
     });
+    // Half a line is cut off where there are more, and the longest still fits above or below in a low window.
+    let most = (theme.control - 4.0) * MOST_SHOWN;
+    let room = cx.screen().height * 0.5;
+    let tallest = if room > 0.0 { most.min(room) } else { most };
     let list = popup(
-        menu(&theme, choices.collect()).key(format!("{name}-menu")).min_width(width),
+        tall_menu(&theme, choices.collect(), tallest).key(format!("{name}-menu")).min_width(width),
         Float::below().gap(4),
         close.set(false),
     );

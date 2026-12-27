@@ -193,7 +193,8 @@ fn a_task_is_added_and_ticked_off() {
 }
 ```
 
-`crates/guipui/src/ui/driver.rs` lists everything a test can do. To look at a screen, have a test save a picture of it, which
+[`Ui`](https://guipui.com/docs/guipui/ui/struct.Ui.html) lists everything a test can do: what's marked `testing` needs that
+feature. To look at a screen, have a test save a picture of it, which
 needs no window either (`GUIPUI_SHOT=<png>` saves what a real window shows, once it has drawn for a moment). Add this to the tests and run `TODO_SHOT=shot.png cargo test it_draws`:
 
 ```rust
@@ -304,6 +305,16 @@ from there as the window would, so they wait for the threads and never sleep.
 | `#[component]`, `rsx!` | `guipui_macros` |
 | `run_app`, `App`, `Handle` | `guipui_window::app` |
 | `Window`, `run`, `Request` | `guipui_window` |
+
+Some things that are easy to trip over:
+
+- Text doesn't take its size from what it's in, though it does take its colour. Give each its `font_size`, as with
+  `theme.text_size` beside the ready-made controls.
+- What's pressed has the focus once the button is let go over it. For a press that begins a drag, call `ui.focus_key` as it
+  goes down.
+- `on_key` isn't told what's held along with a key. `ui.modifiers()` says.
+- A `list` is exact to about eight million pixels, which is 400,000 rows of 20. For more, keep the row at the top yourself and
+  draw what's in sight: `examples/byte-explorer/src/rows.rs` does, for files of any size.
 
 [The kitchen sink](../examples/kitchen-sink) has a "How do I..." table, and the code of everything it shows. There are
 applications of a single file too: `cargo run -p guipui-window --example counter`, and `clock`, which hears from another
@@ -818,6 +829,9 @@ Dialog::new().kind("Pictures", &["png", "jpg"]).open(waker, move |file| chosen.s
 Dialog::new().name("notes.txt").save(waker, contents, move |saved| told.send(Msg::Saved(saved.is_ok())));
 ```
 
+`Dialog` is in `guipui_window::dialog`. For what's too large to hold, `save_place` only asks where, and `open_folder` asks for a
+folder. A browser has neither.
+
 In a browser, opening shows the page's file picker and saving downloads. The `Files` demo in the kitchen sink does all of
 this.
 
@@ -849,18 +863,39 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 ## Build for the web
 
 The same application runs in a browser, on WebGPU or else WebGL. `scripts/build-web.sh` builds a sample app as a page, and
-shows what a build needs: `cargo build --target wasm32-unknown-unknown`, then `wasm-bindgen --target web`, and a page that
-starts it.
+shows what a build needs. By hand, for an application called `todo`:
+
+```sh
+cargo build --release --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --out-dir page target/wasm32-unknown-unknown/release/todo.wasm
+```
+
+and `page/index.html`, served by anything that serves files:
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo</title>
+<script type="module">
+import start from "./todo.js";
+start();
+</script>
+```
+
 
 - It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page.
-- A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `web::INTER` is there to give
-  along with yours. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
+- `wasm-bindgen` has to be exactly the version in your `Cargo.lock`: `cargo install wasm-bindgen-cli --version ...`.
+- A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `guipui_window::web::INTER` is there to give
+  along with yours, first if it's what the interface is written in. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
   give a font that has them, or they show as empty space.
 - `run` returns at once, and the application goes on running.
 - Use `web_time` in place of `std::time` for `Instant` and `SystemTime`, which panic in a browser. There are no threads, and
   files only as they're dropped or chosen.
 - A page is one window: it has no tray, no menus of the system's, and `App::windows` isn't called.
-- Copying needs `https` or `localhost`. Pasting text works with the browser's own Paste.
+- Copying needs `https` or `localhost`. Pasting text works with the browser's own Paste. `guipui_host::clipboard` isn't there:
+  use `component::copy` as an action to copy, and `on_paste` to hear what's pasted into an element of your own.
+- A browser keeps some shortcuts to itself, such as Ctrl or Cmd with L, N, T and W, so give those another as well.
 - Typing goes through an unseen text field of the page's, which is how a phone shows its keyboard and how letters are
   composed. `Window::page_typing` turns it off.
 

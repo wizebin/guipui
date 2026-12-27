@@ -127,7 +127,7 @@ impl fmt::Debug for InputContent {
 }
 
 /// What an element of your own has being typed in it, for the keyboard, an input method and a screen reader to know of.
-/// It hears what's typed with `on_text`, `on_key` and `on_compose`.
+/// It hears what's typed with `on_text`, `on_key` and `on_compose`, and what's pasted with `on_paste`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextEntry {
     pub text: Arc<str>,
@@ -263,6 +263,7 @@ pub struct Handlers<M> {
     pub(crate) rich: Option<Told<RichText, M>>,
     pub(crate) selected: Option<Told<Selected, M>>,
     pub(crate) compose: Option<Changed<M>>,
+    pub(crate) paste: Option<Changed<M>>,
     pub(crate) replaced: Option<Told<Replaced, M>>,
 }
 
@@ -340,6 +341,7 @@ impl<M: Clone> Handlers<M> {
             rich: self.rich.clone().or_else(|| inner.rich.clone()),
             selected: self.selected.clone().or_else(|| inner.selected.clone()),
             compose: self.compose.clone().or_else(|| inner.compose.clone()),
+            paste: self.paste.clone().or_else(|| inner.paste.clone()),
             replaced: self.replaced.clone().or_else(|| inner.replaced.clone()),
             buttons: self.buttons.iter().chain(&inner.buttons).cloned().collect(),
             swipes: self.swipes.iter().chain(&inner.swipes).cloned().collect(),
@@ -389,6 +391,7 @@ impl<M> Default for Handlers<M> {
             rich: None,
             selected: None,
             compose: None,
+            paste: None,
             replaced: None,
         }
     }
@@ -1114,6 +1117,15 @@ impl<M> Element<M> {
         self
     }
 
+    /// Told what's pasted while it has the focus. It's for an element of your own, as a field pastes by itself.
+    pub fn on_paste<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        paste: impl Fn(&str) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().paste = Some(Arc::new(move |text| paste(text).into_action()));
+        self
+    }
+
     /// Told what a phone's keyboard, or a screen reader, changed in a `text_entry`. Without it `on_text` hears what's
     /// typed at the caret and nothing else can be changed.
     pub fn on_replace<Marker, Done: IntoAction<M, Marker>>(
@@ -1682,6 +1694,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 rich,
                 selected,
                 compose,
+                paste,
                 replaced,
             } = *handlers;
             let toggled = |handler: Toggled<M>| carrying!(map, Toggled<N>, move |on| handler(on).mapped(&map));
@@ -1747,6 +1760,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 ),
                 compose: compose
                     .map(|compose| carrying!(map, Changed<N>, move |text: &str| compose(text).mapped(&map))),
+                paste: paste.map(|paste| carrying!(map, Changed<N>, move |text: &str| paste(text).mapped(&map))),
                 replaced: replaced.map(
                     |replaced| carrying!(map, Told<Replaced, N>, move |what: &Replaced| replaced(what).mapped(&map)),
                 ),

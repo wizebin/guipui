@@ -454,3 +454,22 @@ fn a_form_row_names_its_field_and_says_what_is_wrong_with_it() {
     assert!(shows(&mut ui, "Not an address"));
     assert_eq!(ui.focused_key().as_deref(), Some("email"), "the field is still the same one");
 }
+
+#[test]
+fn a_long_select_scrolls_to_what_is_chosen() {
+    let props = SelectProps {
+        name: "numbers",
+        options: (0..40).map(|number| Arc::from(format!("Number {number}"))).collect(),
+        selected: Some(30),
+        placeholder: "None".into(),
+        width: 200.0,
+        on_select: Callback::new(|_: usize| Msg::Saved),
+    };
+    let mut ui = Ui::new(Size::new(400.0, 500.0), select(props));
+    ui.click_key("numbers");
+    ui.tick(1.0);
+    let (menu, chosen) = (ui.rect("numbers-menu"), ui.rect("numbers-30"));
+    assert!(menu.y >= 0.0 && menu.bottom() <= 500.0, "{menu:?}");
+    assert!(chosen.y >= menu.y && chosen.bottom() <= menu.bottom(), "{chosen:?} in {menu:?}");
+    assert!(chosen.height > 25.0);
+}

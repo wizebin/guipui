@@ -23,7 +23,7 @@ fn every_link_goes_somewhere_of_ours() {
     for (name, address) in links {
         assert_eq!(ui.activate_role(Role::Link, name).messages, [Msg::Visit(address.to_owned())]);
     }
-    for host in ["kitchensink", "svgeditor", "animator", "contacts", "diskspace", "screenshot"] {
+    for host in ["kitchensink", "svgeditor", "animator", "byteexplorer", "diskspace", "screenshot"] {
         assert_eq!(ui.click_key(host).messages, [Msg::Visit(format!("https://{host}.guipui.com"))]);
     }
 }
