@@ -735,6 +735,24 @@ fn a_finger_opens_and_closes_the_menu_of_a_narrow_window() {
 }
 
 #[test]
+fn a_finger_scrolls_the_menu_of_a_narrow_window() {
+    for lean in [0.0, 0.3, -0.3, -0.9] {
+        let mut driven = Driven::sized(Size::new(390.0, 660.0));
+        driven.click("drawer-open");
+        driven.run(1.0);
+        let top = |driven: &mut Driven| driven.ui.find("open-buttons").unwrap().rect.y;
+        let before = top(&mut driven);
+        let messages = driven.ui.drag(Point::new(150.0, 500.0), Point::new(150.0 + 200.0 * lean, 300.0), 20).messages;
+        driven.send(messages);
+        driven.run(0.05);
+        assert!(top(&mut driven) < before - 150.0, "leaning by {lean} it moved {}", before - top(&mut driven));
+        assert!(driven.app.drawer);
+        let themes = driven.ui.find("theme").unwrap().rect;
+        assert!(themes.bottom() <= 660.0, "what's under the list is seen too: {themes:?}");
+    }
+}
+
+#[test]
 fn letters_are_thrown_away_or_put_back() {
     let mut driven = Driven::on("swipes");
     let shows = |driven: &mut Driven, title: &str| driven.ui.visible_texts().iter().any(|words| words == title);

@@ -113,7 +113,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
             .soft_shadow(color, offset, blur)
             .blocks_pointer(true)
             .motion(along.motion(shift))
-            .child(panel.clone());
+            .child(panel.clone().expand(1));
         let sized = if across {
             sized.width(size).height(Length::Fill(1.0))
         } else {
