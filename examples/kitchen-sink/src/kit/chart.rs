@@ -12,22 +12,18 @@ use guipui_macros::component;
 use guipui_widgets::controls::divider;
 use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::look::{ring_ready, series_color, shadow};
+use crate::kit::look::{ring_ready, shadow};
 use guipui_widgets::choice::segmented;
 
 const EDGE: f32 = 8.0;
 const AXIS: f32 = 44.0;
-const ENDS: f32 = 84.0;
 const THICKEST: f32 = 24.0;
 const BETWEEN: f32 = 2.0;
 const ROUNDING: f32 = 4.0;
-const CROWDED: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChartKind {
     #[default]
-    Lines,
-    Areas,
     Bars,
     Stacked,
 }
@@ -109,38 +105,6 @@ fn column_shape(bar: Rect, rounded: bool) -> Path {
     path
 }
 
-fn paint_lines(painter: &mut Painter, plot: &Plot, slot: f32, height: f32) {
-    let places = |series: &Series| -> Vec<Point> {
-        let point = |place: usize| Point::new((place as f32 + 0.5) * slot, plot.rise(series.at(place), height));
-        (0..plot.count).map(point).collect()
-    };
-    if plot.kind == ChartKind::Areas {
-        for (series, color) in plot.series.iter().zip(&plot.colors) {
-            let mut outline = places(series);
-            let ends = outline.first().zip(outline.last()).map(|(first, last)| (first.x, last.x));
-            let Some((left, right)) = ends else { continue };
-            outline.extend([Point::new(right, height - EDGE), Point::new(left, height - EDGE)]);
-            painter.fill(&Path::polygon(&outline), color.with_alpha(0.12));
-        }
-    }
-    if let Some(lit) = plot.lit {
-        let x = (lit as f32 + 0.5) * slot;
-        painter.line(Point::new(x, EDGE), Point::new(x, height - EDGE), 1.0, plot.axis);
-    }
-    for (series, color) in plot.series.iter().zip(&plot.colors) {
-        let points = places(series);
-        let mut path = Path::new();
-        for (place, point) in points.iter().enumerate() {
-            if place == 0 { path.move_to(*point) } else { path.line_to(*point) }
-        }
-        painter.stroke(&path, 2.0, *color);
-        for point in points.last().into_iter().chain(plot.lit.and_then(|lit| points.get(lit))) {
-            painter.circle(*point, 6.0, plot.surface);
-            painter.circle(*point, 4.0, *color);
-        }
-    }
-}
-
 fn paint_bars(painter: &mut Painter, plot: &Plot, slot: f32, height: f32) {
     let stacked = plot.kind == ChartKind::Stacked;
     let beside = if stacked { 1 } else { plot.series.len().max(1) } as f32;
@@ -175,19 +139,15 @@ fn paint_plot(painter: &mut Painter, plot: &Plot) {
         painter.line(Point::new(0.0, y), Point::new(size.width, y), 1.0, color);
     }
     let slot = size.width / plot.count.max(1) as f32;
-    match plot.kind {
-        ChartKind::Lines | ChartKind::Areas => paint_lines(painter, plot, slot, size.height),
-        ChartKind::Bars | ChartKind::Stacked => paint_bars(painter, plot, slot, size.height),
-    }
+    paint_bars(painter, plot, slot, size.height);
 }
 
 fn small<M>(theme: &Theme, words: impl Into<String>) -> Element<M> {
     text(words).font_size(theme.text_size - 2.0).color(theme.muted)
 }
 
-fn key_mark<M>(kind: ChartKind, color: Color) -> Element<M> {
-    let tall = if matches!(kind, ChartKind::Lines | ChartKind::Areas) { 3 } else { 10 };
-    row().size(12, tall).shrink(0).radius(if tall == 3 { 1.5 } else { 3.0 }).background(color)
+fn key_mark<M>(color: Color) -> Element<M> {
+    row().size(12, 10).shrink(0).radius(3).background(color)
 }
 
 pub fn chart_tooltip<M>(theme: &Theme, title: &str, rows: Vec<(Element<M>, String, String)>) -> Element<M> {
@@ -243,24 +203,6 @@ fn table<M>(theme: &Theme, labels: &[Arc<str>], series: &[Series], unit: &str, h
         .children(labels.iter().enumerate().map(line))
 }
 
-fn end_names<M>(theme: &Theme, plot: &Plot, height: f32) -> Option<Element<M>> {
-    let last = plot.count.checked_sub(1)?;
-    let heights: Vec<f32> = plot.series.iter().map(|series| plot.rise(series.at(last), height)).collect();
-    let mut sorted = heights.clone();
-    sorted.sort_by(f32::total_cmp);
-    if sorted.windows(2).any(|pair| pair[1] - pair[0] < CROWDED) {
-        return None;
-    }
-    let names = plot.series.iter().zip(heights).map(|(series, y)| {
-        small(theme, series.name.to_string())
-            .absolute()
-            .width(ENDS)
-            .margin(Insets { top: y - EDGE, left: 2.0, ..Insets::ZERO })
-            .truncate()
-    });
-    Some(stack().width(ENDS).shrink(0).height(height).decorative().children(names))
-}
-
 fn slot<M: Clone + Send + Sync + 'static>(
     key: String,
     place: usize,
@@ -283,7 +225,7 @@ fn slot<M: Clone + Send + Sync + 'static>(
         .child(tip.map(|tip| tip.float(Float::right().align(Align::Center).gap(4))))
 }
 
-/// Lines, areas, bars or stacked bars over one axis that starts from nothing, so no value may be below zero.
+/// Bars, beside each other or stacked, over one axis that starts from nothing, so no value may be below zero.
 /// Pointing at a place, or steering to it with left and right, shows every series there. The same numbers are a table
 /// at the press of a button.
 #[component]
@@ -312,7 +254,7 @@ pub fn chart<M: Clone + Send + Sync + 'static>(
         lines: marks.len(),
         top: marks.last().copied().unwrap_or(1.0),
         lit: at,
-        colors: (0..series.len()).map(|place| series_color(&theme, place)).collect(),
+        colors: (0..series.len()).map(|place| theme.series(place)).collect(),
         surface: theme.surface,
         grid: theme.line.mix(theme.surface, if theme.is_dark() { 0.35 } else { 0.4 }),
         axis: theme.muted.mix(theme.surface, 0.4),
@@ -324,7 +266,7 @@ pub fn chart<M: Clone + Send + Sync + 'static>(
     };
     let tooltip = |place: usize| {
         let rows = series.iter().zip(&plot.colors).map(|(series, color)| {
-            (key_mark(ChartKind::Lines, *color), format!("{}{unit}", number(series.at(place))), series.name.to_string())
+            (key_mark(*color), format!("{}{unit}", number(series.at(place))), series.name.to_string())
         });
         chart_tooltip(&theme, &labels[place], rows.collect())
     };
@@ -342,10 +284,6 @@ pub fn chart<M: Clone + Send + Sync + 'static>(
         };
         to.map(|to| light.set(Some(to)))
     };
-    let ends = matches!(kind, ChartKind::Lines | ChartKind::Areas)
-        .then(|| end_names(&theme, &plot, height).filter(|_| series.len() > 1))
-        .flatten();
-    let gutter = ends.is_some();
     let figure = stack()
         .key(format!("{name}-plot"))
         .expand(1)
@@ -373,13 +311,12 @@ pub fn chart<M: Clone + Send + Sync + 'static>(
         let shown = place % label_every.max(1) == 0;
         row().expand(1).justify(Justify::Center).child(shown.then(|| small(&theme, label.to_string()).shrink(0)))
     });
-    let right = if gutter { ENDS } else { 0.0 };
     let chart = column()
         .gap(4)
-        .child(row().child(scale).child(figure).child(ends))
-        .child(row().padding(Insets { left: AXIS, right, ..Insets::ZERO }).decorative().children(bottom));
+        .child(row().child(scale).child(figure))
+        .child(row().padding(Insets { left: AXIS, ..Insets::ZERO }).decorative().children(bottom));
     let legend = series.iter().enumerate().map(|(place, series)| {
-        let mark = key_mark(kind, series_color(&theme, place));
+        let mark = key_mark(theme.series(place));
         row().gap(6).align(Align::Center).child(mark).child(small(&theme, series.name.to_string()))
     });
     let legend = wrap().gap(14).expand(1).children((series.len() > 1).then_some(legend).into_iter().flatten());

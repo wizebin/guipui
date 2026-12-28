@@ -24,7 +24,31 @@ pub struct Theme {
     pub dialog_width: f32,
 }
 
+const LIGHT_SERIES: [Color; 6] = [
+    Color::hex(0x25_7de0),
+    Color::hex(0xf4_7230),
+    Color::hex(0x00_b894),
+    Color::hex(0xf2_a600),
+    Color::hex(0xee_7fac),
+    Color::hex(0x00_8a17),
+];
+const DARK_SERIES: [Color; 6] = [
+    Color::hex(0x33_8ced),
+    Color::hex(0xe7_6624),
+    Color::hex(0x00_a888),
+    Color::hex(0xd2_8e05),
+    Color::hex(0xe2_4d8b),
+    Color::hex(0x0a_ac23),
+];
+
 impl Theme {
+    /// Colours for the lines and bars of a chart, by their order, that people who don't see all colours can tell apart. There
+    /// are six, and any more are all muted.
+    pub fn series(&self, place: usize) -> Color {
+        let hues = if self.is_dark() { &DARK_SERIES } else { &LIGHT_SERIES };
+        hues.get(place).copied().unwrap_or(self.muted)
+    }
+
     pub const DARK: Theme = Theme {
         background: Color::hex(0x0f_1420),
         surface: Color::hex(0x16_1d2e),

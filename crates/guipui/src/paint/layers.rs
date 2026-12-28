@@ -26,6 +26,10 @@ fn each_drawn(commands: &[DrawCommand], mut see: impl FnMut(Rect, &DrawCommand))
             | DrawCommand::Backdrop { rect, .. } => *rect,
             DrawCommand::Text { rect, content, .. } => grown(rect, content.size * LETTER_OVERHANG),
             DrawCommand::Shadow { rect, blur, .. } => grown(rect, *blur),
+            DrawCommand::Strokes { corner, strokes } => match strokes.bounds() {
+                Some(bounds) => bounds.translate(*corner),
+                None => continue,
+            },
             DrawCommand::PushClip(rect) => {
                 around.push((transform, shown(rect)));
                 continue;

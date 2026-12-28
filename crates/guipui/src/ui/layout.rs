@@ -11,6 +11,7 @@ use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::group::Group;
 use crate::id::{IdMap, NodeId};
 use crate::paint::image::ImageSource;
+use crate::paint::stroke::Strokes;
 use crate::paint::{Color, Paint, StatePaint, Transform};
 use crate::platform::Cursor;
 use crate::platform::Preferences;
@@ -51,6 +52,7 @@ pub enum Content {
     Text(TextContent),
     Input(InputContent),
     Image(ImageSource),
+    Strokes(Strokes),
 }
 
 /// Where an element was last laid out, for whatever happens later to read. Keep one with `cx.memo` and give it to an

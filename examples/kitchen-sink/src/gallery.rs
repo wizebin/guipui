@@ -139,6 +139,12 @@ pub const GROUPS: &[Group] = &[
                 "motion transition spring move easing bounce sequence steps tween finished callback"
             ),
             entry!(
+                planes from widget plane,
+                "Boards and maps",
+                "Two thousand things and the lines between them. Drag it, scroll it, pinch it, or use the map in the corner.",
+                "canvas pan zoom graph nodes map infinite board minimap"
+            ),
+            entry!(
                 zooming,
                 "Zooming",
                 "Two fingers on a screen or a trackpad, or the wheel with Control held.",
@@ -338,9 +344,9 @@ pub const GROUPS: &[Group] = &[
                 "sort drag drop move list"
             ),
             entry!(
-                line_chart from chart,
+                line_chart from widget line_chart,
                 "Line chart",
-                "Lines or areas, with a crosshair, a tooltip and the same numbers as a table.",
+                "Point at it, or use left and right, to read every line. Gaps stay gaps, and the same numbers are a table.",
                 "graph plot area series data trend"
             ),
             entry!(

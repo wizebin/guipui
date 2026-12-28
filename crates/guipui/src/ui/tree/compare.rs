@@ -12,6 +12,7 @@ fn content_of<M>(element: &Element<M>) -> Content {
         Kind::Text(content) => Content::Text(content.clone()),
         Kind::Input(content) => Content::Input(content.clone()),
         Kind::Image(source) => Content::Image(source.clone()),
+        Kind::Strokes(strokes) => Content::Strokes(strokes.clone()),
         _ => Content::None,
     }
 }
@@ -58,7 +59,8 @@ pub(super) fn same_props<M>(props: &Props<M>, element: &Element<M>) -> bool {
         (Content::Text(shown), Kind::Text(content)) => shown == content,
         (Content::Input(shown), Kind::Input(content)) => shown == content,
         (Content::Image(shown), Kind::Image(source)) => shown == source,
-        (Content::None, kind) => !matches!(kind, Kind::Text(_) | Kind::Input(_) | Kind::Image(_)),
+        (Content::Strokes(shown), Kind::Strokes(strokes)) => shown == strokes,
+        (Content::None, kind) => !matches!(kind, Kind::Text(_) | Kind::Input(_) | Kind::Image(_) | Kind::Strokes(_)),
         _ => false,
     };
     props.handlers.is_none()
@@ -127,6 +129,7 @@ pub(super) fn same_shape<M>(old: &Kind<M>, new: &Kind<M>) -> bool {
                 && content.code.is_some() == other.code.is_some()
         }
         (Kind::Image(source), Kind::Image(other)) => source == other,
+        (Kind::Strokes(strokes), Kind::Strokes(other)) => strokes.size() == other.size(),
         _ => false,
     }
 }

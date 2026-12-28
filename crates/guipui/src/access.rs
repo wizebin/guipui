@@ -327,7 +327,7 @@ fn role_of<M>(layout: &Layout<M>, node: &Node<M>) -> Option<Role> {
     match &node.content {
         Content::Input(_) => return Some(Role::TextInput),
         Content::Text(_) => return Some(Role::Label),
-        Content::Image(_) => return labelled.then_some(Role::Image),
+        Content::Image(_) | Content::Strokes(_) => return labelled.then_some(Role::Image),
         Content::None => {}
     }
     let handlers = node.handlers.as_deref();

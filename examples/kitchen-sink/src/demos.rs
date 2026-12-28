@@ -250,6 +250,10 @@ pub mod languages {
     pub mod builders;
     pub mod rsx;
 }
+pub mod planes {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod plugins {
     pub mod builders;
     pub mod rsx;

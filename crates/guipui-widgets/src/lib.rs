@@ -7,6 +7,8 @@
 //! | [`select`], [`combo`], [`palette`], [`date_picker`] | Picking one of many |
 //! | [`tree`], [`table`], [`reorder`], [`dock`] | Branches, columns, and rows and panels that can be rearranged |
 //! | [`choice`], [`color_picker`] | `radio`, `segmented`, `stepper`, and a colour |
+//! | [`line_chart`] | Lines over an axis, with the values under the pointer |
+//! | [`plane`] | Things on a surface that moves and zooms, such as a map or a board |
 //! | [`scrollbar`] | For what an application scrolls itself |
 //! | [`badge`], [`progress`], [`toast`] | Counts, faces, how far along things are, and notices |
 //! | [`code`], [`rich`] | Editors for code and styled text |
@@ -26,10 +28,12 @@ pub mod drawer;
 pub mod hsv;
 pub mod icons;
 pub mod language;
+pub mod line_chart;
 pub mod menu;
 pub mod menu_bar;
 pub mod menu_button;
 pub mod palette;
+pub mod plane;
 pub mod progress;
 pub mod reorder;
 pub mod rich;

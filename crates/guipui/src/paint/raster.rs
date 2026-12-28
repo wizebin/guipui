@@ -8,6 +8,7 @@ use crate::paint::display::{DrawCommand, Layered};
 use crate::paint::frost::Frost;
 use crate::paint::image::{ImageId, ImageSource, Pixmap, Textures, snap};
 use crate::paint::projection::Projection;
+use crate::paint::stroke::{self, Stroke};
 use crate::paint::{Blend, Border, Color, Corners, Gradient, linear_to_srgb, srgb_to_linear};
 use crate::text::fonts::Fonts;
 
@@ -139,6 +140,10 @@ impl PixelRect {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.left >= self.right || self.top >= self.bottom
+    }
+
     pub fn intersect(&self, other: &PixelRect) -> PixelRect {
         PixelRect {
             left: self.left.max(other.left),
@@ -260,6 +265,20 @@ fn stretch_across(inverse: &Projection, x: i32, y: i32, point: Point, distance: 
 }
 
 const LEAST_STEP: f32 = 1e-4;
+
+/// Where a level line goes into a shape with four corners, and out of it. Two that share an edge agree on it exactly.
+fn crossed(corners: &[Point; 4], y: f32) -> Option<(f32, f32)> {
+    let mut span = None::<(f32, f32)>;
+    for place in 0..4 {
+        let (one, other) = (corners[place], corners[(place + 1) % 4]);
+        let (upper, lower) = if (one.y, one.x) <= (other.y, other.x) { (one, other) } else { (other, one) };
+        if upper.y <= y && y < lower.y {
+            let x = upper.x + (lower.x - upper.x) * ((y - upper.y) / (lower.y - upper.y));
+            span = Some(span.map_or((x, x), |(first, last)| (first.min(x), last.max(x))));
+        }
+    }
+    span
+}
 
 struct Opened {
     under: Pixmap,
@@ -595,6 +614,9 @@ impl Target<'_> {
             DrawCommand::Text { rect, content, color } => self.text(rect, content, *color),
             DrawCommand::Image { rect, source, radius } => self.image(rect, source, radius),
             DrawCommand::Shadow { rect, color, radius, blur } => self.shadow(rect, *color, radius, *blur),
+            DrawCommand::Strokes { corner, strokes } => {
+                strokes.all().iter().for_each(|stroke| self.stroke(*corner, stroke));
+            }
             DrawCommand::PushClip(rect) => self.placings.push(self.placing().clipped(rect, self.scale)),
             DrawCommand::PushTransform { transform, opacity } => {
                 self.placings.push(self.placing().transformed(*transform, *opacity, self.scale));
@@ -694,6 +716,44 @@ impl Target<'_> {
                 let strength = shadow_coverage(distance * stretch, blur * scale * stretch);
                 if strength > 0.0 {
                     self.blend(x, y, fill.map(|channel| channel * strength));
+                }
+            }
+        }
+    }
+
+    fn stroke(&mut self, corner: Point, stroke: &Stroke) {
+        let Placing { clip, within, transform, opacity } = self.placing();
+        let Some((bounds, inverse)) = stroke.bounds().zip(transform.inverse()) else { return };
+        let bounds = physical(&bounds.translate(corner), self.scale);
+        let stretch = transform.least_stretch(&bounds);
+        if self.bounds(&self.placing().cut(shape_area(&bounds, stretch))).is_empty() {
+            return;
+        }
+        let even = transform.even_stretch();
+        let faint = opacity * stroke.faintness(self.scale, stretch);
+        let fill = stroke.color.linear_premultiplied().map(|channel| channel * faint);
+        for ribbon in stroke.ribbons(corner, self.scale, stretch) {
+            for piece in &ribbon.pieces {
+                let mut shown = [Point::ZERO; 4];
+                for (shown, corner) in shown.iter_mut().zip(piece.corners) {
+                    let Some(seen) = transform.apply(corner) else { return };
+                    *shown = seen;
+                }
+                let reach = stroke::bounds(&shown);
+                let rows = (reach.y.floor() as i32).max(clip.top)..(reach.bottom().ceil() as i32).min(clip.bottom);
+                for y in rows {
+                    let Some((first, last)) = crossed(&shown, y as f32 + 0.5) else { continue };
+                    let pixel = |edge: f32| (edge - 0.5).ceil() as i32;
+                    for x in pixel(first).max(clip.left)..pixel(last).min(clip.right) {
+                        let Some(point) = seen_at(&inverse, x, y) else { continue };
+                        if within.is_some_and(|within| !within.contains(point)) {
+                            continue;
+                        }
+                        let aside = |point: Point| piece.place(point)[1];
+                        let stretch = even.unwrap_or_else(|| stretch_across(&inverse, x, y, point, aside));
+                        let strength = ribbon.covers(piece, point, stretch);
+                        self.blend(x, y, fill.map(|channel| channel * strength));
+                    }
                 }
             }
         }

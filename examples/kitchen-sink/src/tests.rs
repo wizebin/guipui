@@ -395,20 +395,28 @@ fn plants_are_sorted_and_renamed_in_the_table() {
 #[test]
 fn charts_answer_to_pointer_and_arrows_and_turn_into_tables() {
     let mut driven = Driven::on("line_chart");
-    let march = driven.ui.rect("distance-2").center();
-    driven.point_at(march);
-    driven.expect("88");
-    driven.expect("41");
+    let plot = driven.ui.rect("distance");
+    driven.point_at(Point::new(plot.x + plot.width * 2.1 / 11.0, plot.center().y));
+    driven.expect("88 km");
+    driven.expect("41 km");
+    assert!(!driven.ui.visible_texts().iter().any(|text| text.contains("NaN")), "a gap says nothing");
     driven.event(Event::PointerLeave);
-    assert!(driven.ui.find("chart-tooltip").is_none());
-    driven.ui.focus_key("distance-plot");
+    assert!(driven.ui.find("tip").is_none());
+    driven.ui.focus_key("distance");
     driven.event(Event::Nav(Direction::Right));
     driven.event(Event::Nav(Direction::Right));
-    let plot = driven.ui.access_tree().into_iter().find(|node| node.key.as_deref() == Some("distance-plot")).unwrap();
-    assert_eq!(plot.name, "Kilometres a month. Feb: Walked 71, Cycled 24, Swam 5");
-    driven.click("distance-view-1");
-    assert!(driven.ui.find("distance-plot").is_none());
+    let chart = driven.ui.by_role(Role::Chart, "Kilometres a month");
+    assert_eq!(chart.value_text.as_deref(), Some("Feb: Walked 71 km, Cycled 24 km, Swam 15 km"));
+    driven.click("as-table");
     driven.ui.by_role(Role::ColumnHeader, "Cycled");
+    driven.ui.by_role(Role::Cell, "104 km");
+
+    let mut bars = Driven::on("bar_chart");
+    let wednesday = bars.ui.rect("bakery-2").center();
+    bars.point_at(wednesday);
+    bars.expect("61");
+    bars.click("bakery-view-1");
+    bars.ui.by_role(Role::ColumnHeader, "Rye");
 }
 
 #[test]
@@ -581,8 +589,9 @@ fn it_draws_what_opens() {
     toasts.run(0.5);
     save(&mut toasts, &fonts, "open-toasts");
     let mut line = on("line_chart", Preset::Dark);
-    line.click("wash");
-    let june = line.ui.rect("distance-5").center();
+    line.click("fill");
+    let plot = line.ui.rect("distance");
+    let june = Point::new(plot.x + plot.width * 5.0 / 11.0, plot.center().y);
     line.point_at(june);
     line.run(0.3);
     save(&mut line, &fonts, "open-line");
@@ -600,7 +609,7 @@ fn it_draws_what_opens() {
     plants.run(0.3);
     save(&mut plants, &fonts, "open-plants");
     let mut table = on("line_chart", Preset::Light);
-    table.click("distance-view-1");
+    table.click("as-table");
     table.run(0.3);
     save(&mut table, &fonts, "open-table");
     let mut reorder = on("reorder", Preset::Dark);

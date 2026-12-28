@@ -183,6 +183,7 @@ impl<M: Clone> Tree<M> {
                 Size::new(shown.width, if content.multiline { shown.height.max(line.height) } else { line.height })
             }
             Kind::Image(source) => source.size(),
+            Kind::Strokes(strokes) => strokes.size(),
             Kind::Hole | Kind::Part(_) => Size::ZERO,
             Kind::Component(_) => unreachable!("components are rendered before they're mounted"),
         }

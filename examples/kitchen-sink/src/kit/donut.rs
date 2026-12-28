@@ -13,7 +13,7 @@ use guipui_widgets::theme::theme;
 
 use crate::kit::arc::arc;
 use crate::kit::chart::number;
-use crate::kit::look::{ring_ready, series_color};
+use crate::kit::look::ring_ready;
 
 const THICKNESS: f32 = 26.0;
 const GROWS: f32 = 4.0;
@@ -119,7 +119,7 @@ pub fn donut<M: Clone + Send + Sync + 'static>(
     };
     let ring = Ring {
         spans: places.clone(),
-        colors: (0..count).map(|place| series_color(&theme, place)).collect(),
+        colors: (0..count).map(|place| theme.series(place)).collect(),
         lit: at,
         empty: theme.line,
     };
@@ -162,7 +162,7 @@ pub fn donut<M: Clone + Send + Sync + 'static>(
             .on_hover(move |over| light.set(over.then_some(place)))
             .role(Role::Cell)
             .label(reading(slice))
-            .child(row().size(10, 10).shrink(0).radius(3).background(series_color(&theme, place)))
+            .child(row().size(10, 10).shrink(0).radius(3).background(theme.series(place)))
             .child(words(slice.name.to_string(), theme.text).expand(1))
             .child(words(amount(slice.size()), theme.text).weight(600))
             .child(words(share(slice), theme.muted).width(38).text_align(TextAlign::End))

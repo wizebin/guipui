@@ -80,7 +80,7 @@ impl<M: Clone> Tree<M> {
             Kind::List { .. } => self.place_list(index, area, pass),
             Kind::Grid { .. } => self.place_grid(index, area, pass),
             Kind::Text(_) if !node.children.is_empty() => self.place_in_words(index, area, pass),
-            Kind::Text(_) | Kind::Part(_) | Kind::Input(_) | Kind::Image(_) | Kind::Hole => {}
+            Kind::Text(_) | Kind::Part(_) | Kind::Input(_) | Kind::Image(_) | Kind::Strokes(_) | Kind::Hole => {}
             Kind::Component(_) => unreachable!("components are rendered before they're mounted"),
         }
         self.place_floats(index, pass);

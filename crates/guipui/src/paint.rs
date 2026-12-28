@@ -8,6 +8,7 @@ pub mod layers;
 pub mod projection;
 pub mod raster;
 pub mod shader;
+pub mod stroke;
 
 use crate::geometry::{Point, Rect};
 use crate::paint::projection::{Projection, Turn};

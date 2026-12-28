@@ -19,6 +19,7 @@ use crate::group::Group;
 use crate::paint::canvas::{Canvas, Painter};
 use crate::paint::image::{ImageId, ImageSource, Svg};
 use crate::paint::shader::Effect;
+use crate::paint::stroke::{Stroke, Strokes};
 use crate::paint::{
     Blend, Border, Color, Corners, Gradient, Look, Outline, Paint, Pose, Shadow, Sides, StatePaint, Transform,
 };
@@ -270,6 +271,7 @@ pub enum Kind<M> {
     Part(ops::Range<usize>),
     Input(InputContent),
     Image(ImageSource),
+    Strokes(Strokes),
     Component(Arc<dyn Render<M>>),
     Hole,
 }
@@ -650,6 +652,13 @@ pub fn canvas<M>(canvas: &Canvas) -> Element<M> {
 #[track_caller]
 pub fn painted<M, Deps: PartialEq + Send + Sync + 'static>(deps: Deps, paint: fn(&mut Painter, &Deps)) -> Element<M> {
     canvas(&Canvas::painted(deps, paint))
+}
+
+/// Lines and curves, placed from this element's corner and drawn wherever they go, even past its edges. They cost far less
+/// than `painted` when they change or move, and are sharp however large they're shown. Where one that can be seen through
+/// turns sharply, it covers itself: give the element an `opacity` instead of the colour.
+pub fn strokes<M>(all: impl IntoIterator<Item = Stroke>) -> Element<M> {
+    Element::from_kind(Kind::Strokes(all.into_iter().collect()))
 }
 
 /// A picture the host loads from a path.
@@ -2001,6 +2010,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             Kind::Part(part) => Kind::Part(part),
             Kind::Input(content) => Kind::Input(content),
             Kind::Image(source) => Kind::Image(source),
+            Kind::Strokes(strokes) => Kind::Strokes(strokes),
             Kind::Component(inner) => Kind::Component(Arc::new(Mapped { inner, map: map.clone() })),
             Kind::Hole => Kind::Hole,
         };

@@ -124,6 +124,16 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         }
         return in.fill * inner + border_color(in) * (outer - inner);
     }
+    if mode == 6u {
+        // A piece of a line, with how far along it and aside of it this is, and what it's cut to in the border's place.
+        if any(in.rect.xy < in.border_top.xy) || any(in.rect.xy >= in.border_top.zw) {
+            discard;
+        }
+        var stretch = in.params.w;
+        if stretch <= 0.0 { stretch = 1.0 / max(length(vec2(across.y, down.y)), 0.0001); }
+        let beyond = max(max(-in.local.x, in.local.x - in.params.x), 0.0);
+        return in.fill * coverage((length(vec2(beyond, in.local.y)) - in.params.y) * stretch);
+    }
     if mode == 3u {
         let stretch = stretch_across(in, across, down);
         let distance = rounded_rect_distance(in.local, in.rect, in.radii) * stretch;

@@ -1,11 +1,12 @@
 use std::f32::consts::FRAC_PI_2;
 
-use guipui::element::{Element, canvas, column, painted, row, scroll, stack, text, viewport};
+use guipui::element::{Element, canvas, column, painted, row, scroll, stack, strokes, text, viewport};
 use guipui::geometry::{Insets, Point, Rect, Size};
-use guipui::paint::canvas::{Canvas, Painter};
+use guipui::paint::canvas::{Canvas, Painter, Path};
 use guipui::paint::image::{ImageId, Textures};
 use guipui::paint::projection::Turn;
 use guipui::paint::shader::{Effect, Shader};
+use guipui::paint::stroke::Stroke;
 use guipui::paint::{Blend, Color, Corners, Transform};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
@@ -166,6 +167,45 @@ fn zoomed_text_and_pictures_match() {
         let root = stack().background(PLUM).child(zoomed(zoom));
         compare(&format!("zoomed-{name}"), root, Size::new(300.0, 180.0), 1.0);
     }
+}
+
+/// A curve, corners, a hairline, a dot of a line, and one that can be seen through.
+fn drawing() -> Vec<Stroke> {
+    let mut wire = Path::new();
+    wire.move_to(Point::new(10.0, 10.0));
+    wire.curve_to(Point::new(70.0, 5.0), Point::new(20.0, 90.0), Point::new(90.0, 80.0));
+    let zigzag = [(12.0, 90.0), (30.0, 40.0), (44.0, 88.0), (60.0, 60.0), (88.0, 62.0)];
+    let mut ring = Path::new();
+    ring.move_to(Point::new(110.0, 30.0));
+    ring.quad_to(Point::new(150.0, 0.0), Point::new(140.0, 60.0));
+    ring.close();
+    vec![
+        Stroke::new(&wire, 9.0, CLASH.with_alpha(0.5)),
+        Stroke::new(&Path::through(&zigzag.map(|(x, y)| Point::new(x, y))), 2.5, PINK),
+        Stroke::new(&Path::through(&[Point::new(100.0, 80.0), Point::new(150.0, 95.0)]), 0.4, Color::WHITE),
+        Stroke::new(&Path::through(&[Point::new(120.0, 76.0), Point::new(120.5, 76.0)]), 6.0, CLASH),
+        Stroke::new(&ring, 4.0, PINK),
+        Stroke::new(&Path::new(), 4.0, PINK),
+    ]
+}
+
+#[test]
+fn lines_match() {
+    let turned = |transform: Transform| {
+        let page = column().size(160, 100).background(PLUM).child(strokes(drawing()));
+        column().pad(20).background(Color::BLACK).child(page.transform(transform))
+    };
+    let size = Size::new(200.0, 140.0);
+    compare("lines", turned(Transform::default()), size, 2.0);
+    let zoomed = Transform { scale: Point::new(0.3, 0.3), ..Transform::default() };
+    compare("lines-small", turned(zoomed), size, 1.0);
+    let uneven = Transform { scale: Point::new(1.4, 0.6), rotate: 0.5, opacity: 0.8, ..Transform::default() };
+    compare_within(5, "lines-uneven", turned(uneven), size, 1.0);
+    let space = Transform { turn: Turn::across(0.8), distance: 255.0, ..Transform::default() };
+    compare("lines-turned", turned(space), size, 2.0);
+    let cut = column().size(60, 40).clip().child(strokes(drawing()));
+    let cut = cut.transform(Transform { rotate: 0.3, ..Transform::default() });
+    compare("lines-cut", column().pad(30).background(PLUM).child(cut), size, 1.0);
 }
 
 fn paint_fitted(painter: &mut Painter, _: &()) {

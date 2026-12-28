@@ -7,6 +7,7 @@ use crate::paint::image::ImageSource;
 use crate::paint::layers::{extent, reaches_corner};
 use crate::paint::projection::Projection;
 use crate::paint::shader::Effect;
+use crate::paint::stroke::Strokes;
 use crate::paint::{Blend, Border, Color, Corners, Gradient, Paint, Pose, Sides};
 use crate::text::rich::Spans;
 use crate::ui::layout::{Content, EVERYWHERE, Layout, Node, ScrollInfo};
@@ -33,6 +34,11 @@ pub enum DrawCommand {
         rect: Rect,
         source: ImageSource,
         radius: Corners,
+    },
+    Strokes {
+        /// Where their own corner goes.
+        corner: Point,
+        strokes: Strokes,
     },
     Shadow {
         rect: Rect,
@@ -399,6 +405,17 @@ pub fn display_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<Dra
     drawn(layout, interaction, false)
 }
 
+/// Lines aren't kept to the element they're in.
+fn drawn_on<M>(node: &Node<M>) -> Rect {
+    match &node.content {
+        Content::Strokes(strokes) => {
+            let lines = strokes.bounds().map(|all| all.translate(Point::new(node.rect.x, node.rect.y)));
+            lines.map_or(node.rect, |lines| lines.around(&node.rect))
+        }
+        _ => node.rect,
+    }
+}
+
 const COVER: Color = Color::srgb(0.35, 0.35, 0.38);
 
 pub fn redacted_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
@@ -418,7 +435,7 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
             painter.close(&layout.nodes[last.index], last, interaction);
         }
         let clip = node.own_clip();
-        let shown = !node.rect.intersect(&clip).is_empty();
+        let shown = !drawn_on(node).intersect(&clip).is_empty();
         let pose = pose_of(node, interaction);
         let transformed = pose.map(|pose| {
             let transform = pose.transform.projection(&node.rect);
@@ -565,6 +582,13 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
                     source: source.clone(),
                     radius: paint.rounding(),
                 }),
+                Content::Strokes(strokes) => {
+                    let corner = Point::new(node.rect.x, node.rect.y);
+                    let bounds = strokes.bounds().map(|bounds| bounds.translate(corner));
+                    if bounds.is_some_and(|bounds| !bounds.intersect(&clip).is_empty()) {
+                        commands.push(DrawCommand::Strokes { corner, strokes: strokes.clone() });
+                    }
+                }
                 Content::None => {}
             }
         }

@@ -13,6 +13,7 @@ use guipui::paint::raster::{
     ATLAS_MARGIN, PixelRect, Placing, at_detail, drawn_larger, letter_detail, physical, picture_detail, shadow_area,
     shape_area,
 };
+use guipui::paint::stroke::Stroke;
 use guipui::paint::{Blend, Border, Color, Corners, Gradient, srgb_to_linear};
 use guipui::text::fonts::Fonts;
 
@@ -241,6 +242,9 @@ impl Builder<'_> {
             DrawCommand::Text { rect, content, color } => self.text(rect, content, *color)?,
             DrawCommand::Image { rect, source, radius } => self.image(rect, source, radius)?,
             DrawCommand::Shadow { rect, color, radius, blur } => self.shadow(rect, *color, radius, *blur),
+            DrawCommand::Strokes { corner, strokes } => {
+                strokes.all().iter().for_each(|stroke| self.stroke(*corner, stroke));
+            }
             DrawCommand::PushClip(rect) => self.placings.push(self.placing().clipped(rect, self.scale)),
             DrawCommand::PushTransform { transform, opacity } => {
                 self.placings.push(self.placing().transformed(*transform, *opacity, self.scale));
@@ -482,6 +486,46 @@ impl Builder<'_> {
             uv: [0.0; 4],
         };
         self.push(None, quad);
+    }
+
+    fn stroke(&mut self, corner: Point, stroke: &Stroke) {
+        let (scale, placing, origin) = (self.scale, self.placing(), self.origin());
+        let Placing { clip, within, transform, opacity } = placing;
+        let Some(bounds) = stroke.bounds() else { return };
+        let bounds = physical(&bounds.translate(corner), scale);
+        let stretch = transform.least_stretch(&bounds);
+        let seen = placing.cut(shape_area(&bounds, stretch));
+        let shown = transform.bounds(&seen).is_none_or(|shown| !shown.intersect(&clip.rect()).is_empty());
+        if seen.is_empty() || !shown || transform == Projection::NOWHERE {
+            return;
+        }
+        let faint = opacity * stroke.faintness(scale, stretch);
+        let fill = stroke.color.linear_premultiplied().map(|channel| channel * faint);
+        let even = transform.even_stretch().unwrap_or(0.0);
+        let clip = clip_from(clip, origin);
+        // The rest of the rectangle has what's cut away inside a transform.
+        let kept = within.map_or([f32::MIN, f32::MIN, f32::MAX, f32::MAX], |within| {
+            [within.x, within.y, within.right(), within.bottom()]
+        });
+        let ribbons = stroke.ribbons(corner, scale, stretch);
+        let batch = self.batch(None);
+        for ribbon in &ribbons {
+            for piece in &ribbon.pieces {
+                let first = batch.positions.len() as u32;
+                for corner in piece.corners {
+                    batch.positions.push(shifted(transform.place(corner), origin));
+                    batch.locals.push(piece.place(corner));
+                    batch.rects.push([corner.x, corner.y, 0.0, 0.0]);
+                    batch.params.push([ribbon.length, ribbon.half, 6.0, even]);
+                    batch.fills.push(fill);
+                    batch.borders.iter_mut().for_each(|side| side.push(kept));
+                    batch.uvs.push([0.0; 2]);
+                    batch.clips.push(clip);
+                    batch.radii.push([0.0; 4]);
+                }
+                batch.indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+        }
     }
 
     fn textured(&mut self, picture: Option<Picture>, local: Rect, uv: [f32; 4], tint: [f32; 4]) {

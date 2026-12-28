@@ -169,7 +169,8 @@ impl Path {
         Path::default()
     }
 
-    pub fn polygon(points: &[Point]) -> Path {
+    /// Straight lines from each point to the next.
+    pub fn through(points: &[Point]) -> Path {
         let mut path = Path::new();
         for (index, point) in points.iter().enumerate() {
             if index == 0 {
@@ -178,8 +179,17 @@ impl Path {
                 path.line_to(*point);
             }
         }
+        path
+    }
+
+    pub fn polygon(points: &[Point]) -> Path {
+        let mut path = Path::through(points);
         path.close();
         path
+    }
+
+    pub(crate) fn finished(&self) -> Option<tiny_skia::Path> {
+        self.0.clone().finish()
     }
 
     pub fn move_to(&mut self, to: Point) {
