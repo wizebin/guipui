@@ -8,6 +8,7 @@
 //! | [`tree`], [`table`], [`reorder`], [`dock`] | Branches, columns, and rows and panels that can be rearranged |
 //! | [`choice`], [`color_picker`] | `radio`, `segmented`, `stepper`, and a colour |
 //! | [`line_chart`] | Lines over an axis, with the values under the pointer |
+//! | [`bars`], [`safe_area`] | A page on a phone: its title, the way back, tabs, and staying clear of the clock |
 //! | [`plane`] | Things on a surface that moves and zooms, such as a map or a board |
 //! | [`scrollbar`] | For what an application scrolls itself |
 //! | [`badge`], [`progress`], [`toast`] | Counts, faces, how far along things are, and notices |
@@ -15,6 +16,7 @@
 //! | [`theme`], [`words`], [`icons`] | How they look and what they say |
 
 pub mod badge;
+pub mod bars;
 pub mod choice;
 pub mod code;
 pub mod color_picker;

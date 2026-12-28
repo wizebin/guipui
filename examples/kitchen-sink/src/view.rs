@@ -12,6 +12,7 @@ use guipui::style::{Align, Justify, Length};
 use guipui::text::commands::SeenKey;
 use guipui::ui::Ui;
 use guipui_macros::component;
+use guipui_widgets::bars::{BarItem, BarsProps, bars};
 use guipui_widgets::controls::{field, panel};
 use guipui_widgets::drawer::{DrawerProps, drawer};
 use guipui_widgets::theme::{Theme, theme};
@@ -22,7 +23,7 @@ use crate::kit::backdrop::{Palette, backdrop};
 use crate::kit::code::{CodeViewProps, code_view};
 use crate::kit::look::ring_ready;
 use guipui_widgets::choice::segmented;
-use guipui_widgets::icons::{Icon, icon};
+use guipui_widgets::icons::Icon;
 
 const SIDEBAR: f32 = 224.0;
 const PAGE: f32 = 880.0;
@@ -241,37 +242,10 @@ fn theme_command(app: &App, name: &str, title: &str, preset: Preset) -> Command<
         .checked(Preset::of(&app.theme) == preset)
 }
 
-fn menu_button(theme: &Theme, name: &str, label: &str, message: Msg) -> Element<Msg> {
-    let theme = *theme;
-    row()
-        .key(name)
-        .label(label)
-        .size(44, 44)
-        .shrink(0)
-        .align(Align::Center)
-        .justify(Justify::Center)
-        .paint(ring_ready(&theme, theme.radius))
-        .hovered(|paint| Paint { background: Some(theme.accent.with_alpha(0.12)), ..paint })
-        .focused(|paint| theme.focused(paint))
-        .cursor(Cursor::Pointer)
-        .on_press(message)
-        .child(icon(Icon::Menu, 22.0, theme.text))
-}
-
-fn top_bar(app: &App, safe: Insets) -> Element<Msg> {
-    let theme = app.theme;
+fn with_bars(app: &App, page: Element<Msg>) -> Element<Msg> {
     let title = app.open.and_then(find).map_or("Kitchen sink", |entry| entry.title);
-    let clear = Color::TRANSPARENT;
-    let edge = Border { width: 1.0, colors: Sides { top: clear, left: clear, right: clear, bottom: theme.line } };
-    row()
-        .height(52.0 + safe.top)
-        .shrink(0)
-        .padding(Insets { top: safe.top, left: 4.0 + safe.left, right: 4.0 + safe.right, bottom: 0.0 })
-        .gap(4)
-        .align(Align::Center)
-        .paint(Paint { background: Some(theme.surface), border: Some(edge), ..Paint::default() })
-        .child(menu_button(&theme, "drawer-open", "Open the menu", Msg::Drawer(true)))
-        .child(text(title).font_size(16).weight(600).color(theme.text).truncate().expand(1))
+    let menu = BarItem::new("Open the menu", Icon::Menu, Msg::Drawer(true));
+    bars(BarsProps { leading: vec![menu], ..BarsProps::new(title) }, page)
 }
 
 fn in_drawer(app: &App, safe: Insets, page: Element<Msg>) -> Element<Msg> {
@@ -292,18 +266,20 @@ fn window(cx: &mut Cx, app: &App) -> Element<Msg> {
     };
     let safe = cx.safe_area();
     let (across, down) = if narrow { (12.0, 16.0) } else { (24.0, 26.0) };
-    let left = if narrow { safe.left } else { 0.0 };
-    let round = Insets { top: down, right: across + safe.right, bottom: down + safe.bottom, left: across + left };
+    let right = if narrow { 0.0 } else { safe.right };
+    let round = Insets { top: down, right: across + right, bottom: down + safe.bottom, left: across };
     let page = scroll()
         .key(format!("page-{}", app.open.unwrap_or("home")))
         .expand(1)
         .align(Align::Center)
         .padding(round)
         .child(page.width(Length::Fill(1.0)).max_width(PAGE));
-    let page =
-        if narrow { page } else { column().expand(1).padding(Insets { top: safe.top, ..Insets::ZERO }).child(page) };
-    let frame = if narrow { column().child(top_bar(app, safe)) } else { row().child(sidebar(app, safe)) };
-    let frame = frame.size(Length::Fill(1.0), Length::Fill(1.0)).child(page);
+    let frame = if narrow {
+        with_bars(app, page)
+    } else {
+        let page = column().expand(1).padding(Insets { top: safe.top, ..Insets::ZERO }).child(page);
+        row().size(Length::Fill(1.0), Length::Fill(1.0)).child(sidebar(app, safe)).child(page)
+    };
     let flow = app.flow.clone();
     let tapped = move |_: &SeenKey| -> Option<Msg> {
         flow.tap();

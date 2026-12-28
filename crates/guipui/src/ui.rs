@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::component::{Action, Proxy, Task};
+use crate::component::{Action, Proxy, Screen, Task};
 use crate::element::{Element, Shading};
 use crate::event::{Event, Key, Modifiers, PointerButton, PointerId, PointerKind, Response, Shortcut, SwipeWay};
 use crate::file::File;
@@ -253,6 +253,7 @@ pub struct Ui<M> {
     root: Element<M>,
     size: Size,
     safe_area: Insets,
+    covered: Vec<Rect>,
     keyboard: f32,
     fills_edges: bool,
     measure: Box<dyn TextMeasure>,
@@ -343,6 +344,7 @@ impl<M: Clone> Ui<M> {
             root,
             size,
             safe_area: Insets::ZERO,
+            covered: Vec::new(),
             keyboard: 0.0,
             fills_edges: false,
             measure: Box::new(FixedMeasure),
@@ -482,6 +484,15 @@ impl<M: Clone> Ui<M> {
         }
     }
 
+    /// A host calls this with just where a phone's clock and camera are, if it knows. An interface that fills the edges can
+    /// put things beside them, inside the safe area.
+    pub fn set_covered(&mut self, covered: Vec<Rect>) {
+        if covered != self.covered {
+            self.covered = covered;
+            self.fit_room();
+        }
+    }
+
     /// A host calls this with how much of the bottom the keyboard on the screen covers. The interface always stays above
     /// it, and what's typed in moves to where it can be seen.
     pub fn set_keyboard(&mut self, height: f32) {
@@ -509,7 +520,9 @@ impl<M: Clone> Ui<M> {
         // What the keyboard covers at the bottom is no longer the interface's to stay clear of.
         let bottom = (self.safe_area.bottom - self.keyboard).max(0.0);
         let told = if self.fills_edges { Insets { bottom, ..self.safe_area } } else { Insets::ZERO };
-        self.tree.set_screen(self.room().size(), told);
+        let covered = if self.fills_edges { self.covered.clone() } else { Vec::new() };
+        let screen = Screen { size: self.room().size(), safe_area: told, covered, keyboard: self.keyboard };
+        self.tree.set_screen(screen);
         self.tree.invalidate();
         self.undrawn = true;
     }

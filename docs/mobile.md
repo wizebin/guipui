@@ -72,6 +72,27 @@ They're at the sides as well: of a phone that's turned, and of an iPhone Duo, wh
 the middle of the page clear with `safe_edges(&[Edge::Left, Edge::Right], ..)`. On a Duo an application built with Xcode 27.0 ends
 beside the strip, and one built with 27.1 or later has it to draw on.
 
+### A title and tabs
+
+`bars` puts a title, the way back and tabs around a page, all clear of the edges:
+
+```rust
+let props = BarsProps {
+    leading: vec![BarItem::new("Back", Icon::Left, Message::Back)],
+    tabs: vec![
+        BarItem::new("Notes", Icon::List, Message::Go(Place::Notes)),
+        BarItem::new("Saved", Icon::Star, Message::Go(Place::Saved)),
+    ],
+    chosen: Some(0),
+    ..BarsProps::new("Notes")
+};
+bars(props, page)
+```
+
+The tabs are under the page on most phones. On an iPhone Duo they go in the strip beside it with the buttons, under the clock, as
+long as there's room. For a strip of your own, `cx.whole_screen().covered` is where the clock is, from iOS 27.1 on. iOS blurs what's
+drawn behind the clock, so keep lines and words from crossing it.
+
 For anything else, `cx.safe_area()` gives a component the four distances. They're zero on a desk, and where the interface
 doesn't fill the edges, so the same code is right everywhere. Menus and other floating things stay clear of them by themselves.
 

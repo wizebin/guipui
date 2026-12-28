@@ -66,6 +66,10 @@ pub mod date_pickers {
     pub mod builders;
     pub mod rsx;
 }
+pub mod bars {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod dialogs {
     pub mod builders;
     pub mod rsx;

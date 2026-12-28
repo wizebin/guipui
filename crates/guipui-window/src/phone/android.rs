@@ -4,7 +4,7 @@ use android_activity::input::{ImeOptions, InputType, TextInputAction, TextInputS
 use android_activity::ndk::configuration::UiModeNight;
 use android_activity::{AndroidApp, InsetType};
 use android_system_properties::AndroidSystemProperties;
-use guipui::geometry::Insets;
+use guipui::geometry::{Insets, Rect};
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use guipui::ui::edit::Typing;
@@ -160,6 +160,11 @@ fn hold(activity: &Activity, held: Held) {
     let [start, end] = held.selected.map(|end| end as usize);
     let selection = TextSpan { start, end };
     activity.set_text_input_state(TextInputState { text: held.text, selection, compose_region: None });
+}
+
+/// It has them all in what's kept clear of.
+pub fn covered(_window: &Window) -> Vec<Rect> {
+    Vec::new()
 }
 
 /// Gives the keyboard what's in the field that has the focus, and shows or hides it as that changes.

@@ -7,7 +7,7 @@ use guipui::element::Element;
 use guipui::event::Modifiers;
 use guipui::file::File;
 #[cfg(any(target_os = "ios", target_os = "android"))]
-use guipui::geometry::Insets;
+use guipui::geometry::{Insets, Rect};
 use guipui::geometry::{Point, Size};
 use guipui::paint::Color;
 use guipui::paint::display::{DrawCommand, Scrollbars};
@@ -35,9 +35,9 @@ use winit::window::{Fullscreen, WindowAttributes, WindowId, WindowLevel};
 use crate::input::cursor_icon;
 use crate::multi_window::{find, size_of};
 #[cfg(target_os = "android")]
-use crate::phone::android::{self, keyboard, safe_area, show_clock_on};
+use crate::phone::android::{self, covered, keyboard, safe_area, show_clock_on};
 #[cfg(target_os = "ios")]
-use crate::phone::ios::{self, keyboard, safe_area, show_clock_on};
+use crate::phone::ios::{self, covered, keyboard, safe_area, show_clock_on};
 use crate::screen::{Graphics, Screen, Shared, pixels_of, present, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
@@ -454,8 +454,9 @@ impl<M: Clone> Pane<M> {
             bottom: edges.bottom / scale,
             left: edges.left / scale,
         });
-        let covered = keyboard(&open.window) / scale;
-        self.ui.set_keyboard(covered);
+        let place = |rect: Rect| Rect::new(rect.x / scale, rect.y / scale, rect.width / scale, rect.height / scale);
+        self.ui.set_covered(covered(&open.window).into_iter().map(place).collect());
+        self.ui.set_keyboard(keyboard(&open.window) / scale);
     }
 
     pub fn draw(&mut self, fonts: &Fonts, now: Instant, seconds: f32, always: bool) {

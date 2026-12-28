@@ -740,20 +740,20 @@ fn every_page_rests_once_it_has_been_used_and_left() {
 fn a_narrow_window_keeps_the_pages_in_a_drawer() {
     let mut driven = Driven::sized(Size::new(390.0, 780.0));
     assert!(driven.ui.find("entries").is_none());
-    driven.click("drawer-open");
+    driven.click("Open the menu");
     driven.run(0.4);
     driven.click("open-buttons");
     driven.run(0.6);
     assert!(driven.ui.find("entries").is_none(), "choosing one closes it");
     driven.expect("Buttons");
-    driven.click("drawer-open");
+    driven.click("Open the menu");
     driven.run(0.4);
     let outside = Point::new(370.0, 400.0);
     driven.event(Event::PointerDown { pointer: PointerId::MOUSE, position: outside, kind: PointerKind::Mouse });
     driven.event(Event::PointerUp { pointer: PointerId::MOUSE, position: outside });
     assert!(!driven.app.drawer, "so does pressing beside it");
     driven.ui.resize(WIDE);
-    assert!(driven.ui.find("entries").is_some() && driven.ui.find("drawer-open").is_none());
+    assert!(driven.ui.find("entries").is_some() && driven.ui.find("Open the menu").is_none());
 }
 
 #[test]
@@ -774,7 +774,7 @@ fn a_finger_opens_and_closes_the_menu_of_a_narrow_window() {
 fn a_finger_scrolls_the_menu_of_a_narrow_window() {
     for lean in [0.0, 0.3, -0.3, -0.9] {
         let mut driven = Driven::sized(Size::new(390.0, 660.0));
-        driven.click("drawer-open");
+        driven.click("Open the menu");
         driven.run(1.0);
         let top = |driven: &mut Driven| driven.ui.find("open-buttons").unwrap().rect.y;
         let before = top(&mut driven);

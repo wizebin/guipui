@@ -417,6 +417,12 @@ pub const GROUPS: &[Group] = &[
                 "side panel sheet menu slide swipe navigation hamburger bottom"
             ),
             entry!(
+                bars from widget bars,
+                "Bars",
+                "A title, the way back and tabs around a page. A folding phone has them beside it, under the clock.",
+                "phone mobile tab bar rail navigation safe area iphone duo fold header"
+            ),
+            entry!(
                 toasts from widget toast,
                 "Toasts",
                 "A note in the corner that leaves by itself.",

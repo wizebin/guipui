@@ -3,15 +3,17 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use dispatch2::MainThreadBound;
-use guipui::geometry::Insets;
+use guipui::geometry::{Insets, Rect};
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use guipui::ui::edit::Typing;
 use objc2::ffi::objc_msgSend;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_foundation::{NSDictionary, NSNotification, NSNotificationCenter, NSRange, NSSet, NSString, NSURL, NSValue};
+use objc2_foundation::{
+    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSRange, NSRect, NSSet, NSString, NSURL, NSValue,
+};
 use objc2_ui_kit::{
     NSValueUIGeometryExtensions, UIAccessibilityDarkerSystemColorsEnabled, UIAccessibilityIsReduceMotionEnabled,
     UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UIOpenURLContext,
@@ -278,6 +280,29 @@ pub fn safe_area(window: &Window) -> Insets {
         bottom: safe.bottom as f32 * scale,
         left: safe.left as f32 * scale,
     }
+}
+
+/// Just where the clock and the camera are, in pixels. Only iOS 27.1 and later say.
+pub fn covered(window: &Window) -> Vec<Rect> {
+    let asked = sel!(reservedRegionsOfKind:);
+    let (Some(view), Some(kinds)) = (view(window), AnyClass::get(c"UIViewReservedRegionKind")) else {
+        return Vec::new();
+    };
+    if !view.respondsToSelector(asked) {
+        return Vec::new();
+    }
+    // SAFETY: as Apple's `UIViewReservedRegion.h` has them.
+    let regions: Retained<NSArray<AnyObject>> = unsafe {
+        let kind: Retained<AnyObject> = msg_send![kinds, occlusionRegionKind];
+        msg_send![&view, reservedRegionsOfKind: &*kind]
+    };
+    let scale = window.scale_factor() as f32;
+    let frames = regions.iter().map(|region| -> NSRect { unsafe { msg_send![&region, frame] } });
+    let pixels = frames.map(|frame| {
+        let [x, y, width, height] = [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height];
+        Rect::new(x as f32 * scale, y as f32 * scale, width as f32 * scale, height as f32 * scale)
+    });
+    pixels.collect()
 }
 
 /// How much of the window it covers, in pixels.

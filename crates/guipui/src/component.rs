@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::animation::Animated;
 use crate::element::{Changed, Element, Joins};
-use crate::geometry::{Insets, Size};
+use crate::geometry::{Insets, Rect, Size};
 use crate::id::NodeId;
 use crate::platform::Preferences;
 use crate::style::Number;
@@ -565,10 +565,17 @@ pub struct Cx<'a> {
     used: Vec<TypeId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Screen {
+/// What the interface has to be shown on. `.provide(..)` another for what's inside something that keeps clear of some of it
+/// already, or that's made to look like a phone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Screen {
+    /// Without what the keyboard covers.
     pub size: Size,
     pub safe_area: Insets,
+    /// What a phone's clock and camera are over, where it says.
+    pub covered: Vec<Rect>,
+    /// How tall the keyboard on the screen is, or 0 while there's none.
+    pub keyboard: f32,
 }
 
 impl<'a> Cx<'a> {
@@ -600,6 +607,11 @@ impl<'a> Cx<'a> {
     /// the edges, as the whole of it stays clear of them otherwise. The keyboard is never in it.
     pub fn safe_area(&mut self) -> Insets {
         self.context::<Screen>().map_or(Insets::ZERO, |screen| screen.safe_area)
+    }
+
+    /// All that's known of what this is shown on.
+    pub fn whole_screen(&mut self) -> Screen {
+        self.context::<Screen>().map_or_else(Screen::default, |screen| (*screen).clone())
     }
 
     /// What the person has asked of their system. Whatever asks is rendered again as it changes.

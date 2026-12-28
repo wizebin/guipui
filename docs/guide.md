@@ -343,6 +343,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `toasts`, `banner`, `color_picker` | `guipui_widgets::toast`, `guipui_widgets::color_picker` |
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
+| `bars`, `safe_area`, `safe_edges` | `guipui_widgets::bars`, `guipui_widgets::safe_area` |
 | `menu`, `popup` | `guipui_widgets::menu` |
 | `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |

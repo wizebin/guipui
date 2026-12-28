@@ -9,6 +9,9 @@ Nothing to change, unless you fill in every field of `Window` or `TextMenu`, or 
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
+- **`bars`** puts a title, buttons and tabs around a page, or beside it in the strip an iPhone Duo has its clock in.
+- **`cx.whole_screen()`** is all that's known of the screen, with where the clock is and how tall the keyboard is. A `Screen` can be
+  provided to what's inside something.
 - **The menu of text** is a short bar for a finger, clear of what's selected. One of your own is told of that by `TextMenu::around`.
 - **`Float::around`** puts something above a part of the window, or below it.
 - **Hints** go once what they're about is pressed, and never show for what's in a menu that came from it.

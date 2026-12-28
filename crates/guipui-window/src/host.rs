@@ -11,9 +11,9 @@ use guipui::element::Element;
 use guipui::event::Shortcut;
 use guipui::event::{Direction, Event, Key, KeyChange, Modifiers, PointerButton, PointerId, PointerKind, steer};
 use guipui::file::File;
-#[cfg(any(target_os = "ios", target_os = "android"))]
-use guipui::geometry::Insets;
 use guipui::geometry::Point;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use guipui::geometry::{Insets, Rect};
 use guipui::platform::Preferences;
 use guipui::profile::{self, Phase};
 use guipui::text::fonts::Fonts;
@@ -145,7 +145,7 @@ pub struct Host<M: Clone> {
     reopened: Option<Retained<Reopened>>,
     pads_kept: bool,
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    edges: (Insets, f32),
+    edges: (Insets, Vec<Rect>, f32),
     #[cfg(target_os = "linux")]
     wayland: Option<Wayland>,
     pads: Option<Pads>,
@@ -217,7 +217,7 @@ impl<M: Clone> Host<M> {
             reopened: None,
             pads_kept: false,
             #[cfg(any(target_os = "ios", target_os = "android"))]
-            edges: (Insets::ZERO, 0.0),
+            edges: (Insets::ZERO, Vec::new(), 0.0),
             #[cfg(target_os = "linux")]
             wayland: None,
             pads,
@@ -357,7 +357,8 @@ impl<M: Clone> Host<M> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     fn look_at_phone(&mut self) {
         let Some(open) = &self.main.open else { return };
-        let edges = (phone::safe_area(&open.window), phone::keyboard(&open.window));
+        let window = &open.window;
+        let edges = (phone::safe_area(window), phone::covered(window), phone::keyboard(window));
         let dark = phone::is_dark(&open.window);
         if self.edges != edges {
             self.edges = edges;
