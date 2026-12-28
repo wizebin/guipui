@@ -22,6 +22,7 @@ mod logger;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 mod menus;
 pub mod multi_window;
+pub mod native;
 pub mod pad;
 mod pane;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
@@ -83,6 +84,8 @@ use crate::link::is_scheme;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
+#[cfg(feature = "testing")]
+use crate::native::Called;
 use crate::pad::{Pad, PadButton, usual};
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::INTER;
@@ -331,6 +334,7 @@ pub struct Waker(Wakes);
 #[cfg(feature = "testing")]
 enum Asked {
     Window(Request),
+    Call(Called),
     #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
     Dialog(DialogAsked),
 }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["animator", "byte-explorer", "contacts", "disk-space", "home", "kitchen-sink", "screenshot", "svg-editor"]
+members = ["animator", "byte-explorer", "contacts", "disk-space", "home", "kitchen-sink", "native-calls", "screenshot", "svg-editor"]
 
 [workspace.package]
 edition = "2024"

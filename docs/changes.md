@@ -9,6 +9,8 @@ Nothing to change, unless you fill in every field of `Window` or `TextMenu`, or 
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
+- **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::hear`** is told what
+  they have to say. `Bench::called` and `Bench::answer` stand in for them in a test.
 - **`bars`** puts a title, buttons and tabs around a page, or beside it in the strip an iPhone Duo has its clock in.
 - **`cx.whole_screen()`** is all that's known of the screen, with where the clock is and how tall the keyboard is. A `Screen` can be
   provided to what's inside something.

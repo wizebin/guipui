@@ -2,7 +2,6 @@
 //! asks of its window all happen as they would.
 
 use std::cell::{Ref, RefCell, RefMut};
-#[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 use std::collections::VecDeque;
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
@@ -22,6 +21,7 @@ use crate::app::{App, Handle, parts};
 use crate::dialog::DialogAsked;
 use crate::link::Link;
 use crate::multi_window::Windows;
+use crate::native::{Answer, Called};
 use crate::started::Started;
 use crate::{Asked, Closing, Parts, Request, Showing, Waker, Wakes, Window};
 
@@ -66,6 +66,7 @@ pub struct Bench<Own: App> {
     parts: Parts<Own::Message>,
     asked: Receiver<Asked>,
     requests: Vec<Request>,
+    calls: VecDeque<Called>,
     windows: Windows<Own::Message>,
     fonts: Option<Fonts>,
     told_size: Option<Size>,
@@ -103,6 +104,7 @@ impl<Own: App> Bench<Own> {
             parts,
             asked,
             requests: Vec::new(),
+            calls: VecDeque::new(),
             windows: Windows::apart(fonts.clone()),
             fonts,
             told_size: None,
@@ -231,10 +233,26 @@ impl<Own: App> Bench<Own> {
         for asked in self.asked.try_iter() {
             match asked {
                 Asked::Window(request) => self.requests.push(request),
+                Asked::Call(called) => self.calls.push_back(called),
                 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
                 Asked::Dialog(dialog) => self.dialogs.push_back(dialog),
             }
         }
+    }
+
+    /// The first of `Handle::call`'s that hasn't been answered. A test has no Swift or Kotlin to do it.
+    pub fn called(&mut self) -> Option<&Called> {
+        self.sort_asked();
+        self.calls.front()
+    }
+
+    /// Answers the one that `called` gives. Panics if there's none.
+    #[track_caller]
+    pub fn answer(&mut self, answer: Answer) {
+        self.sort_asked();
+        let called = self.calls.pop_front().expect("nothing was called");
+        (called.done)(answer);
+        self.settle();
     }
 
     /// The system's dialog that's open, if there is one. None is shown in a test.

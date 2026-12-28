@@ -8,6 +8,7 @@ import com.google.androidgamesdk.GameActivity
 
 class MainActivity : GameActivity() {
     override fun onCreate(state: Bundle?) {
+        addCalls()
         super.onCreate(state)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Used with keys, Android would tint all of it as the one thing that has the focus.

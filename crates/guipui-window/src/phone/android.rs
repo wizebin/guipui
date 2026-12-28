@@ -9,11 +9,15 @@ use guipui::paint::Color;
 use guipui::platform::Preferences;
 use guipui::ui::edit::Typing;
 use guipui_host::phone::java::{ask, words};
-use jni::objects::JObject;
-use jni::{Env, jni_sig, jni_str};
+use jni::errors::LogErrorAndDefault;
+use jni::objects::{JByteArray, JClass, JObject, JString};
+use jni::refs::LoaderContext;
+use jni::sys::{jint, jlong};
+use jni::{Env, EnvUnowned, jni_sig, jni_str};
 use winit::window::Window;
 
 use crate::link::Link;
+use crate::native::{Data, NativeError, answered, told};
 use crate::phone::is_light;
 use crate::phone::mirror::{Held, Mirror};
 use crate::typed::Typed;
@@ -210,6 +214,49 @@ pub fn typed() -> Option<(Typed, bool)> {
     let state = activity()?.text_input_state();
     let (start, end) = (state.selection.start as u32, state.selection.end as u32);
     mirror.typed(Held { text: state.text, selected: [start.min(end), start.max(end)] })
+}
+
+/// Whether there's anything to do it, which there isn't without `Guipui.kt`.
+pub fn call(call: u64, name: &str, given: &Data) -> bool {
+    let begun = ask_activity("call Kotlin", |env, activity| {
+        // The system's own loader, which a thread of ours has, knows nothing of the application's classes.
+        let class = LoaderContext::FromObject(activity).load_class(env, jni_str!("com.guipui.Guipui"), true)?;
+        let (name, given) = (env.new_string(name)?, env.byte_array_from_slice(&given.0)?);
+        let given = [(call as i64).into(), (&name).into(), (&given).into()];
+        env.call_static_method(&class, jni_str!("call"), jni_sig!("(JLjava/lang/String;[B)V"), &given)?.v()
+    });
+    begun.is_some()
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_guipui_Guipui_answered(
+    mut env: EnvUnowned,
+    _class: JClass,
+    call: jlong,
+    state: jint,
+    data: JByteArray,
+) {
+    let heard = env.with_env(|env| -> Result<(), jni::errors::Error> {
+        let data = Data(env.convert_byte_array(&data)?);
+        let answer = match state {
+            0 => Ok(data),
+            1 => Err(NativeError::Failed(data.text().into_owned())),
+            _ => Err(NativeError::Missing),
+        };
+        answered(call as u64, answer);
+        Ok(())
+    });
+    heard.resolve::<LogErrorAndDefault>();
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_guipui_Guipui_told(mut env: EnvUnowned, _class: JClass, name: JString, data: JByteArray) {
+    let heard = env.with_env(|env| -> Result<(), jni::errors::Error> {
+        let data = Data(env.convert_byte_array(&data)?);
+        told(&name.try_to_string(env)?, data);
+        Ok(())
+    });
+    heard.resolve::<LogErrorAndDefault>();
 }
 
 /// Starts the application, which Android does by calling `android_main`.

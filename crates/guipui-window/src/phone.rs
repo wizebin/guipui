@@ -6,6 +6,8 @@ pub mod android;
 #[cfg(target_os = "ios")]
 pub(crate) mod ios;
 mod mirror;
+#[cfg(target_os = "ios")]
+pub(crate) mod native;
 
 use std::fmt::Display;
 

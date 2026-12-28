@@ -36,7 +36,10 @@ pub const APP: &[Made] = files!("app":
 
 pub const IOS: &[Made] = files!("ios":
     ".gitignore" from "gitignore",
-    "App/main.m",
+    "App/App.swift",
+    "App/Calls.swift",
+    "App/Guipui.swift",
+    "App/Guipui.h",
     "App/App.xcconfig",
     "App/Info.plist",
     "App/Assets.xcassets/Contents.json",
@@ -57,6 +60,8 @@ pub const ANDROID: &[Made] = files!("android":
     "app/build.gradle.kts",
     "app/src/main/AndroidManifest.xml",
     "app/src/main/java/{{id}}/MainActivity.kt" from "app/src/main/java/MainActivity.kt",
+    "app/src/main/java/{{id}}/Calls.kt" from "app/src/main/java/Calls.kt",
+    "app/src/main/java/com/guipui/Guipui.kt" from "app/src/main/java/Guipui.kt",
     "app/src/main/res/drawable/icon.xml",
     "app/src/main/res/values/styles.xml",
 );

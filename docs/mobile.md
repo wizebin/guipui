@@ -34,7 +34,7 @@ card-game/
 
 They're yours to change, and nothing writes over them later. Open `ios/App.xcodeproj` in Xcode or `android/` in Android
 Studio and press Run, and the Rust is built as part of it. Swift files put in `ios/App` and Kotlin beside `MainActivity.kt`
-are built with the rest.
+are built with the rest. `Guipui.swift` and `Guipui.kt` are guipui's own side of them, and so best left as they are.
 
 A phone starts the application from one line in `lib.rs`:
 
@@ -141,6 +141,54 @@ And in the `<activity>` of `AndroidManifest.xml`:
 ```
 
 `App::link` is told, whether it was open or not.
+
+## Swift and Kotlin
+
+What guipui has no word for, an application does in Swift and in Kotlin, and asks for from Rust by name:
+
+```rust,ignore
+self.handle.call("share", self.note.clone(), Message::Shared);
+```
+
+`call` takes text or bytes, and makes a message of the answer: `Ok(Data)`, or `Err(NativeError)` with why not. In `ios/App/Calls.swift`:
+
+```swift
+Guipui.on("share") { call in
+    guard let screen = Guipui.screen else { return call.fail("there's nowhere to show it") }
+    let sheet = UIActivityViewController(activityItems: [call.text], applicationActivities: nil)
+    sheet.completionWithItemsHandler = { _, shared, _, _ in call.answer(shared ? "yes" : "no") }
+    screen.present(sheet, animated: true)
+}
+```
+
+And in `Calls.kt`, beside `MainActivity.kt`:
+
+```kotlin
+Guipui.on("share") { call ->
+    val given = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, call.text)
+    startActivity(Intent.createChooser(given, null))
+    call.answer("offered")
+}
+```
+
+Both run on the main thread, and can answer later and from any other. Answer each call once: an iPhone answers for one that's
+forgotten, as when its sheet is swiped away, but Android can't tell. A whole screen is shown in the same way. On an iPhone it's
+presented from `Guipui.screen`, in SwiftUI with a `UIHostingController`. On Android it's an activity, whose
+`registerForActivityResult` has to be in `addCalls` itself and not in a call.
+
+For news that nobody asked for, such as the battery's, hear a name in Rust and tell it from either:
+
+```rust,ignore
+handle.hear("battery", |level| Message::Battery(level.text().into_owned()));
+```
+
+```swift
+Guipui.tell("battery", "80")
+```
+
+On a desk every call is answered with `NativeError::Missing`. In a test, `Bench::called` is what was asked for, and
+`Bench::answer` answers it. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
+shows a screen of its own on both.
 
 ## On a real iPhone
 

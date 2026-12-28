@@ -81,7 +81,7 @@ fn main() -> Result<(), RunError> {
 | [Accessibility](docs/accessibility.md) | Screen readers, and a checklist for elements of your own. |
 | [AI clients](docs/mcp.md) | Letting an AI read and use an application, and what it can't do. |
 
-`examples` also has a contacts list to learn from, a byte explorer for files of any size, an SVG editor, an animator, a disk space viewer and a screenshot tool.
+`examples` also has a contacts list to learn from, a phone application that calls Swift and Kotlin, a byte explorer for files of any size, an SVG editor, an animator, a disk space viewer and a screenshot tool.
 
 ## Crates
 
