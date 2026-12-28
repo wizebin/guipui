@@ -220,3 +220,21 @@ fn a_share_with_a_large_minimum_takes_from_the_others() {
     let mut ui = ui(row().size(400, 20).child(large).child(column().key("rest").expand(1)));
     assert_eq!((ui.rect("large").width, ui.rect("rest").width), (300.0, 100.0));
 }
+
+#[test]
+fn what_scrolls_has_the_room_there_is_only_if_what_holds_it_does() {
+    for (weight, expected) in [(0, 900.0), (1, 260.0)] {
+        let rows = scroll().key("rows").child(column().height(900));
+        let page = column::<()>().size(100, 300).child(column().height(40)).child(column().expand(weight).child(rows));
+        assert_eq!(Ui::new(Size::new(100.0, 300.0), page).layout().find("rows").unwrap().rect.height, expected);
+    }
+}
+
+#[test]
+fn shares_are_of_what_is_left_whatever_is_inside() {
+    let part = |key: &'static str, height: i32| column::<()>().key(key).child(column().height(height));
+    let page = column().size(100, 300).child(part("small", 20).expand(1));
+    let page = page.child(part("large", 100).height(Length::Fill(1.0))).child(column().height(60));
+    let ui = &mut Ui::new(Size::new(100.0, 300.0), page);
+    assert_eq!(["small", "large"].map(|key| ui.layout().find(key).unwrap().rect.height), [120.0, 120.0]);
+}

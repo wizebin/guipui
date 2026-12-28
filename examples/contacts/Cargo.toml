@@ -13,6 +13,7 @@ guipui-window.workspace = true
 
 [dev-dependencies]
 guipui = { workspace = true, features = ["testing"] }
+guipui-window = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

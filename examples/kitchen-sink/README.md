@@ -28,11 +28,13 @@ Demos are in `src/demos/<name>/rsx.rs` and `builders.rs`. Reusable components ar
 | offer a list to pick from? | `selects`, `combos` |
 | pick a date or a colour? | `date_pickers`, `color_pickers` |
 | split things into pages, sections or steps? | `tabs`, `accordion`, `wizards` |
-| show a great many rows? | `long_list` (all one height), `cull` (any height), `table` |
+| show a great many rows? | `long_list` (all one height), `conversation` (any height), `many_tiles`, `table` |
 | show things inside things? | `tree` |
-| let people put things in order? | `reorder` |
+| zoom with two fingers? | `zooming` |
+| let people put things in order? | `reorder`, `boards` (between lists) |
 | draw a chart? | `line_chart`, `bar_chart`, `donut` |
 | show progress, a state or a person? | `progress`, `badges`, `avatars` |
+| find an icon? | `icons` |
 | open something on top? | `tooltips`, `popovers`, `context_menus`, `dialogs`, `toasts` |
 | run something later? | `cx.effect` in `progress` and `buttons` |
 | change the cursor? | `cursors` |

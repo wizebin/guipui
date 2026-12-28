@@ -119,7 +119,8 @@ Mcp::new("drawing")
   read it.
 - **`.read_only(true)`** allows looking, scrolling and commands that read, and nothing else.
 - **`.on_change(..)`** says who is connected. Show it. `status.finished` means the client that started the application has
-  gone, which is a good time to close.
+  gone. That's a good time for an application that opened without a window, only for the client, to close. One with a window may be
+  in use by a person, so ask first.
 - **`mcp.control()`** opens and closes attaching while running, as for a setting. Closing it disconnects those attached. On
   Windows their connections stay open until they next say something, but nothing they say is heard.
 

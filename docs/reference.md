@@ -64,7 +64,8 @@ A pair does both, `on_press((open.set(false), Msg::Picked(index)))`, and an `Opt
 Beyond `on_press`: `on_hover(|over| ..)` and `on_focus(|focused| ..)` hear the pointer or focus come to the element
 or anything inside it and leave again; `on_pointer(|event| ..)` follows a pointer from its press on the element to
 its release wherever it strays, with its position in the element's own space, how hard it presses and how many
-clicks it makes, for anything dragged; `on_swipe(SwipeWay::Sideways, |swipe| ..)` hears a drag one way, and shares it
+clicks it makes, for anything dragged; `drag_item(name)` and `on_item_drop(|over| ..)` are for dragging one element to another;
+`on_pinch(|pinch| ..)` hears two fingers spread; `on_swipe(SwipeWay::Sideways, |swipe| ..)` hears a drag one way, and shares it
 with what scrolls; `on_button(PointerButton::Middle, |event| ..)` does the same for another
 button; `on_double_press(action)` hears the second press of two; and
 `shortcut(Shortcut::new(Key::Character('s')).control(), action)` binds a key that works while the element is on
@@ -80,7 +81,7 @@ the app's message type. A closure can hold something to go with it: `.map(move |
 ## Layout
 
 Lines (`row`, `column`), `wrap`, `stack`, `scroll`, `list` (virtual: only rows near the viewport are built, and a row's
-own state goes when it does), and
+own state goes when it does), `uneven_list` (the same with rows of any height), `tile_list` (the same with tiles that reflow),
 `tiles(min)` (equal columns, as many as fit at `min` wide or more, for cards that reflow), and
 `grid(rows, columns, cell)`: a region that scrolls both ways over rows and columns of cells, uniform or each its own
 size (`Tracks`), built only near the viewport and kept while they stay there, with `.pin(rows, columns)` holding
@@ -96,7 +97,7 @@ placed against their parent's box. Paint order is document order.
 
 `.on_layout(|rect| ..)` is told where something was laid out, whenever that changes, and `ui.rect_of("key")` and
 `ui.scroll_of("key")` say when asked. `ui.scroll_to_end("key")` and `scroll_to_start` go all the way, as for a log or a chat, and
-`ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
+`ui.scroll_to("key", offset)` to a place. `.sticks_to_end()` stays at the end as more comes. `ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
 those near what's showing have been built. For a handler to know, keep a `Place` with `cx.memo` and give it to the element with `.place_in(&place)`.
 Handlers can then read `place.get()`.
 
@@ -303,7 +304,8 @@ shows one, and [guide.md](guide.md#menus-and-shortcuts) puts them in menus with 
 `guipui-widgets` takes its look from a `Theme` (dark and light are built in), handed down with `.provide(theme)` and
 read with `theme(cx)`, which without one follows the system. Controls with nothing of their own to remember are functions that return an element the app
 finishes off: `button(&theme, "Save", Tone::Primary).on_press(Msg::Save)`, `field(&theme, value).on_change(..)`,
-`icon_button`, `checkbox`, `switch`, `slider(&theme, fraction, callback)`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
+`icon_button`, `checkbox`, `radio`, `switch`, `segmented`, `stepper`, `slider(&theme, fraction, callback)`,
+`stepped_slider(&theme, value, steps, callback)`, `progress_bar`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
 menu's box and lines, `popup(content, float, close)` floats anything with focus held inside and closing on a press
 outside or `Back`, and `dialog(&theme, title, body, close)` dims and blocks everything behind it. `drawer(props, panel, page)` slides a panel
 in from an edge of the page, by a finger too. `select(props)`
@@ -311,7 +313,9 @@ is a component that remembers whether it's open. `combo(props)` is a line of tex
 values holding it under the text without taking focus, where down and up light one, Enter or a press picks it,
 Enter with none lit keeps the text, and `Back` puts the list away. Its button opens them all in a list that
 scrolls (`tall_menu`) and takes focus, which is the controller's way in. `tree(props)` shows branches that open and close by a press or
-by left and right, with long names cut in the middle and shown whole as a hint. `table(props)` is headings pinned
+by left and right, with long names cut in the middle and shown whole as a hint. One can be `selected`, each can have something of yours at
+its end, and with `on_move` they're dragged about. `toasts(..)` stacks notices in a corner, each gone after a while. `color_picker(props)`
+has a square, a strip of hues and a code. `table(props)` is headings pinned
 over any number of rows, built only where they show, with columns dragged wider by their headings' edges and each
 cell focusable, pressable and able to ask for a menu. `palette(props)` finds a command by typing part of its name, `menu_bar(props)` draws a
 menu bar where the system has none, and `shortcuts(props)` lets people change the keys. Components take what they do as a `Callback<T, M>`, which compares, so

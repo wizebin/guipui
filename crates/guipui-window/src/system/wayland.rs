@@ -5,8 +5,8 @@ use std::ffi::{OsString, c_void};
 use std::fs::File as OpenFile;
 use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
 use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, spawn};
 use std::time::{Duration, Instant};
@@ -492,7 +492,7 @@ impl Drop for Wayland {
 mod tests {
     use std::path::PathBuf;
 
-    use super::paths;
+    use super::{paths, uri_list};
 
     #[test]
     fn lists_of_files_are_read_whoever_wrote_them() {

@@ -300,24 +300,50 @@ form_row(&THEME, "Email", email, shown(draft.email_problem()))
 Trying to add marks it as tried and, with something wrong, moves the focus there with `ui.focus_key("email")`. So nobody is
 told off for a field they haven't got to.
 
-**Testing it.** `Handle::apart()` gives a `Handle` with no window, and what's sent through it. The tests take each message
-from there as the window would, so they wait for the threads and never sleep.
+**Testing it.** With the `testing` feature of `guipui-window`, a `Bench` runs the whole application as its window would, and
+keeps what it asks of that window:
+
+```rust
+let mut bench = Bench::new(Size::new(480.0, 640.0), |handle, _window| App::new(path, handle));
+bench.wait_until(|app| app.status == Status::Saved);
+bench.act(|ui| ui.activate_role(Role::Button, "Add…"));
+bench.act(|ui| ui.type_text("Ada"));
+assert!(bench.close(Closing::Window));
+```
+
+`act` gives the application the messages that come of what's done. `bench.requests()` is what it has asked of its window, such as a new
+title. Work on other threads may be done before the next line or not, so wait for it, and don't check what shows meanwhile.
+
+`Handle::apart()` is less: a `Handle` with no window, and what's sent through it.
 
 ## Where things are
 
 | For | `use` |
 | --- | --- |
-| `column`, `row`, `text`, `input`, `list`, `scroll` | `guipui::element` |
-| `button`, `field`, `checkbox`, `slider`, `tabs`, `form_row` | `guipui_widgets::controls` |
+| `column`, `row`, `text`, `input`, `list`, `uneven_list`, `tile_list`, `scroll` | `guipui::element` |
+| `button`, `field`, `checkbox`, `slider`, `stepped_slider`, `tabs`, `form_row` | `guipui_widgets::controls` |
+| `radio`, `segmented`, `stepper` | `guipui_widgets::choice` |
+| `badge`, `count_badge`, `avatar` | `guipui_widgets::badge` |
+| `progress_bar`, `progress_ring`, `spinner`, `level_meter` | `guipui_widgets::progress` |
+| `Icon`, `icon` | `guipui_widgets::icons` |
+| `toasts`, `color_picker` | `guipui_widgets::toast`, `guipui_widgets::color_picker` |
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `menu`, `popup` | `guipui_widgets::menu` |
 | `select`, `combo`, `table`, `tree`, `dock`, `palette` | `guipui_widgets::select` and so on, each with its own name |
-| `Theme`, `theme(cx)` | `guipui_widgets::theme` |
+| `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
+| `Point`, `Size`, `Rect`, `Insets` | `guipui::geometry` |
 | `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
 | `Color`, `Paint`, `Transform` | `guipui::paint` |
 | `Animated`, `Steps`, `Feel`, `Curve` | `guipui::animation` |
 | `Cx`, `component`, `Callback` | `guipui::component` |
+| `Key`, `Shortcut`, `Event`, `PointerEvent`, `Pinch`, `ItemOver` | `guipui::event` |
+| `Command`, `Reply` | `guipui::command` |
+| `Keymap` | `guipui::keymap` |
+| `Menu` | `guipui::menu` |
+| `Role` | `guipui::access` |
+| `File` | `guipui::file` |
+| `Cursor`, `Preferences` | `guipui::platform` |
 | `#[component]`, `rsx!` | `guipui_macros` |
 | `run_app`, `App`, `Handle` | `guipui_window::app` |
 | `Window`, `run`, `Request` | `guipui_window` |
@@ -328,13 +354,96 @@ Some things that are easy to trip over:
   `theme.text_size` beside the ready-made controls.
 - What's pressed has the focus once the button is let go over it. For a press that begins a drag, call `ui.focus_key` as it
   goes down.
-- `on_key` isn't told what's held along with a key. `ui.modifiers()` says.
+- `on_key` isn't told what's held along with a key, and `on_press` isn't either. `ui.modifiers()` says, in `update`.
+- A `scroll` in a plain `column` is as tall as what's in it, and so never scrolls. Give that `column` `.expand(1)`, and whatever it's
+  in. [Sizes and places](#sizes-and-places) has more.
 - A `list` is exact to about eight million pixels, which is 400,000 rows of 20. For more, keep the row at the top yourself and
   draw what's in sight: `examples/byte-explorer/src/rows.rs` does, for files of any size.
 
 [The kitchen sink](../examples/kitchen-sink) has a "How do I..." table, and the code of everything it shows. There are
 applications of a single file too: `cargo run -p guipui-window --example counter`, and `clock`, which hears from another
 thread.
+
+## Sizes and places
+
+A `column` puts what's in it one under another, and a `row` side by side. Along that line, and only there:
+
+| | |
+| --- | --- |
+| nothing | As big as what's in it. With too little room it's made smaller, though not so small that what's in it doesn't fit. |
+| `.expand(1)` | A share of the room that's left once the rest have had theirs, however big what's in it is. Two with the same number come out the same size, and one with 2 is twice as big. |
+| `.shrink(0)` | Never made smaller. Buttons and tabs have this already. |
+
+`Length::Fill(1.0)` as a width or height is the same as `.expand(1)` along the line. Across it, it takes all there is. `.fill()` is that both
+ways, so it does for the outermost element, and wherever you'd rather not think about which way the line goes.
+
+Across the line, a child is as wide as its `column` or as tall as its `row`, unless it has a size, or `align` says otherwise.
+
+- `.align(..)` places what's inside across the line, and `.justify(..)` along it. `.center_content()` is both.
+- `.align_x(..)`, `.align_y(..)` and `.center_self()` place this one in what holds it. Along the line there may be nowhere to
+  go: put `row().expand(1)` before something to push it to the far end.
+- For something that scrolls to have the rest of a window, everything it's in, from the root down, has to have a height or
+  `.expand(1)`. One that's left out is as tall as what's in it, and then nothing inside it needs to scroll.
+- `.absolute()` takes a child out of the line, and places it against the whole box of its parent, over the padding. It starts
+  at the top left. `.align_x(Align::End)` and `.align_y(Align::End)` take it to the other sides, and margins move it from there:
+
+```rust
+stack().child(picture).child(badge.absolute().align_x(Align::End).margin(Insets { right: 6.0, top: 6.0, ..Insets::ZERO }))
+```
+
+- `.outline(2, color)` draws a line round the outside, which takes no room, so what's selected doesn't push the rest about. A
+  `border` does take room.
+- `ui.measure()` measures text before it's shown, as for a column as wide as its longest name.
+
+## Lists
+
+| | |
+| --- | --- |
+| `list(count, height, row)` | Every row is as tall as the others. Any number of them. |
+| `uneven_list(count, guess, row)` | Each is as tall as what's in it. |
+| `tile_list(count, least_width, height, tile)` | As many across as fit, each at least so wide. |
+| `grid(rows, columns, cell)` | Scrolls both ways, with headings held in place. `Tracks::sized` gives each row or column a size of its own. |
+
+All of them make only what's near the view, so they need a height, or `.expand(1)` in something that has one. Margins on a row
+are ignored: use padding.
+
+A chat or a log is an `uneven_list` that begins at its end and stays there, unless the user has scrolled up to read:
+
+```rust
+uneven_list(messages.len(), 60, move |place| bubble(&messages[place]).key(messages[place].id.to_string()))
+    .key("messages")
+    .sticks_to_end()
+    .expand(1)
+```
+
+The keys are how it holds still while older messages are put in above what's being read. `ui.scroll_to_row("messages", place)`,
+`ui.scroll_to_end("messages")` and `ui.scroll_to("messages", offset)` move it. Until a row has been seen it counts as `guess` tall, so
+the scrollbar settles as it goes.
+
+## Drag things about
+
+`.drag_item(name)` lets an element be dragged, and `.on_item_drop(..)` takes what's dropped. The name says what it is, and is yours
+to choose:
+
+```rust
+row()
+    .key(card.id.to_string())
+    .drag_item(card.id.to_string())
+    .on_item_over(move |over: Option<&ItemOver>| Msg::Over(over.map(|over| (place, over.along(Axis::Vertical) > 0.5))))
+    .on_item_drop(move |over: &ItemOver| Msg::Drop(over.item.clone(), place))
+```
+
+- `along` is how far along the element the pointer is, from 0 to 1: before the middle is before this card, and after it is after.
+- The nearest element around the pointer that takes items has it. So a card can say where among the others, and the column
+  behind them, which takes items too, is for the space under the last.
+- A mouse picks one up at once, and a finger after resting on it. Near the end of something that scrolls, that scrolls.
+- A keyboard can't drag. Give another way to do the same, such as a menu.
+
+`tree` in `guipui-widgets` has this built in: with `on_move` its branches are dragged into and between each other, and gives a `Move`
+that `apply` does to your branches. For one list, the kitchen sink's Drag to reorder can be done with keys as well.
+
+`.on_pinch(|pinch| ..)` hears two fingers on a screen or a Mac's trackpad, and a wheel turned with Control held, for zooming. `by` is
+how many times bigger, and `position` what should stay where it is.
 
 ## Keep a big view quick
 
@@ -523,6 +632,7 @@ These methods of `App` hear of the rest:
 | `opened` | Once, with the interface in place. |
 | `idle` | After anything has happened, and not otherwise. Return true if there's something new to show. |
 | `tick` | How often `idle` should run at least. It's asked again whenever anything happens, so it can be often only while something moves. Also for a clock, or for what's done once nobody has touched the application for a while. |
+| `started_again` | Another copy was started, where `Window::only_copy` lets there be only one. |
 | `dropped` | A file dropped where no element takes it. |
 | `close_requested` | The user is closing the window or quitting, and which. Return false to keep it open. |
 | `closing` | Once, as it closes. |
@@ -566,7 +676,7 @@ fn close_requested(&mut self, _why: Closing, _ui: &mut Ui<Msg>) -> bool {
 `close_requested` is asked when the user closes the window, and returns false to keep it open, as to ask about unsaved work
 or to stay in the tray. `Request::Close` closes it without asking. The others are `Title`, `Visible`, `Focus`, `Minimize`,
 `Maximize`, `Move`, `Resize`, `Fullscreen`, `Cover` (over the whole screen, with no space of its own on macOS), `OnTop`,
-`ClickThrough` (the pointer goes to what's behind) and `Drag` (from a press on your own title bar, moves the window with the
+`ClickThrough` (the pointer goes to what's behind), `ShowFile` (in the file manager) and `Drag` (from a press on your own title bar, moves the window with the
 pointer). `Visit` opens a web page in the user's browser.
 
 ### Links into it
@@ -609,6 +719,23 @@ A link goes to the copy of the application that's already open, and brings it to
 starts another copy for it, which passes the link on and returns from `run`, so do little before `run`. For a copy of its own
 for each link, set `Window::links_reuse_window` to false; a Mac always uses the open one. Starting the application without a
 link still opens another copy.
+
+### One copy at a time
+
+Starting an application twice opens it twice, except from a Mac's Finder or Dock. To have only one, give it a name that nothing else
+has:
+
+```rust
+Window { only_copy: Some("com.example.pages".to_owned()), ..Window::default() }
+
+fn started_again(&mut self, started: &Started, _ui: &mut Ui<Msg>) {
+    self.open(started.arguments.iter().map(|argument| started.folder.join(argument)));
+}
+```
+
+The second copy hands over what it was started with and returns from `run`, and the first comes to the front. A link still
+goes to `link`. Each user of the computer has a copy of their own. On Linux it needs `XDG_RUNTIME_DIR`, which a desktop sets, and
+without it another copy opens.
 
 ### Several windows
 
@@ -678,7 +805,8 @@ the usual ones.
 To let people change shortcuts, show `guipui_widgets::shortcuts` with `ui.commands()` and a `Keymap`. It gives back the
 changed `Keymap`: pass that to `ui.set_keymap(..)`, and the menus, the palette and the keys all follow. Save it with
 `keymap.to_string()` and read it with `Keymap::parse(..)`, which skips lines it can't read. A command's name is what's saved,
-so keep names the same between versions. For a control of your own, `.on_shortcut(..)` hears every key while focused.
+so keep names the same between versions. To show a shortcut, print it: `format!("{shortcut}")` is ⇧⌘C on a Mac and Ctrl+Shift+C
+elsewhere. For a control of your own, `.on_shortcut(..)` hears every key while focused.
 
 ### Editing text
 
@@ -906,7 +1034,7 @@ row().drag_files(move || vec![File::held("notes.txt", notes.clone())])
 - Elsewhere nothing happens, so give another way too, such as a Save button. A host of your own finds the files at
   `ui.take_carried_out()`.
 
-To open and save, turn on `guipui-window`'s `dialogs` feature. The answer comes on another thread, so send
+To open and save, turn on `guipui-window`'s `dialogs` feature, without which there's no `guipui_window::dialog`. The answer comes on another thread, so send
 it as a message:
 
 ```rust
@@ -1075,9 +1203,10 @@ browser's console. To have them elsewhere, set up a logger before calling `run`.
 
 ## A host of your own
 
-Anything that can draw a display list can hold a guipui interface. After handing `Ui` its events, draw when
+Anything that can draw a display list can hold a guipui interface. `ui.display_list()` leaves pictures made by `painted` as places
+to fill: `ui.render(..)` and the renderers in `guipui-wgpu` and `guipui-bevy` paint them. After handing `Ui` its events, draw when
 `ui.needs_frame()` says so. When it doesn't, `ui.next_timer()` says in how many seconds it next will, and `ui.idle(seconds)`
-tells it that they've passed. `ui.caret_area()` is where to put an input method's window.
+tells it that they've passed. After the display list has been taken, `ui.caret_area()` is where to put an input method's window.
 
 Send `Event::KeyChange` for each key beside the `Key` or `Text` it makes, `Event::Button` for every mouse button but the main one,
 and `Event::LetGo` when the window loses the focus. The secondary button going down is sent as `Event::Secondary` too, after

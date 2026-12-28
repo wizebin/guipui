@@ -885,6 +885,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Its share of what has to be given up along its parent's line when there's too little room. None keeps it whole.
     pub fn shrink(mut self, weight: impl Number) -> Self {
         self.style.shrink = weight.to_f32();
         self
@@ -914,21 +915,26 @@ impl<M> Element<M> {
         self
     }
 
+    /// Where what's inside goes along the line, when there's room to spare.
     pub fn justify(mut self, justify: Justify) -> Self {
         self.style.justify = justify;
         self
     }
 
+    /// Where what's inside goes across the line: up and down in a `row`, and side to side in a `column`. It stretches unless
+    /// told otherwise.
     pub fn align(mut self, align: Align) -> Self {
         self.style.align = align;
         self
     }
 
+    /// Where this one goes in what holds it, side to side, whatever that says of the rest.
     pub fn align_x(mut self, align: Align) -> Self {
         self.style.align_x = Some(align);
         self
     }
 
+    /// Where this one goes in what holds it, up and down, whatever that says of the rest.
     pub fn align_y(mut self, align: Align) -> Self {
         self.style.align_y = Some(align);
         self
@@ -945,6 +951,8 @@ impl<M> Element<M> {
         self.align(Align::Center).justify(Justify::Center)
     }
 
+    /// Takes it out of the line, to be placed against the whole box of its parent, over the padding: at the top left, unless
+    /// `align_x` and `align_y` say otherwise, and moved from there by its margins.
     pub fn absolute(mut self) -> Self {
         self.style.absolute = true;
         self
