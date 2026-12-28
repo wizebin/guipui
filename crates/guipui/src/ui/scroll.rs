@@ -38,7 +38,9 @@ impl<M: Clone> Ui<M> {
                 return None;
             }
             let (bar, thumb) = scrollbar(&info, &Scrollbars { thickness: style.wide, ..style })?;
+            // A pointer pushed to the side of a window that fills the screen is past the bar.
             let axis = info.axis;
+            let position = Point::new(position.x.min(bar.right() - 0.5), position.y.min(bar.bottom() - 0.5));
             let held = if thumb.contains(position) {
                 axis.of(position) - axis.start(&thumb)
             } else {
@@ -171,6 +173,9 @@ impl<M: Clone> Ui<M> {
                 return self.pinch_at(position, (-delta.y.clamp(-NOTCH, NOTCH) * GROWS).exp());
             }
         }
+        // A Mac has turned it already.
+        let turned = self.modifiers.shift && !self.modifiers.control && !self.modifiers.meta && delta.x == 0.0;
+        let delta = if turned { Point::new(delta.y, 0.0) } else { delta };
         let around = self.chain(Some(self.layout.nodes[index].id));
         let mut messages = Vec::new();
         let (mut left, mut heard, mut scrolls) = (delta, delta, false);
@@ -306,6 +311,7 @@ impl<M: Clone> Ui<M> {
         for _ in 0..16 {
             self.refresh();
             let Some(node) = self.layout.find(key) else { return false };
+            let row = row + self.tree.headings(node.id);
             let Some((axis, start, extent)) = self.tree.row_span(node.id, row) else { return false };
             let Some(info) = node.track(axis) else { return false };
             let node_id = node.id;
@@ -333,9 +339,20 @@ impl<M: Clone> Ui<M> {
         self.wish(Wish::Offset(key.to_owned(), offset))
     }
 
+    /// The same one way, as for scrolling a `grid` sideways.
+    pub fn scroll_to_axis(&mut self, key: &str, axis: Axis, offset: f64) -> bool {
+        self.wish(Wish::Along(key.to_owned(), axis, offset))
+    }
+
     pub(super) fn scroll_to_now(&mut self, key: &str, offset: f64) -> bool {
         self.refresh();
-        let Some((id, info)) = self.layout.find(key).and_then(|node| Some((node.id, node.scroll?))) else {
+        let axis = self.layout.find(key).and_then(|node| node.scroll).map(|info| info.axis);
+        axis.is_some_and(|axis| self.scroll_to_axis_now(key, axis, offset))
+    }
+
+    pub(super) fn scroll_to_axis_now(&mut self, key: &str, axis: Axis, offset: f64) -> bool {
+        self.refresh();
+        let Some((id, info)) = self.layout.find(key).and_then(|node| Some((node.id, node.track(axis)?))) else {
             return false;
         };
         self.scrolls.entry((id, info.axis)).or_default().velocity = 0.0;

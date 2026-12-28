@@ -186,6 +186,8 @@ pub struct CellEvent {
     pub row: usize,
     /// Always 0 in a list.
     pub column: usize,
+    /// Whether the pointer is on the cell itself. Otherwise it's the nearest, as under the last row or beside the last column.
+    pub inside: bool,
     pub clicks: u32,
     pub modifiers: Modifiers,
 }
@@ -276,7 +278,7 @@ impl Swipe {
 /// What `on_scroll` hears.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollEvent {
-    /// How far to go, in logical pixels. Positive is right and down.
+    /// How far to go, in logical pixels. Positive is right and down. A wheel turned with Shift held goes sideways.
     pub delta: Point,
     /// Where the pointer is, from the element's own corner.
     pub local: Point,
@@ -356,9 +358,11 @@ pub enum Event {
     LetGo,
     Compose(String),
     Modifiers(Modifiers),
+    /// Files are being dragged over the window, at a place if the system says which.
     FilesOver {
         position: Option<Point>,
     },
+    /// They were taken away again, without being dropped.
     FilesLeft,
     FilesDropped {
         position: Option<Point>,

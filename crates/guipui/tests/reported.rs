@@ -1,11 +1,18 @@
 use guipui::access::AccessAction;
 use guipui::command::Command;
-use guipui::element::{Element, column, input, list, row, scroll, stack, text, wrap};
-use guipui::event::{Direction, Event, Key, PointerEvent, PointerId, PointerKind, PointerPhase, ScrollEvent, Shortcut};
-use guipui::geometry::{Point, Rect, Size};
+use guipui::component::{Cx, component};
+use guipui::element::{Element, column, grid, input, list, row, scroll, stack, text, wrap};
+use guipui::event::{
+    Direction, Event, ItemOver, Key, PointerEvent, PointerId, PointerKind, PointerPhase, ScrollEvent, Shortcut,
+};
+use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::canvas::Canvas;
 use guipui::paint::display::Scrollbars;
+use guipui::paint::image::{Pixmap, Textures};
+use guipui::paint::{Color, Transform};
 use guipui::style::{Float, Length};
+use guipui::text::fonts::Fonts;
+use guipui::tracks::Tracks;
 use guipui::ui::{Options, Ui};
 
 const SENTENCE: &str = "a sentence that is long enough to need three lines or so in a row that is this narrow";
@@ -318,4 +325,131 @@ fn what_is_held_at_an_edge_scrolls_faster_the_longer_it_is_held() {
     assert!(later > 6000.0, "{later}");
     let slow = held(Options { fastest_pull: Some(100), ..Options::default() }, 5.0);
     assert!((450.0..510.0).contains(&slow), "{slow}");
+}
+
+#[test]
+fn an_outline_past_a_clip_is_only_not_drawn() {
+    let past = || row().outline(2, Color::WHITE).size(60, 20).absolute();
+    for margin in [Insets { left: 105.0, ..Insets::ZERO }, Insets { top: 105.0, ..Insets::ZERO }] {
+        let page = stack().fill().child(stack().size(100, 100).clip().child(past().margin(margin)));
+        let picture = Ui::<()>::new(Size::new(300.0, 200.0), page).render(1.0, &Fonts::new(), &Textures::new());
+        assert!(picture.data.iter().all(|byte| *byte == 0));
+    }
+}
+
+#[test]
+fn what_is_put_on_a_component_is_told_with_its_own() {
+    fn board(cx: &mut Cx, _: &()) -> Element<&'static str> {
+        let width = cx.state("width", || 0.0);
+        let set = width.setter();
+        let own = |event: &ScrollEvent| (event.delta.y < 0.0).then_some("own");
+        column()
+            .fill()
+            .on_layout(move |area: Rect| set.set(area.width))
+            .on_scroll(own)
+            .child(text(width.get().to_string()))
+    }
+    let around = |event: &ScrollEvent| (event.delta.y > 0.0).then_some("around");
+    let page = component(board, ()).on_layout(|_| "laid").on_scroll(around);
+    let mut ui = Ui::new(Size::new(300.0, 200.0), page);
+    assert_eq!(ui.arrivals(), ["laid"]);
+    assert_eq!(ui.visible_texts(), ["300"]);
+    assert_eq!(ui.scroll_by(Point::new(20.0, 20.0), 30.0).messages, ["around"]);
+    assert_eq!(ui.scroll_by(Point::new(20.0, 20.0), -30.0).messages, ["own"]);
+}
+
+#[test]
+fn a_focus_set_after_one_asked_for_stays() {
+    let page = || column().children(["one", "two"].map(|key| row::<()>().size(20, 20).focusable(true).key(key)));
+    let mut ui = Ui::new(Size::new(300.0, 200.0), page());
+    ui.focus_key("one");
+    let before = ui.focused();
+    ui.focus_key("two");
+    ui.set_focus(before);
+    ui.set_root(page());
+    assert_eq!(ui.focused_key().as_deref(), Some("one"));
+}
+
+#[test]
+fn the_edge_of_the_window_takes_hold_of_the_scrollbar() {
+    let cells = grid(Tracks::uniform(1000, 20.0), Tracks::uniform(2, 50.0), |_, _| row::<()>()).key("grid").fill();
+    let mut ui = Ui::new(Size::new(300.0, 200.0), cells);
+    ui.set_scrollbars(Some(Scrollbars::default()));
+    ui.drag_mouse(Point::new(299.5, 10.0), Point::new(299.5, 199.0), 5);
+    assert_eq!(ui.scroll_offset("grid"), 19_800.0);
+}
+
+#[test]
+fn each_thing_that_scrolls_gathers_speed_of_its_own() {
+    let went = |wait: f32| {
+        let region = |key: &str| {
+            let rows = (0..200).map(|_| column::<()>().height(40).shrink(0).drag_item("card"));
+            scroll().key(key).size(200, 300).children(rows)
+        };
+        let mut ui = Ui::new(Size::new(400.0, 300.0), row().child(region("one")).child(region("other")));
+        let (pointer, kind) = (PointerId::MOUSE, PointerKind::Mouse);
+        ui.handle(Event::PointerDown { pointer, position: Point::new(50.0, 100.0), kind });
+        ui.handle(Event::PointerMove { pointer, position: Point::new(50.0, 130.0), kind });
+        ui.handle(Event::PointerMove { pointer, position: Point::new(50.0, 297.0), kind });
+        ui.run(wait);
+        ui.handle(Event::PointerMove { pointer, position: Point::new(300.0, 297.0), kind });
+        ui.run(1.0);
+        ui.scroll_offset("other")
+    };
+    let (fresh, after) = (went(0.0), went(2.0));
+    assert!((fresh - after).abs() < 20.0, "{fresh} and {after}");
+}
+
+#[test]
+fn an_item_left_alone_goes_to_what_is_around() {
+    let knows = |over: &ItemOver| (&*over.item == "own").then_some("inside");
+    let inside = column()
+        .size(100, 100)
+        .on_item_over(|over: Option<&ItemOver>| over.filter(|over| &*over.item == "own").map(|_| "over inside"))
+        .on_item_drop(knows);
+    let around = column()
+        .on_item_over(|over: Option<&ItemOver>| over.map(|_| "over around"))
+        .on_item_drop(|_: &ItemOver| "around")
+        .child(inside);
+    let page = row()
+        .child(column().size(40, 40).drag_item("own"))
+        .child(column().size(40, 40).drag_item("other"))
+        .child(around);
+    let mut ui = Ui::new(Size::new(300.0, 300.0), page);
+    let over = Point::new(130.0, 50.0);
+    let told = ui.drag_mouse(Point::new(60.0, 20.0), over, 2).messages;
+    assert_eq!((told.contains(&"over around"), told.last()), (true, Some(&"around")));
+    let told = ui.drag_mouse(Point::new(20.0, 20.0), over, 2).messages;
+    assert_eq!((told.contains(&"over inside"), told.last()), (true, Some(&"inside")));
+}
+
+#[test]
+fn letters_are_as_sharp_when_zoomed_once_they_rest() {
+    let fonts = Fonts::new();
+    fonts.load(include_bytes!("fonts/ComicNeue-Bold.ttf").to_vec());
+    let words = || text::<(), _>("Brightness, contrast").color(Color::WHITE).absolute();
+    let shown = |zoom: f32, at: Point| {
+        let transform =
+            Transform { scale: Point::new(zoom, zoom), translate: at, origin: Point::ZERO, ..Transform::default() };
+        stack().fill().child(words().font_size(13).transform(transform))
+    };
+    let sharpness = |picture: Pixmap| {
+        let apart = |pair: &[u8]| (f64::from(pair[0]) - f64::from(pair[4])).powi(2);
+        picture.data.windows(5).step_by(4).map(apart).sum::<f64>().sqrt()
+    };
+    let made = |page: Element<()>| Ui::new(Size::new(600.0, 100.0), page).with_measure(fonts.clone());
+    for zoom in [0.9, 1.0, 1.5, 2.7] {
+        let plain = stack().fill().child(words().font_size(13.0 * zoom));
+        let plain = sharpness(made(plain).render(1.5, &fonts, &Textures::new()));
+        let mut ui = made(shown(zoom * 1.1, Point::ZERO));
+        ui.render(1.5, &fonts, &Textures::new());
+        ui.set_root(shown(zoom, Point::new(0.3, 0.3)));
+        let moving = sharpness(ui.render(1.5, &fonts, &Textures::new()));
+        ui.tick(0.05);
+        assert!(ui.needs_frame(), "it's drawn again as it rests");
+        ui.run(0.3);
+        assert!(!ui.needs_frame());
+        let rested = sharpness(ui.render(1.5, &fonts, &Textures::new()));
+        assert!(rested > plain * 0.93, "at {zoom}: {rested} and not {plain}, {moving} as it moved");
+    }
 }

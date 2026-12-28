@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::animation::Animated;
-use crate::element::{Changed, Element};
+use crate::element::{Changed, Element, Joins};
 use crate::geometry::Size;
 use crate::id::NodeId;
 use crate::platform::Preferences;
@@ -144,6 +144,17 @@ impl<M, N> Mapping<M, N> {
 
     fn same(&self, other: &Mapping<M, N>) -> bool {
         Arc::ptr_eq(&self.map, &other.map) || (self.plain.is_some() && self.plain == other.plain)
+    }
+}
+
+impl<M> Action<M> {
+    /// Does nothing, though it was heard, so that what's around it isn't asked.
+    pub fn heard() -> Action<M> {
+        Action::Batch(Vec::new())
+    }
+
+    pub(crate) fn or_else(self, other: impl FnOnce() -> Action<M>) -> Action<M> {
+        if matches!(self, Action::Nothing) { other() } else { self }
     }
 }
 
@@ -738,6 +749,7 @@ pub trait Render<M>: Send + Sync {
     fn render(&self, cx: &mut Cx) -> Element<M>;
     fn same(&self, other: &dyn Render<M>) -> bool;
     fn kind(&self) -> ComponentKind;
+    fn joins(&self) -> Joins<M>;
     fn props_name(&self) -> &'static str;
     fn as_any(&self) -> &dyn Any;
 }
@@ -762,6 +774,10 @@ where
 
     fn same(&self, other: &dyn Render<M>) -> bool {
         other.as_any().downcast_ref::<Component<P, R>>().is_some_and(|other| other.props == self.props)
+    }
+
+    fn joins(&self) -> Joins<M> {
+        Joins::new()
     }
 
     fn kind(&self) -> ComponentKind {
@@ -796,6 +812,10 @@ where
             .as_any()
             .downcast_ref::<Mapped<M, N>>()
             .is_some_and(|other| self.map.same(&other.map) && self.inner.same(&*other.inner))
+    }
+
+    fn joins(&self) -> Joins<N> {
+        Joins::new()
     }
 
     fn kind(&self) -> ComponentKind {

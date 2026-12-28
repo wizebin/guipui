@@ -19,14 +19,17 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::tasks::tick_global_task_pools_on_main_thread;
 use bevy::window::{ExitCondition, WindowPlugin};
 use bevy::winit::WinitPlugin;
-use guipui::element::{Element, canvas, column, image, list, painted, row, scroll, spacer, stack, svg, text, tiled};
+use guipui::element::{
+    Element, canvas, column, image, list, painted, row, scroll, spacer, stack, strokes, svg, text, tiled,
+};
 use guipui::geometry::{Point, Rect, Size};
-use guipui::paint::canvas::{Canvas, Painter};
+use guipui::paint::canvas::{Canvas, Painter, Path};
 use guipui::paint::image::ImageId;
 use guipui::paint::image::{Pixmap, Svg, Textures};
 use guipui::paint::layers::flattened;
 use guipui::paint::projection::Turn;
 use guipui::paint::raster::rasterize;
+use guipui::paint::stroke::Stroke;
 use guipui::paint::{Color, Corners, Transform};
 use guipui::style::{Align, Length};
 use guipui::text::fonts::Fonts;
@@ -506,4 +509,17 @@ fn turned_in_space_matches() {
         .child(card(MAUVE, Turn::down(0.8).then(Turn::round(0.2))))
         .child(card(PINK, Turn::across(-0.4).then(Turn::down(-0.5))));
     compare("turned", root, Size::new(320.0, 130.0), 2.0);
+}
+
+#[test]
+fn lines_match() {
+    let mut wire = Path::new();
+    wire.move_to(Point::new(10.0, 10.0));
+    wire.curve_to(Point::new(70.0, 5.0), Point::new(20.0, 90.0), Point::new(90.0, 80.0));
+    let zigzag = Path::through(&[Point::new(12.0, 90.0), Point::new(30.0, 40.0), Point::new(60.0, 60.0)]);
+    let drawing = || strokes([Stroke::new(&wire, 9.0, CLASH.with_alpha(0.5)), Stroke::new(&zigzag, 2.5, PINK)]);
+    let turned = Transform { rotate: 0.5, opacity: 0.8, ..Transform::default() };
+    let page = |transform: Transform| column().size(100, 100).background(PLUM).child(drawing()).transform(transform);
+    let root = row().pad(24).gap(30).background(Color::BLACK).child(page(Transform::default())).child(page(turned));
+    compare("lines", root, Size::new(280.0, 150.0), 2.0);
 }

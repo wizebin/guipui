@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use guipui::access::Role;
 use guipui::component::{Callback, Function};
-use guipui::element::{Element, column, input};
+use guipui::element::{Element, column, input, row};
 use guipui::event::{Direction, Event, Key, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
 use guipui::platform::MemoryClipboard;
@@ -171,4 +171,52 @@ fn an_empty_table_is_only_headings() {
     ui.click(Point::new(110.0, 50.0));
     ui.press_shortcut(&Shortcut::main(Key::Character('a')));
     assert_eq!(ui.visible_texts(), ["name", "size", "date"]);
+}
+
+#[test]
+fn a_press_selects_its_row_though_the_application_says_what_is_selected() {
+    let made = |selected: Option<Selection>| {
+        table(TableProps { selected: Some(selected), selects: Selects::Row, ..props(10) })
+    };
+    let mut selected = None;
+    let mut ui = Ui::new(Size::new(300.0, 300.0), made(selected));
+    for place in [0, 4, 2] {
+        for message in ui.click_key(&format!("files-cell-{place}-name")).messages {
+            if let Msg::Selected(selection) = message {
+                selected = Some(selection);
+            }
+        }
+        ui.set_root(made(selected));
+        assert_eq!(selected, Some(Selection::cell(place, 0)));
+    }
+}
+
+#[test]
+fn a_button_in_a_cell_only_does_its_own() {
+    let button =
+        |(_, column)| (column == 1).then(|| row().child(row().size(20, 10).key("more").on_press(Msg::Picked((9, 9)))));
+    let own = TableProps { cell: Some(Function::new(button)), selects: Selects::Row, ..props(1) };
+    let mut ui = Ui::new(Size::new(300.0, 300.0), table(own));
+    assert_eq!(ui.click_key("more").messages, [Msg::Picked((9, 9))]);
+    assert_eq!(ui.click_key("files-cell-0-name").messages, [Msg::Selected(Selection::cell(0, 0))]);
+}
+
+#[test]
+fn a_row_asked_for_is_one_of_the_tables_own() {
+    let mut ui = Ui::new(Size::new(300.0, 200.0), table(props(100)));
+    ui.scroll_to_row("files", 50);
+    let row = ui.rect("files-cell-50-name");
+    assert_eq!(row.bottom(), 199.0, "over the line around it");
+    ui.scroll_to_row("files", 0);
+    assert_eq!(ui.scroll_offset("files"), 0.0);
+}
+
+#[test]
+fn it_tells_which_row_the_pointer_is_on_and_leaves_the_space_under_them_alone() {
+    let hovered = |row: Option<usize>| Msg::Picked((row.unwrap_or(99), 0));
+    let mut ui = Ui::new(Size::new(300.0, 200.0), table(TableProps { on_hover: Callback::new(hovered), ..props(3) }));
+    assert_eq!(ui.hover(Point::new(20.0, 30.0)).messages, [hovered(Some(0))]);
+    assert_eq!(ui.hover(Point::new(20.0, 50.0)).messages.last(), Some(&hovered(Some(1))));
+    assert_eq!(ui.hover(Point::new(20.0, 150.0)).messages, [hovered(None)]);
+    assert!(ui.click(Point::new(20.0, 150.0)).messages.is_empty());
 }

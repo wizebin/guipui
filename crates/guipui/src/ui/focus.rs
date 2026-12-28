@@ -36,6 +36,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub fn set_focus(&mut self, id: Option<NodeId>) {
+        self.wishes.retain(|wish| !matches!(wish, Wish::Focus(_)));
         self.give_focus(id);
         let Some(id) = id.filter(|id| self.focus == Some(*id)) else { return };
         // One that hasn't been in has its caret at the end, and is better seen from the start.

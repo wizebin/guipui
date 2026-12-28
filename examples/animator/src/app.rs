@@ -488,11 +488,7 @@ impl App {
             let factor = (-event.delta.y / WHEEL_ZOOM).clamp(-1.0, 1.0).exp();
             self.camera.zoom_by(factor, event.local, self.stage_size, self.document.size);
         } else {
-            let by = match modifiers.shift && event.delta.x == 0.0 {
-                true => Point::new(event.delta.y, 0.0),
-                false => event.delta,
-            };
-            self.camera.pan(Point::new(-by.x, -by.y), self.document.size);
+            self.camera.pan(Point::new(-event.delta.x, -event.delta.y), self.document.size);
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use crate::geometry::Axis;
 use crate::ui::Ui;
 
 #[derive(Clone, Debug)]
@@ -10,6 +11,7 @@ pub enum Wish {
     Show(String),
     Select(String, Range<usize>),
     Offset(String, f64),
+    Along(String, Axis, f64),
     Row(String, usize),
     Cell(String, usize, usize),
     Start(String),
@@ -45,6 +47,7 @@ impl<M: Clone> Ui<M> {
             Wish::Show(key) => self.show_now(key),
             Wish::Select(key, part) => self.select_now(key, part.clone()),
             Wish::Offset(key, offset) => self.scroll_to_now(key, *offset),
+            Wish::Along(key, axis, offset) => self.scroll_to_axis_now(key, *axis, *offset),
             Wish::Row(key, row) => self.scroll_to_row_now(key, *row),
             Wish::Cell(key, row, column) => {
                 self.scroll_to_row_now(key, *row) && self.scroll_to_column_now(key, *column)

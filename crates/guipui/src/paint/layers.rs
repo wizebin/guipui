@@ -106,7 +106,7 @@ pub fn flattened(commands: &[DrawCommand]) -> Vec<DrawCommand> {
     for command in commands {
         flat.push(match command {
             DrawCommand::PushLayer(layered) => {
-                DrawCommand::PushTransform { transform: Projection::IDENTITY, opacity: layered.opacity }
+                DrawCommand::PushTransform { transform: Projection::IDENTITY, opacity: layered.opacity, still: true }
             }
             DrawCommand::PopLayer => DrawCommand::PopTransform,
             DrawCommand::PushEffect(_) | DrawCommand::PopEffect | DrawCommand::Backdrop { .. } => continue,

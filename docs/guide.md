@@ -323,6 +323,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
 - **Its size:** `bench.ui.resize(size)`, then `bench.settle()`.
 - **Other windows** are in `bench.windows()`. `bench.act_in("settings", |ui| ..)` does something in one, and `bench.close_window(..)`
   is the user closing it.
+- **The pointer:** `bench.act(|ui| ui.hover(point))` moves it without a press, and `ui.hover_key("name")` to something with a key.
 - **Letters** are all taken to be as wide as each other, so that a test comes out the same on every computer. `Bench::with_fonts` has the
   window's own instead, for pictures: `bench.ui.render(2.0, bench.fonts().unwrap(), &Textures::new())`. Without a `Bench`,
   `Window::load_fonts` gives them.
@@ -424,14 +425,20 @@ stack().child(picture).child(badge.absolute().align_x(Align::End).margin(Insets 
 | --- | --- |
 | A press, `on_press`, `on_pointer` | The nearest element under the pointer that does anything, and no other. One that's only a `list` or a `scroll` leaves a mouse's press to what's around it. |
 | The rest of a drag | The element it began on, wherever the pointer goes, until it's let go of. |
-| The wheel, `on_scroll` | The nearest first, then outward. One that returns `None` leaves it to the next. What scrolls takes the way that it scrolls, and what's around it hears of the other. |
-| `on_hover`, `on_focus` | Every element the pointer or the focus is inside. |
+| The wheel, `on_scroll` | The nearest first, then outward. One that returns `None` leaves it to the next. What scrolls takes the way that it scrolls, and what's around it hears of the other. A wheel turned with Shift held goes sideways. |
+| `on_hover`, `on_focus` | Every element the pointer or the focus is inside. `on_own_focus` is only for the one that has it. |
+| Something dragged, `on_item_drop` | The nearest that takes items, then outward. One that returns `None` leaves it to the next. |
 | Keys, `on_key` | What has the focus, then outward, then shortcuts and commands. |
 | Arrows, `on_nav` | What has the focus, then outward until one returns `Some`. With none, the focus moves. A controller's are the same. |
 | A menu, `on_context` | The nearest with one, by a right click, a finger held still, a keyboard's menu key or Shift and F10, a controller's button, or a screen reader. On what can be dragged by a finger, it opens as the finger lifts. Text to select or type in has its own instead, and what `on_pointer` follows has none by finger. |
 
 An element that only shows something is looked through by presses, and one with a background is too unless something in it takes them.
 `.blocks_pointer(true)` stops them.
+
+What you put on a component, as in `plane(props).on_layout(..)`, joins what it does itself. `on_layout`, `on_scrolled`, `on_hover` and
+`on_focus` are told to both. `on_scroll`, `on_key`, `on_nav` and `on_context` go to yours first, and to its own if yours returns `None`.
+Any other of yours takes the place of its own, so an `on_pointer` on a `plane` is no longer moved by dragging. Shortcuts of yours come
+before its own, but its own come before the commands of a menu: put Cmd and 0 on a `plane` with `.shortcut(..)` for it to do something of yours.
 
 A `PointerEvent` has `position` in the window, and `local` from the element's own corner, whose `size` it gives as well.
 
@@ -442,11 +449,10 @@ A `PointerEvent` has `position` in the window, and `local` from the element's ow
 | `list(count, height, row)` | Every row is as tall as the others. Any number of them. |
 | `uneven_list(count, guess, row)` | Each is as tall as what's in it. |
 | `tile_list(count, least_width, height, tile)` | As many across as fit, each at least so wide. |
-| `grid(rows, columns, cell)` | Scrolls both ways, with headings held in place. `Tracks::sized` gives each row or column a size of its own. |
-
+| `grid(rows, columns, cell)` | Scrolls both ways, with headings held in place. `Tracks::sized` gives each row or column a size of its own, and `Tracks::led` only the first few. |
 | `table(props)` | A `grid` with the rest done: headings that sort and are dragged, selecting, copying and editing. |
 
-Use `list` unless rows differ in height, `grid` for cells of your own or to hold some columns still, with `.pin(rows, columns)`, as for line
+Use `list` unless rows differ in height, `grid` for cells of your own or to hold the first columns still, with `.pin(rows, columns)`, as for line
 numbers beside code that scrolls sideways, and `table` for figures and records. `list`, `grid` and `table` stay exact however many
 millions of rows there are. An `uneven_list` keeps a height for every row, so it's for thousands more than millions.
 
@@ -464,10 +470,14 @@ uneven_list(messages.len(), 60, move |place| bubble(&messages[place]).key(messag
 
 The keys are how it holds still while older messages are put in above what's being read. `ui.scroll_to_row("messages", place)`,
 `ui.scroll_to_end("messages")` and `ui.scroll_to("messages", offset)` move it. Until a row has been seen it counts as `guess` tall, so
-the scrollbar settles as it goes. `ui.scroll_to_cell("table", row, column)` does it for a `grid`.
+the scrollbar settles as it goes. `ui.scroll_to_cell("table", row, column)` does it for a `grid`, and
+`scroll_to_axis` and `scroll_of_axis` are for how far one is scrolled sideways, as `scroll_to` and `scroll_of` are only up and down there.
 
 `.on_cells(|event| ..)` on a `list` or `grid` hears a press on a row or cell and each that it's dragged on to, for selecting them.
+It counts the rows and columns that are held still, and its `inside` is false where there are no cells, as under a short table.
+A button or a field in a cell keeps its own presses. `.headings(1)` holds the first row still and has `scroll_to_row` count from the one after it.
 `.selection_group()` has its words selected as one, and `.selection_column(1)` on some of them keeps a selection to those.
+`.on_scrolled(|info| ..)` hears each time something has scrolled, as for marks beside it, or for getting more as its end comes near.
 For something that scrolls in a way of its own, `scrollbar` is one to put beside it.
 
 A `table` is given its columns, how many rows, and what a cell says:
@@ -483,7 +493,8 @@ table(TableProps {
 })
 ```
 
-It sorts nothing itself: `on_sort` asks you to.
+It sorts nothing itself: `on_sort` asks you to. Rows are counted without the headings, also by `ui.scroll_to_row("files", 50)`. A cell's key is
+`files-cell-50-Size`, with the key of its row if there's a `row_key`, and of its column. `ui.scroll_of("files")` says what part of it is in view.
 
 ## Drag things about
 
@@ -519,6 +530,9 @@ For rows to put in order, `reorder` does all of this, with a line where the row 
 let row = Function::with(chores.clone(), |chores, place| chore(&chores[place]));
 reorder(ReorderProps::new("today", keys, row, Callback::new(Msg::Moved)))
 ```
+
+It makes every row unless it's given a `row_height`, or a `row_guess` for rows that differ. Those with the same `group` take rows from
+each other by dragging, though not with the keys. Any other items dragged over it are left to what's around it.
 
 `Msg::Moved` gets a `Moved`, and `moved.apply(&mut chores)` moves it. Lists with the same `group` take each other's rows: then
 `from_list` says which one it came from. Give it a `row_height` if there are hundreds of rows, and only those in view are made.
@@ -572,10 +586,22 @@ They're placed from the element's corner, and may go past its edges. `Path::thro
 `stroke.distance(point)` says how near a press was.
 
 `line_chart(LineChartProps::new("load", "Processor", vec![Line::new("Core 1", points)]))` draws a chart, with its axes, the values
-under the pointer, gaps where a value is `NaN`, and a table of the same for whoever would rather read it.
+under the pointer, gaps where a value is `NaN`, and a table of the same for whoever would rather read it. `height` is of the chart itself:
+the names of several lines go above that, and what's along the bottom under it. `marks` says which values have a line across.
 
 `plane` is a surface to move about and zoom, for a board or a map. It's given a rectangle for each thing on it and a function
-that shows one, and makes only those in view. `under` and `over` are for what's drawn behind and in front, such as `strokes`.
+that shows one, and makes only those in view. `under` and `over` are for what's drawn behind and in front, such as `strokes`:
+
+```rust
+let areas: Arc<[Rect]> = cards.iter().map(|card| card.area).collect();
+let item = Function::with(cards.clone(), |cards, place: usize| text(cards[place].title.clone()));
+let wires = Function::with(wires.clone(), |wires, _in_view: Rect| strokes(wires.iter().cloned()));
+plane(PlaneProps { under: Some(wires), overview: true, ..PlaneProps::new("board", areas, item) }).label("Board")
+```
+
+Things on it are laid out at one size and shown at another, so a border of 1 is thinner than a pixel when it's zoomed far out. For one that
+has to be seen, keep the `view` yourself, with `on_view`, and make its width `1.0 / view.zoom`. That makes every card again as the zoom
+changes, so go in steps, such as powers of 2.
 
 ### What costs most
 

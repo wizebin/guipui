@@ -456,7 +456,7 @@ impl<M: Clone> Tree<M> {
 
     fn place_grid(&mut self, index: usize, area: Area, pass: Pass) {
         let node = self.at(index);
-        let Kind::Grid { rows, columns, pinned_rows, pinned_columns, build } = &node.kind else { return };
+        let Kind::Grid { rows, columns, pinned_rows, pinned_columns, build, .. } = &node.kind else { return };
         let (rows, columns, build) = (rows.clone(), columns.clone(), build.clone());
         let pinned_rows = (*pinned_rows).min(rows.count());
         let pinned_columns = (*pinned_columns).min(columns.count());

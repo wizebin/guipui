@@ -148,11 +148,19 @@ fn placed(attributes: WindowAttributes, settings: &Window, display: Option<&Moni
     }
 }
 
+impl Window {
+    /// An interface with what this says of how it works.
+    pub(crate) fn shows<M: Clone>(&self, ui: Ui<M>) -> Ui<M> {
+        let mut ui = ui.with_options(self.options);
+        ui.set_hints(self.hints);
+        ui.set_scrollbars(self.scrollbars.then(Scrollbars::default));
+        ui
+    }
+}
+
 impl<M: Clone> Pane<M> {
     pub fn new(name: &str, settings: Window, root: Element<M>, fonts: &Fonts) -> Pane<M> {
-        let mut ui = Ui::new(size_of(&settings), root).with_measure(fonts.clone()).with_options(settings.options);
-        ui.set_hints(settings.hints);
-        ui.set_scrollbars(settings.scrollbars.then(Scrollbars::default));
+        let mut ui = settings.shows(Ui::new(size_of(&settings), root)).with_measure(fonts.clone());
         ui.set_platform(SystemClipboard);
         Pane::showing(name, settings, ui)
     }

@@ -182,6 +182,8 @@ pub struct TableProps<M> {
     pub on_resize: Callback<(usize, f32), M>,
     /// A right click on a heading, as for hiding its column.
     pub on_heading_menu: Callback<(Point, usize), M>,
+    /// The row the pointer has come to, and None as it leaves one.
+    pub on_hover: Callback<Option<usize>, M>,
 }
 
 impl<M> TableProps<M> {
@@ -207,6 +209,7 @@ impl<M> TableProps<M> {
             on_move_column: Callback::Nothing,
             on_resize: Callback::Nothing,
             on_heading_menu: Callback::Nothing,
+            on_hover: Callback::Nothing,
         }
     }
 }
@@ -234,6 +237,7 @@ impl<M> Clone for TableProps<M> {
             on_move_column: self.on_move_column.clone(),
             on_resize: self.on_resize.clone(),
             on_heading_menu: self.on_heading_menu.clone(),
+            on_hover: self.on_hover.clone(),
         }
     }
 }
@@ -260,6 +264,7 @@ impl<M> PartialEq for TableProps<M> {
             && self.on_move_column == other.on_move_column
             && self.on_resize == other.on_resize
             && self.on_heading_menu == other.on_heading_menu
+            && self.on_hover == other.on_hover
     }
 }
 
@@ -320,7 +325,7 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
     /// Selects as far as there, from where it is or from where it began, and takes the focus and the view along.
     fn go(&self, to: (usize, usize), extends: bool) -> Action<M> {
         let from = self.selection.filter(|_| extends && self.props.selects.many()).map_or(to, |held| held.from);
-        let follow = (scroll_to_cell(&*self.props.name, to.0 + 1, to.1), focus_key(self.cell_key(to)));
+        let follow = (scroll_to_cell(&*self.props.name, to.0, to.1), focus_key(self.cell_key(to)));
         (self.select(Selection { from, to }), follow).into_action()
     }
 
@@ -333,7 +338,7 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
 
     fn follow(&self, event: &CellEvent) -> Option<Action<M>> {
         let many = self.props.selects.many();
-        if event.phase == PointerPhase::Down && event.row == 0 {
+        if event.phase == PointerPhase::Down && (event.row == 0 || !event.inside) {
             return None;
         }
         let to = (event.row.max(1) - 1, event.column);
@@ -349,7 +354,7 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
                 let held = self.selection.filter(|_| many)?;
                 Some(self.select(Selection { to, ..held }))
             }
-            PointerPhase::Up => self.selection.map(|held| focus_key(self.cell_key(held.to))),
+            PointerPhase::Up => Some(focus_key(self.cell_key(to))),
         }
     }
 
@@ -390,6 +395,10 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
     }
 
     /// Where a heading dragged over this one would go.
+    fn is_heading(&self, over: &ItemOver) -> bool {
+        over.item.split_once(BETWEEN).is_some_and(|(name, _)| name == &*self.props.name)
+    }
+
     fn landing(&self, over: &ItemOver, place: usize) -> Option<(usize, usize, usize)> {
         let (name, from) = over.item.split_once(BETWEEN)?;
         let from: usize = from.parse().ok().filter(|_| name == &*self.props.name)?;
@@ -454,11 +463,13 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
                 .focused(move |paint| theme.focused(paint))
                 .drag_item(format!("{}{BETWEEN}{place}", props.name))
                 .on_item_over(move |item: Option<&ItemOver>| {
-                    land.set(item.and_then(|item| over.landing(item, place)).map(|(.., before)| before))
+                    let before = item.and_then(|item| over.landing(item, place)).map(|(.., before)| before);
+                    item.is_none_or(|item| over.is_heading(item)).then(|| land.set(before))
                 })
                 .on_item_drop(move |item| {
                     let landed = dropped.landing(item, place);
-                    landed.map(|(from, to, _)| dropped.props.on_move_column.call((from, to)))
+                    let moved = landed.map(|(from, to, _)| dropped.props.on_move_column.call((from, to)));
+                    dropped.is_heading(item).then(|| moved.unwrap_or(Action::heard()))
                 })
                 .child((self.landing == Some(place)).then(mark))
                 .child((last && self.landing == Some(place + 1)).then(|| mark().align_x(Align::End)))
@@ -491,14 +502,14 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             let shown = shown.truncate().expand(1);
             if props.columns[across].numeric { shown.even_digits().text_align(TextAlign::End) } else { shown }
         };
-        let (warm, focus) = (self.warm, self.focus);
+        let (warm, focus, hovered) = (self.warm, self.focus, props.on_hover.clone());
         let square = row()
             .key(self.cell_key(at))
             .align(Align::Center)
             .paint(Paint { background: Some(face), border: Some(edge), ..Paint::default() })
             .role(Role::Cell)
             .selected(covered)
-            .on_hover(move |over| over.then(|| warm.set(Some(place))))
+            .on_hover(move |over| (over.then(|| warm.set(Some(place))), hovered.call(over.then_some(place))))
             .child(own.unwrap_or_else(words));
         if props.editing == Some(at) {
             return square;
@@ -508,7 +519,7 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             .pad_xy(if bare { 0 } else { 12 }, 0)
             .focused(move |paint| theme.focused(paint))
             .focusable(true)
-            .on_focus(move |has| {
+            .on_own_focus(move |has| {
                 let moved = has && arrived.selection.is_none_or(|selection| selection.to != at);
                 let chosen = moved.then(|| arrived.select(Selection::cell(place, across)));
                 (focus.set(has.then_some(Focused::Cell)), chosen)
@@ -631,6 +642,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) 
     let outline = Border { width: 1.0, colors: Sides::all(theme.line) };
     let table = grid(Tracks::uniform(props.rows + 1, props.row_height), tracks, square)
         .key(&*props.name)
+        .headings(1)
         .pin(1, props.pinned)
         .expand(1)
         .role(Role::Grid)

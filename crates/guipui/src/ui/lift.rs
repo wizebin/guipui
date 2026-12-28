@@ -1,5 +1,7 @@
+use std::iter::successors;
 use std::sync::Arc;
 
+use crate::component::Action;
 use crate::event::{ItemOver, PointerId, Response};
 use crate::geometry::Point;
 use crate::id::NodeId;
@@ -43,11 +45,15 @@ impl<M: Clone> Ui<M> {
         self.move_lifted(at)
     }
 
-    fn item_taker(&self, at: Point) -> Option<usize> {
+    /// What would take an item there, and then what's around it that would.
+    fn item_takers(&self, at: Point) -> Vec<usize> {
         let takes = |node: &Node<M>| {
             !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.item_drop.is_some())
         };
-        self.hit(at, |node| takes(node) || node.claims_pointer()).and_then(|index| self.nearest(index, takes))
+        let first = self.hit(at, |node| takes(node) || node.claims_pointer());
+        let first = first.and_then(|index| self.nearest(index, takes));
+        let around = |index: &usize| self.layout.nodes[*index].parent.and_then(|parent| self.nearest(parent, takes));
+        successors(first, around).collect()
     }
 
     fn item_over(&self, index: usize) -> Option<ItemOver> {
@@ -59,39 +65,47 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn move_lifted(&mut self, at: Point) -> Response<M> {
-        let taker = self.item_taker(at);
-        let over = taker.map(|index| self.layout.nodes[index].id);
+        let takers = self.item_takers(at);
         let Some(lifted) = &mut self.lifted else { return Response::ignored() };
         lifted.at = at;
-        let before = std::mem::replace(&mut lifted.over, over);
+        let answer = |index: usize| {
+            let told = self.layout.nodes[index].handlers.as_ref()?.item_over.as_ref()?;
+            Some(told(Some(&self.item_over(index)?)))
+        };
+        let mut answers = takers.iter().map(|index| (*index, answer(*index)));
+        let heard = answers.find(|(_, answer)| !matches!(answer, Some(Action::Nothing)));
+        let (taker, action) = heard.unwrap_or((takers.first().copied().unwrap_or_default(), None));
+        let over = (!takers.is_empty()).then(|| self.layout.nodes[taker].id);
+        let before = self.lifted.as_mut().and_then(|lifted| std::mem::replace(&mut lifted.over, over));
         self.undrawn = true;
         let mut messages = Vec::new();
         if before != over {
-            self.tell_item_over(before, None, &mut messages);
+            self.tell_item_left(before, &mut messages);
         }
-        let place = taker.and_then(|index| self.item_over(index));
-        self.tell_item_over(over, place.as_ref(), &mut messages);
+        if let Some(action) = action {
+            self.act(action, &mut messages);
+        }
         Response { messages, consumed: true }
     }
 
-    fn tell_item_over(&mut self, id: Option<NodeId>, over: Option<&ItemOver>, messages: &mut Vec<M>) {
+    fn tell_item_left(&mut self, id: Option<NodeId>, messages: &mut Vec<M>) {
         let handlers = id.and_then(|id| self.layout.get(id)).and_then(|node| node.handlers.as_ref());
         if let Some(told) = handlers.and_then(|handlers| handlers.item_over.clone()) {
-            self.act(told(over), messages);
+            self.act(told(None), messages);
         }
     }
 
     pub(super) fn drop_lifted(&mut self, at: Point) -> Response<M> {
-        let taker = self.item_taker(at);
+        let takers = self.item_takers(at);
         if let Some(lifted) = &mut self.lifted {
             lifted.at = at;
         }
-        let place = taker.and_then(|index| Some((index, self.item_over(index)?)));
+        let receive = |index: usize| {
+            let receive = self.layout.nodes[index].handlers.as_ref()?.item_drop.as_ref()?;
+            Some(receive(&self.item_over(index)?)).filter(|action| !matches!(action, Action::Nothing))
+        };
+        let taken = takers.into_iter().find_map(receive);
         let mut response = self.put_back();
-        let taken = place.and_then(|(index, over)| {
-            let receive = self.layout.nodes[index].handlers.as_ref()?.item_drop.clone()?;
-            Some(receive(&over))
-        });
         if let Some(action) = taken {
             self.act(action, &mut response.messages);
         }
@@ -102,7 +116,7 @@ impl<M: Clone> Ui<M> {
         let Some(lifted) = self.lifted.take() else { return Response::ignored() };
         self.undrawn = true;
         let mut messages = Vec::new();
-        self.tell_item_over(lifted.over, None, &mut messages);
+        self.tell_item_left(lifted.over, &mut messages);
         Response { messages, consumed: true }
     }
 
@@ -128,7 +142,7 @@ impl<M: Clone> Ui<M> {
     pub(super) fn pull_lifted(&mut self, seconds: f32, messages: &mut Vec<M>) {
         let pulls = self.lifted_pulls();
         if self.lifted.is_some() {
-            self.keep_pulling(!pulls.is_empty(), seconds);
+            self.keep_pulling(&pulls, seconds);
         }
         if pulls.is_empty() {
             return;
@@ -147,7 +161,7 @@ impl<M: Clone> Ui<M> {
         let Some(index) = self.layout.index.get(&lifted.id).copied() else { return Vec::new() };
         let part = self.layout.part(index);
         let transform = Projection::translate(lifted.at - lifted.start);
-        let mut commands = vec![DrawCommand::PushTransform { transform, opacity: LIFTED_OPACITY }];
+        let mut commands = vec![DrawCommand::PushTransform { transform, opacity: LIFTED_OPACITY, still: false }];
         commands.extend(self.with_interaction(|interaction| {
             display_list(
                 &part,

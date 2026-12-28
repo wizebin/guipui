@@ -6,7 +6,7 @@ use guipui::element::{Element, column, row, scroll, text};
 use guipui::geometry::Point;
 use guipui::paint::{Color, Paint};
 use guipui::platform::Cursor;
-use guipui::style::{Align, Float, Justify};
+use guipui::style::{Align, Float, Justify, Length};
 
 use crate::controls::divider;
 use crate::theme::Theme;
@@ -106,13 +106,16 @@ pub(crate) fn shadow(theme: &Theme) -> (Color, Point, f32) {
     (Color::BLACK.with_alpha(depth), Point::new(0.0, 8.0), 20.0)
 }
 
-/// A menu's box and lines. `popup` floats one.
+/// How much of the window's height a menu takes before it scrolls.
+const TALLEST: f32 = 0.95;
+
+/// A menu's box and lines, which scroll if they're taller than the window. `popup` floats one.
 pub fn menu<M>(theme: &Theme, items: Vec<MenuItem<M>>) -> Element<M> {
-    filled(column(), theme, items)
+    tall_menu(theme, items, Length::Screen(TALLEST))
 }
 
 /// One that scrolls once it's taller than `tallest`.
-pub fn tall_menu<M>(theme: &Theme, items: Vec<MenuItem<M>>, tallest: f32) -> Element<M> {
+pub fn tall_menu<M>(theme: &Theme, items: Vec<MenuItem<M>>, tallest: impl Into<Length>) -> Element<M> {
     filled(scroll().max_height(tallest), theme, items)
 }
 

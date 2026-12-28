@@ -78,6 +78,8 @@ pub struct LineChartProps {
     /// How far it goes from bottom to top. From nothing to past the highest value otherwise, or from below the lowest where
     /// that's less than nothing.
     pub up: Option<(f64, f64)>,
+    /// Which values have a line across, named at the side. Round ones otherwise, about 46 pixels apart.
+    pub marks: Option<Arc<[f64]>>,
     /// A value in words, as in "12 MB".
     pub value: Function<f64, String>,
     /// Somewhere along the bottom in words, as in "3 May".
@@ -102,6 +104,7 @@ impl LineChartProps {
             lines,
             across: None,
             up: None,
+            marks: None,
             value: Function::new(short),
             along: Function::new(short),
             stops: None,
@@ -337,14 +340,16 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
     let across = across.unwrap_or((0.0, 1.0));
     let steps = (f64::from(props.height) / APART).max(1.0);
     let (least, most) = extent(lines.iter().flat_map(Line::values)).unwrap_or((0.0, 1.0));
-    let marks = match props.up {
-        Some(up) => {
-            let within = |mark: &f64| (up.0..=up.1).contains(mark);
-            round_steps(up, steps).into_iter().filter(within).collect()
+    let own = props.marks.as_ref().filter(|marks| !marks.is_empty()).map(|marks| marks.to_vec());
+    let up = props.up.unwrap_or_else(|| match &own {
+        Some(own) => extent(own.iter().copied().chain([least, most])).unwrap_or((least, most)),
+        None => {
+            let marks = round_steps((least.min(0.0), most.max(0.0)), steps);
+            (marks[0], marks[marks.len() - 1])
         }
-        None => round_steps((least.min(0.0), most.max(0.0)), steps),
-    };
-    let up = props.up.unwrap_or_else(|| (marks[0], marks[marks.len() - 1]));
+    });
+    let within = |mark: &f64| (up.0..=up.1).contains(mark);
+    let marks: Vec<f64> = own.unwrap_or_else(|| round_steps(up, steps)).into_iter().filter(within).collect();
     let color = |(order, line): (usize, &Line)| (line.points.clone(), line.color.unwrap_or(theme.series(order)));
     let dark = theme.is_dark();
     let chart = Chart {

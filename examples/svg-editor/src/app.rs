@@ -563,8 +563,6 @@ impl App {
         if modifiers.control || modifiers.meta {
             let zoom = self.camera.zoom * (-f64::from(delta.y) * WHEEL_ZOOM).exp();
             self.camera.zoom_at(at, zoom);
-        } else if modifiers.shift && delta.x == 0.0 {
-            self.camera.pan(UiPoint::new(delta.y, 0.0));
         } else {
             self.camera.pan(delta);
         }

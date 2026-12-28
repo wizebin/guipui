@@ -10,8 +10,7 @@ use guipui::paint::frost::Frost;
 use guipui::paint::image::{ImageId, ImageSource, Pixmap, snap};
 use guipui::paint::projection::{Projection, corners};
 use guipui::paint::raster::{
-    ATLAS_MARGIN, PixelRect, Placing, at_detail, drawn_larger, letter_detail, physical, picture_detail, shadow_area,
-    shape_area,
+    ATLAS_MARGIN, Lettering, PixelRect, Placing, at_detail, physical, picture_detail, shadow_area, shape_area,
 };
 use guipui::paint::stroke::Stroke;
 use guipui::paint::{Blend, Border, Color, Corners, Gradient, srgb_to_linear};
@@ -246,8 +245,8 @@ impl Builder<'_> {
                 strokes.all().iter().for_each(|stroke| self.stroke(*corner, stroke));
             }
             DrawCommand::PushClip(rect) => self.placings.push(self.placing().clipped(rect, self.scale)),
-            DrawCommand::PushTransform { transform, opacity } => {
-                self.placings.push(self.placing().transformed(*transform, *opacity, self.scale));
+            DrawCommand::PushTransform { transform, opacity, still } => {
+                self.placings.push(self.placing().transformed(*transform, *opacity, *still, self.scale));
             }
             DrawCommand::PopClip | DrawCommand::PopTransform => {
                 if self.placings.len() > 1 {
@@ -265,7 +264,7 @@ impl Builder<'_> {
 
     fn enter(&mut self, affected: &Affected) {
         let scale = self.scale;
-        let Placing { clip, within, transform, opacity } = self.placing();
+        let Placing { clip, within, transform, opacity, .. } = self.placing();
         let own = PixelRect::from_rect(&affected.rect, scale);
         let grown = |rect: PixelRect, by: i32| PixelRect {
             left: rect.left - by,
@@ -379,7 +378,7 @@ impl Builder<'_> {
         };
         let mut batch = Batch { step: Step::Close(layered.blend), ..Batch::default() };
         if area.left < area.right && area.top < area.bottom && transform != Projection::NOWHERE {
-            lay(&mut batch, &Placing { clip: area, within: None, transform, opacity: 1.0 }, origin, &quad, quad.area);
+            lay(&mut batch, &Placing { clip: area, transform, ..Placing::on(area) }, origin, &quad, quad.area);
         }
         self.batches.push(batch);
     }
@@ -490,7 +489,7 @@ impl Builder<'_> {
 
     fn stroke(&mut self, corner: Point, stroke: &Stroke) {
         let (scale, placing, origin) = (self.scale, self.placing(), self.origin());
-        let Placing { clip, within, transform, opacity } = placing;
+        let Placing { clip, within, transform, opacity, .. } = placing;
         let Some(bounds) = stroke.bounds() else { return };
         let bounds = physical(&bounds.translate(corner), scale);
         let stretch = transform.least_stretch(&bounds);
@@ -568,10 +567,11 @@ impl Builder<'_> {
     fn text(&mut self, rect: &Rect, content: &TextContent, color: Color) -> Result<(), AtlasFull> {
         let Placing { clip, transform, opacity, .. } = self.placing();
         let seen = transform.is_identity().then(|| clip.rect());
-        let detail = letter_detail(&transform, rect, content, self.scale);
-        let placed = self.fonts.place(content, rect.width, Point::new(rect.x, rect.y), self.scale * detail, seen);
+        let lettering = Lettering::new(&self.placing(), rect, content, self.scale);
+        let detail = lettering.detail;
+        let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen);
         for (rect, fill) in &placed.behind {
-            self.rect(rect, *fill, None, &Corners::ZERO, None);
+            self.rect(&lettering.beside(rect), *fill, None, &Corners::ZERO, None);
         }
         for glyph in placed.glyphs {
             let color = glyph.color.unwrap_or(color);
@@ -587,13 +587,13 @@ impl Builder<'_> {
                 }
             };
             let entry = self.atlas.entry(&glyph.mask, mask.width, mask.height, texel).ok_or(AtlasFull)?;
-            let local = drawn_larger(glyph.x, glyph.y, mask.width, mask.height, detail);
+            let local = lettering.letter(glyph.x, glyph.y, mask.width, mask.height);
             let tint = if mask.color { [1.0, 1.0, 1.0, color.alpha * opacity] } else { linear_tint(color, opacity) };
             let (area, uv) = self.atlas_quad(local, entry, detail);
             self.textured(None, area, uv, tint);
         }
         for (rect, fill) in &placed.over {
-            self.rect(rect, fill.unwrap_or(color), None, &Corners::ZERO, None);
+            self.rect(&lettering.beside(rect), fill.unwrap_or(color), None, &Corners::ZERO, None);
         }
         Ok(())
     }
@@ -611,8 +611,8 @@ impl Builder<'_> {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        let Placing { transform, opacity, .. } = self.placing();
-        let detail = picture_detail(&transform, rect, (width, height), self.scale);
+        let Placing { opacity, .. } = self.placing();
+        let detail = picture_detail(&self.placing(), rect, (width, height), self.scale);
         let [wide, tall] = [width, height].map(|side| at_detail(side, detail));
         let local = Rect::new(left as f32, top as f32, width as f32, height as f32);
         let tint = [1.0, 1.0, 1.0, opacity];

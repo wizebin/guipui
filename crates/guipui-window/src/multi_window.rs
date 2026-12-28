@@ -65,6 +65,13 @@ pub(crate) fn displays(event_loop: &ActiveEventLoop) -> Vec<Display> {
     event_loop.available_monitors().map(described).collect()
 }
 
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy)]
+enum Measured {
+    ByFonts,
+    Evenly,
+}
+
 /// The windows besides the main one, each with an interface of its own. Their messages go where the main one's do.
 pub struct Windows<M: Clone> {
     pub(crate) panes: Vec<Pane<M>>,
@@ -73,7 +80,7 @@ pub struct Windows<M: Clone> {
     fonts: Fonts,
     /// With no screen, and none of the system's clipboard.
     #[cfg(feature = "testing")]
-    apart: bool,
+    apart: Option<Measured>,
 }
 
 impl<M: Clone> Windows<M> {
@@ -84,20 +91,28 @@ impl<M: Clone> Windows<M> {
             displays: Vec::new(),
             fonts,
             #[cfg(feature = "testing")]
-            apart: false,
+            apart: None,
         }
     }
 
     #[cfg(feature = "testing")]
-    pub(crate) fn apart(fonts: Fonts) -> Windows<M> {
-        Windows { apart: true, ..Windows::new(fonts) }
+    pub(crate) fn apart(fonts: Option<Fonts>) -> Windows<M> {
+        let measured = if fonts.is_some() { Measured::ByFonts } else { Measured::Evenly };
+        Windows { apart: Some(measured), ..Windows::new(fonts.unwrap_or_default()) }
     }
 
     fn make(&self, name: &str, window: Window, root: Element<M>) -> Pane<M> {
         #[cfg(feature = "testing")]
-        if self.apart {
-            let ui = Ui::new(size_of(&window), root).with_measure(self.fonts.clone());
-            return Pane::showing(name, window, ui);
+        if let Some(measured) = self.apart {
+            let ui = window.shows(Ui::new(size_of(&window), root));
+            return Pane::showing(
+                name,
+                window,
+                match measured {
+                    Measured::ByFonts => ui.with_measure(self.fonts.clone()),
+                    Measured::Evenly => ui,
+                },
+            );
         }
         Pane::new(name, window, root, &self.fonts)
     }

@@ -76,6 +76,7 @@ fn main() -> Result<(), RunError> {
 | [The guide](docs/guide.md) | Starting a project, a larger example step by step, testing, and building it for each system. |
 | [What there is](docs/reference.md) | How it works, and every feature a part at a time. |
 | [The kitchen sink](examples/kitchen-sink) | Everything on show, with the code beside it, and a "How do I..." table. |
+| [What changed](docs/changes.md) | What to change for a new version, and what it adds. |
 | [Accessibility](docs/accessibility.md) | Screen readers, and a checklist for elements of your own. |
 | [AI clients](docs/mcp.md) | Letting an AI read and use an application, and what it can't do. |
 

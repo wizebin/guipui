@@ -39,6 +39,7 @@ use crate::id::{IdMap, NodeId};
 use crate::keymap::Keymap;
 use crate::paint::Paint;
 use crate::paint::display::{Hints, Scrollbars, effect_of, pose_of};
+use crate::paint::projection::Projection;
 use crate::paint::shader::Overlay;
 use crate::platform::{NoPlatform, Platform, Preferences};
 use crate::profile::{self, Phase};
@@ -263,6 +264,9 @@ pub struct Ui<M> {
     presses: Vec<Press>,
     /// For how many seconds something has been held where it scrolls what it's over.
     pulling: f32,
+    pulled: Vec<Track>,
+    /// How each thing with a transform was last shown, and since when.
+    poses: HashMap<NodeId, (Projection, f64)>,
     lifted: Option<Lifted>,
     pinching: Option<Pinching>,
     now: f64,
@@ -272,6 +276,7 @@ pub struct Ui<M> {
     told_hover: Option<NodeId>,
     told_focus: Option<NodeId>,
     told_places: HashMap<NodeId, Rect>,
+    told_scrolls: HashMap<Track, ScrollInfo>,
     told_selection: Option<(NodeId, Selected)>,
     files_over: Option<NodeId>,
     overlay: Option<Overlay>,
@@ -342,6 +347,8 @@ impl<M: Clone> Ui<M> {
             hover: None,
             presses: Vec::new(),
             pulling: 0.0,
+            pulled: Vec::new(),
+            poses: HashMap::new(),
             lifted: None,
             pinching: None,
             now: 0.0,
@@ -351,6 +358,7 @@ impl<M: Clone> Ui<M> {
             told_hover: None,
             told_focus: None,
             told_places: HashMap::new(),
+            told_scrolls: HashMap::new(),
             told_selection: None,
             files_over: None,
             overlay: None,
@@ -490,9 +498,14 @@ impl<M: Clone> Ui<M> {
         self.layout().find(key).map(|node| node.rect)
     }
 
-    /// How far the one with a key is scrolled, and how far it can be.
+    /// How far the one with a key is scrolled, and how far it can be. Of a `grid` it's up and down.
     pub fn scroll_of(&mut self, key: &str) -> Option<ScrollInfo> {
         self.layout().find(key).and_then(|node| node.scroll)
+    }
+
+    /// The same one way, as for how far a `grid` is scrolled sideways.
+    pub fn scroll_of_axis(&mut self, key: &str, axis: Axis) -> Option<ScrollInfo> {
+        self.layout().find(key).and_then(|node| node.track(axis))
     }
 
     /// What the pointer is over, if it does anything.
@@ -712,6 +725,13 @@ impl<M: Clone> Ui<M> {
         if focus != self.told_focus && !passing {
             let told = std::mem::replace(&mut self.told_focus, focus);
             self.tell(told, focus, |handlers| handlers.focus.as_ref(), messages);
+            for (id, has) in [(told, false), (focus, true)] {
+                let node = id.and_then(|id| self.layout.get(id));
+                let own = node.and_then(|node| node.handlers.as_ref()?.own_focus.clone());
+                if let Some(own) = own {
+                    self.act(own(has), messages);
+                }
+            }
         }
         self.tell_selection(messages);
         self.tell_places(messages);
@@ -728,6 +748,19 @@ impl<M: Clone> Ui<M> {
             places.insert(node.id, node.rect);
         }
         self.told_places = places;
+        let mut scrolls = HashMap::new();
+        for node in &self.layout.nodes {
+            let Some(scrolled) = node.handlers.as_ref().and_then(|handlers| handlers.scrolled.as_ref()) else {
+                continue;
+            };
+            for info in node.tracks() {
+                if self.told_scrolls.get(&(node.id, info.axis)) != Some(&info) {
+                    told.push(scrolled(&info));
+                }
+                scrolls.insert((node.id, info.axis), info);
+            }
+        }
+        self.told_scrolls = scrolls;
         told.into_iter().for_each(|action| self.act(action, messages));
     }
 
@@ -760,8 +793,15 @@ impl<M: Clone> Ui<M> {
         }
         self.unbend(&mut event);
         self.follow_means(&event);
+        // What it does may depend on what hearing of the focus changes.
+        let mut before = Vec::new();
+        if self.present(self.focus) != self.told_focus && self.text_menu.is_none() {
+            self.report(&mut before);
+            self.refresh();
+        }
         let mut response = self.respond(event);
         self.report(&mut response.messages);
+        response.messages.splice(0..0, before);
         response
     }
 
@@ -1031,6 +1071,7 @@ impl<M: Clone> Ui<M> {
             || moving
             || easing
             || playing
+            || self.settling()
             || self.tree.components.states.waiting()
             || self.proxy.waiting()
     }

@@ -91,7 +91,7 @@ impl<Own: App> Bench<Own> {
         let mut window = Window::default();
         let app = Rc::new(RefCell::new(make(handle, &mut window)));
         let parts = parts(app.clone(), sent);
-        let mut ui = Ui::new(size, parts.root.clone());
+        let mut ui = window.shows(Ui::new(size, parts.root.clone()));
         let fonts = own_fonts.then(|| window.load_fonts());
         if let Some(fonts) = &fonts {
             ui = ui.with_measure(fonts.clone());
@@ -103,7 +103,7 @@ impl<Own: App> Bench<Own> {
             parts,
             asked,
             requests: Vec::new(),
-            windows: Windows::apart(fonts.clone().unwrap_or_default()),
+            windows: Windows::apart(fonts.clone()),
             fonts,
             told_size: None,
             #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
@@ -394,6 +394,30 @@ mod tests {
         assert_eq!(bench.ui.visible_texts(), ["opened asked saved page there unseen seen"]);
         assert!(bench.close(Closing::Quit));
         assert_eq!(bench.app().did.last().map(String::as_str), Some("closed"));
+    }
+
+    struct Two;
+
+    impl App for Two {
+        type Message = ();
+
+        fn view(&self) -> Element<()> {
+            column()
+        }
+
+        fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
+
+        fn windows(&mut self, windows: &mut Windows<()>) {
+            if !windows.is_open("two") {
+                windows.open("two", Window::default(), column().child(text("Words").key("words")));
+            }
+        }
+    }
+
+    #[test]
+    fn words_have_a_width_in_every_window() {
+        let mut bench = Bench::new(Size::new(300.0, 300.0), |_, _| Two);
+        assert!(bench.windows().ui("two").expect("it's open").rect("words").width > 0.0);
     }
 
     /// Keeps how wide its page is, and what was chosen.

@@ -49,6 +49,13 @@ impl<M: Clone> Ui<M> {
     /// Needs the `testing` feature.
     pub fn hover_key(&mut self, key: &str) -> Response<M> {
         let position = self.point_on(key);
+        self.hover(position)
+    }
+
+    /// Points a mouse somewhere, without pressing.
+    ///
+    /// Needs the `testing` feature.
+    pub fn hover(&mut self, position: Point) -> Response<M> {
         self.handle(Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse })
     }
 

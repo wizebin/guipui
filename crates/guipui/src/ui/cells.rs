@@ -9,19 +9,21 @@ use crate::ui::{Press, Ui};
 pub(super) struct Celled {
     pub holder: NodeId,
     cell: (usize, usize),
+    inside: bool,
     /// Whether it began in what stays put, down and across.
     pinned: [bool; 2],
+}
+
+struct Near {
+    cell: (usize, usize),
+    pinned: [bool; 2],
+    inside: bool,
 }
 
 impl<M: Clone> Ui<M> {
     /// The cell nearest to somewhere. One that stays put is only taken where the rest are at their start, or the press
     /// began in one, as it's in the way of what's scrolled under it.
-    fn cell_near(
-        &self,
-        holder: usize,
-        position: Point,
-        began: Option<[bool; 2]>,
-    ) -> Option<((usize, usize), [bool; 2])> {
+    fn cell_near(&self, holder: usize, position: Point, began: Option<[bool; 2]>) -> Option<Near> {
         let nodes = &self.layout.nodes;
         let at = self.local_point(holder, position).unwrap_or(position);
         let scrolled = |axis: Axis| nodes[holder].track(axis).is_some_and(|info| info.offset > 0.5);
@@ -41,24 +43,39 @@ impl<M: Clone> Ui<M> {
             let drawn_over = (second.pinned_x, second.pinned_y).cmp(&(first.pinned_x, first.pinned_y));
             one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1)).then(drawn_over)
         });
-        near.and_then(|(_, node)| Some((node.cell?, [node.pinned_y, node.pinned_x])))
+        near.and_then(|(away, node)| {
+            Some(Near { cell: node.cell?, pinned: [node.pinned_y, node.pinned_x], inside: away == (0.0, 0.0) })
+        })
     }
 
     fn tell_cells(&mut self, celled: Celled, press: &Press, phase: PointerPhase, messages: &mut Vec<M>) -> bool {
         let node = self.layout.get(celled.holder).filter(|node| !node.disabled);
         let Some(told) = node.and_then(|node| node.handlers.as_ref()?.cells.clone()) else { return false };
         let (row, column) = celled.cell;
-        let action = told(&CellEvent { phase, row, column, clicks: press.clicks, modifiers: self.modifiers });
+        let action = told(&CellEvent {
+            phase,
+            row,
+            column,
+            inside: celled.inside,
+            clicks: press.clicks,
+            modifiers: self.modifiers,
+        });
         let heard = !matches!(action, crate::component::Action::Nothing);
         self.act(action, messages);
         heard
     }
 
+    /// A button in a cell keeps its presses, as a field does.
     fn celled_at(&self, target: usize, position: Point) -> Option<Celled> {
         let hears = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.cells.is_some());
         let holder = self.nearest(target, hears)?;
-        let (cell, pinned) = self.cell_near(holder, position, None)?;
-        Some(Celled { holder: self.layout.nodes[holder].id, cell, pinned })
+        let pressed = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.press.is_some());
+        let button = self.nearest(target, pressed).filter(|index| self.layout.is_within(*index, holder));
+        if button.is_some_and(|index| index != holder && self.layout.nodes[index].cell.is_none()) {
+            return None;
+        }
+        let Near { cell, pinned, inside } = self.cell_near(holder, position, None)?;
+        Some(Celled { holder: self.layout.nodes[holder].id, cell, inside, pinned })
     }
 
     pub(super) fn press_cells(&mut self, target: usize, press: &Press, messages: &mut Vec<M>) -> Option<Celled> {
@@ -70,10 +87,11 @@ impl<M: Clone> Ui<M> {
         self.presses[press_index].last = position;
         let Some(celled) = self.presses[press_index].celled else { return };
         let Some(holder) = self.layout.index.get(&celled.holder).copied() else { return };
-        let Some((cell, _)) = self.cell_near(holder, position, Some(celled.pinned)) else { return };
+        let Some(Near { cell, inside, .. }) = self.cell_near(holder, position, Some(celled.pinned)) else { return };
+        let to = Celled { cell, inside, ..celled };
+        self.presses[press_index].celled = Some(to);
         if cell != celled.cell {
-            let celled = Celled { cell, ..celled };
-            self.presses[press_index].celled = Some(celled);
+            let celled = to;
             let press = self.presses[press_index];
             self.tell_cells(celled, &press, PointerPhase::Move, messages);
         }

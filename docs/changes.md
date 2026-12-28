@@ -1,0 +1,45 @@
+# What changed
+
+Any version may break the last. This says what to change for each, then what's new.
+
+## 0.4.0
+
+### What to change
+
+- **`expected Arc<str>, found &str`**: names of widgets, such as `SelectProps::name` and `TreeProps::name`, can be made while the
+  application runs. Write `"colour".into()`.
+- **`expected f64, found f32`**: how far something is scrolled is in `f64`, so that a list of many millions of rows is exact. That's
+  `ScrollInfo`, `Ui::scroll_to`, `Tracks` and `Ui::scroll_offset`.
+- **`table`** is new throughout. Begin with `TableProps::new(name, columns, rows, cells)`, and `Column::new(title, width)`.
+- **`tree`** knows its lines by their names and not their places: `files-src-main.rs`, not `files-0-2`. Give a branch a `.key(..)` where two
+  beside each other have one name.
+- **Structs with new fields**: `Options`, `Words` and `TextContent`, for whoever fills in every field. End with
+  `..Options::default()`, and so on.
+- **For a renderer of your own**: there's a new `DrawCommand::Strokes`, and `PushTransform` says whether it's `still`.
+- **For a host of your own**: send `Event::Notch` in place of `Event::Scroll` for a wheel that turns by notches, and fill in the new `Hooks`.
+
+### What behaves differently
+
+- `.on_scroll(..)` that returns `None` leaves the wheel to what it's in, and one around a list hears what the list doesn't use.
+- A wheel turned with Shift held goes sideways. Take out any code of your own that turned it.
+- `.absolute()` without a size is as big as what's in it, and no longer as big as its parent.
+- What you put on a component joins what it does itself, where it used to take its place. The guide has which.
+- An `on_item_drop` or `on_item_over` that returns `None` leaves the item to what's around it.
+- A button in a cell of a `grid` or `list` keeps its presses from `.on_cells(..)`.
+- A `Bench` has the window's scrollbars, hints and options.
+- A finger held still on something with `.on_context(..)` opens its menu, as do Shift and F10 or a keyboard's menu key.
+- `ui.focus_key`, `scroll_to` and the like in `update` find what `update` is about to show.
+- A floating element that's empty, such as `toasts` with none to show, no longer takes presses.
+
+### What's new
+
+- **Drawing**: `strokes` for lines and curves on the GPU, `line_chart`, and `plane` for boards and maps that move and zoom. Text and pictures
+  stay sharp under a `transform` that makes them bigger. Faded and rounded parts take half the time.
+- **Tables and lists**: selecting, sorting, moving and editing in `table`, `.on_cells(..)`, `.on_scrolled(..)`, `scrollbar`, `reorder` for rows to put in order,
+  trees of any length, and scrolling that speeds up the longer something is held at an edge.
+- **Controls**: `date_picker`, `menu_button`, `text_area`, more icons, and `.on_let_go(..)` for one step of undo from a drag of a slider.
+- **Text**: `.no_wrap()`, `.even_digits()`, `.font_feature(..)`, `.selection_column(..)`, and exact widths from `ui.measure().width(..)`.
+- **Handlers** can do `focus_key`, `scroll_to_row`, `scroll_to_cell`, `bring_into_view` and `copy_with`, and `update` has `ui.clipboard()`.
+- **Windows**: `App::resized` is told the size before the first frame, and `App::showing` when the window is hidden, covered or left.
+- **Tests**: `Bench` answers file dialogs, has every window of the application and can use the window's own fonts, and `ui.hover_key` points
+  at something.

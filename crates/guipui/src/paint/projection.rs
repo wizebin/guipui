@@ -108,6 +108,13 @@ impl Projection {
         (flat && (wide - tall).abs() < EVEN * wide && square.abs() < EVEN * wide * tall).then_some(wide)
     }
 
+    /// How much larger it's shown and where its corner goes, if it's neither turned nor stretched one way.
+    pub fn upright(&self) -> Option<(f32, Point)> {
+        let [across, skewed, x, turned, down, y, ..] = self.0;
+        let level = skewed == 0.0 && turned == 0.0 && across > 0.0 && (across - down).abs() < EVEN * across;
+        self.even_stretch().filter(|_| level).map(|_| (across / self.0[8], Point::new(x / self.0[8], y / self.0[8])))
+    }
+
     /// How many times larger to draw what's shown there, for it to be sharp. It goes in steps, so that zooming doesn't
     /// have to draw everything again for each frame.
     pub fn detail(&self, over: &Rect) -> f32 {

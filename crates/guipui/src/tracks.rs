@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub enum Tracks {
     Uniform { count: usize, extent: f32 },
     Sized(Arc<[f64]>),
+    Led { ends: Arc<[f64]>, count: usize, extent: f32 },
 }
 
 impl Tracks {
@@ -16,18 +17,19 @@ impl Tracks {
 
     /// Each with a size of its own.
     pub fn sized(extents: impl IntoIterator<Item = f32>) -> Tracks {
-        let mut end = 0.0;
-        let ends = extents.into_iter().map(|extent| {
-            end += f64::from(extent.max(0.0));
-            end
-        });
-        Tracks::Sized(ends.collect())
+        Tracks::Sized(ends(extents))
+    }
+
+    /// The first few with sizes of their own, as for headings, and any number after them that are all one size.
+    pub fn led(first: impl IntoIterator<Item = f32>, count: usize, extent: f32) -> Tracks {
+        Tracks::Led { ends: ends(first), count, extent }
     }
 
     pub fn count(&self) -> usize {
         match self {
             Tracks::Uniform { count, .. } => *count,
             Tracks::Sized(ends) => ends.len(),
+            Tracks::Led { ends, count, .. } => ends.len() + count,
         }
     }
 
@@ -35,10 +37,10 @@ impl Tracks {
     pub fn start(&self, index: usize) -> f64 {
         match self {
             Tracks::Uniform { count, extent } => index.min(*count) as f64 * f64::from(*extent),
-            Tracks::Sized(ends) => match index.min(ends.len()) {
-                0 => 0.0,
-                index => ends[index - 1],
-            },
+            Tracks::Sized(ends) => start_in(ends, index),
+            Tracks::Led { ends, count, extent } => {
+                start_in(ends, index) + index.saturating_sub(ends.len()).min(*count) as f64 * f64::from(*extent)
+            }
         }
     }
 
@@ -58,8 +60,25 @@ impl Tracks {
             }
             Tracks::Uniform { count, .. } => *count,
             Tracks::Sized(ends) => ends.partition_point(|end| *end <= position),
+            Tracks::Led { ends, count, extent } => match ends.partition_point(|end| *end <= position) {
+                first if first < ends.len() => first,
+                first => first + Tracks::uniform(*count, *extent).at(position - start_in(ends, first)),
+            },
         }
     }
+}
+
+fn ends(extents: impl IntoIterator<Item = f32>) -> Arc<[f64]> {
+    let mut end = 0.0;
+    let ends = extents.into_iter().map(|extent| {
+        end += f64::from(extent.max(0.0));
+        end
+    });
+    ends.collect()
+}
+
+fn start_in(ends: &[f64], index: usize) -> f64 {
+    index.min(ends.len()).checked_sub(1).map_or(0.0, |before| ends[before])
 }
 
 #[cfg(test)]
@@ -75,6 +94,15 @@ mod tests {
             [tracks.at(0.0), tracks.at(9.9), tracks.at(10.0), tracks.at(59.0), tracks.at(60.0)],
             [0, 0, 1, 2, 3]
         );
+    }
+
+    #[test]
+    fn the_first_few_can_have_sizes_of_their_own() {
+        let tracks = Tracks::led([32.0, 34.0], 1000, 20.0);
+        assert_eq!((tracks.count(), tracks.total()), (1002, 20_066.0));
+        assert_eq!([0, 1, 2, 3, 1002, 5000].map(|at| tracks.start(at)), [0.0, 32.0, 66.0, 86.0, 20_066.0, 20_066.0]);
+        assert_eq!([tracks.extent(1), tracks.extent(2)], [34.0, 20.0]);
+        assert_eq!([31.0, 32.0, 65.0, 66.0, 86.0, 30_000.0].map(|at| tracks.at(at)), [0, 1, 1, 2, 3, 1002]);
     }
 
     #[test]

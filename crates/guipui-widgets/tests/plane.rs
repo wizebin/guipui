@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use guipui::component::{Callback, Function};
-use guipui::element::{Element, column, row, strokes, text};
+use guipui::element::{Element, column, row, stack, strokes, text};
 use guipui::event::{Direction, Event, Key, Shortcut};
 use guipui::geometry::{Point, Rect, Size};
 use guipui::paint::Color;
@@ -110,4 +110,16 @@ fn a_line_between_things_moves_with_them() {
     let drawn = ui.display_list();
     assert!(drawn.iter().any(|command| matches!(command, DrawCommand::Strokes { .. })));
     ui.click(NOWHERE);
+}
+
+#[test]
+fn a_plane_still_shows_with_handlers_of_its_users() {
+    let areas = Arc::from([Rect::new(0.0, 0.0, 100.0, 60.0)]);
+    let props = PlaneProps::new("plane", areas, Function::new(|_: usize| text("thing")));
+    let board = plane(props).on_layout(|_| "laid").on_focus(|_| "focus");
+    let mut ui = Ui::new(Size::new(400.0, 300.0), stack().fill().child(board));
+    assert!(ui.run(0.3).contains(&"laid"));
+    assert_eq!(ui.visible_texts(), ["thing"]);
+    assert_eq!(ui.click_key("plane").messages, ["focus"]);
+    assert!(ui.nav(Direction::Right).consumed, "it knows it has the focus");
 }

@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use guipui::access::Role;
-use guipui::component::{Callback, Cx, Function, Setter, component};
+use guipui::component::{Action, Callback, Cx, Function, IntoAction, Setter, component};
 use guipui::element::{Element, column, list, row, text};
 use guipui::event::{Direction, ItemOver};
 use guipui::geometry::{Axis, Insets};
@@ -158,8 +158,12 @@ pub struct TreeProps<M> {
     pub name: Arc<str>,
     pub branches: Arc<Vec<Branch>>,
     /// Those that are open to begin with, by their places. What's open after that is remembered by the names of the
-    /// branches, so it stays so as others come and go around them.
+    /// branches, so it stays so as others come and go around them. Those that come later are closed.
     pub opened: Vec<Vec<usize>>,
+    /// All that's open, if the application says so, as for opening what a search found. Otherwise the tree remembers it.
+    pub open: Option<Arc<Vec<Vec<usize>>>>,
+    /// A branch that was opened, or closed.
+    pub on_open: Callback<(Vec<usize>, bool), M>,
     pub on_pick: Callback<Vec<usize>, M>,
     /// The one that's lit.
     pub selected: Option<Vec<usize>>,
@@ -185,6 +189,8 @@ impl<M> TreeProps<M> {
             name: name.into(),
             branches,
             opened: Vec::new(),
+            open: None,
+            on_open: Callback::Nothing,
             on_pick,
             selected: None,
             picks_all: false,
@@ -192,6 +198,13 @@ impl<M> TreeProps<M> {
             on_move: None,
             scrolls: false,
         }
+    }
+
+    /// Which line a branch is on, for `Ui::scroll_to_row` in a tree that `scrolls`. It goes by what `open` or else `opened`
+    /// says, and there's none for a branch in one that's closed.
+    pub fn line_of(&self, path: &[usize]) -> Option<usize> {
+        let open = ways(&self.branches, self.open.as_deref().unwrap_or(&self.opened));
+        lines(&self.branches, &open).iter().position(|line| line.path == path)
     }
 }
 
@@ -201,6 +214,8 @@ impl<M> Clone for TreeProps<M> {
             name: self.name.clone(),
             branches: self.branches.clone(),
             opened: self.opened.clone(),
+            open: self.open.clone(),
+            on_open: self.on_open.clone(),
             on_pick: self.on_pick.clone(),
             selected: self.selected.clone(),
             picks_all: self.picks_all,
@@ -216,6 +231,8 @@ impl<M> PartialEq for TreeProps<M> {
         self.name == other.name
             && Arc::ptr_eq(&self.branches, &other.branches)
             && self.opened == other.opened
+            && self.open == other.open
+            && self.on_open == other.on_open
             && self.on_pick == other.on_pick
             && self.selected == other.selected
             && self.picks_all == other.picks_all
@@ -230,6 +247,10 @@ fn written(path: &[usize]) -> String {
 }
 
 /// Where an item dragged over the line at `to` would go. None if it isn't of this tree, or would go into itself.
+fn is_of(name: &str, over: &ItemOver) -> bool {
+    over.item.strip_prefix(name).is_some_and(|path| path.starts_with('-'))
+}
+
 fn landing(name: &str, over: &ItemOver, to: &[usize]) -> Option<Move> {
     let path = over.item.strip_prefix(name)?.strip_prefix('-')?;
     let from: Vec<usize> = path.split('-').map(|place| place.parse().ok()).collect::<Option<_>>()?;
@@ -252,6 +273,10 @@ struct Line {
 }
 
 /// Every branch that isn't in a closed one, in order.
+fn ways(branches: &[Branch], paths: &[Vec<usize>]) -> HashSet<String> {
+    paths.iter().filter_map(|path| named(branches, path)).collect()
+}
+
 fn lines(branches: &[Branch], opened: &HashSet<String>) -> Vec<Line> {
     let mut lines = Vec::new();
     lines_in(branches, &[], "", opened, &mut lines);
@@ -319,6 +344,8 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
                 opened.insert(toggled.clone());
             }
         });
+        let told = props.on_open.call((path.clone(), !open));
+        let toggle: Action<M> = (toggle, told.clone()).into_action();
         let arrow = || chevron(12.0, theme.muted).transform(Transform { rotate: turn, ..Transform::default() });
         let marker = match holds {
             true if props.picks_all => {
@@ -336,15 +363,17 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
         let steer = move |direction: Direction| match (direction, holds, open) {
             (Direction::Left, true, true) => {
                 let shut = shut.clone();
-                Some(set.update(move |opened| {
+                let update = set.update(move |opened| {
                     opened.remove(&shut);
-                }))
+                });
+                Some((update, told.clone()))
             }
             (Direction::Right, true, false) => {
                 let spread = spread.clone();
-                Some(set.update(move |opened| {
+                let update = set.update(move |opened| {
                     opened.insert(spread.clone());
-                }))
+                });
+                Some((update, told.clone()))
             }
             _ => None,
         };
@@ -389,14 +418,13 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
 
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TreeProps<M>) -> Element<M> {
     let theme = theme(cx);
-    let opened = cx.state("opened", || {
-        props.opened.iter().filter_map(|path| named(&props.branches, path)).collect::<HashSet<_>>()
-    });
+    let opened = cx.state("opened", || ways(&props.branches, &props.opened));
+    let given = props.open.as_ref().map(|open| ways(&props.branches, open));
     let landing = cx.state("landing on", || None::<(Vec<usize>, Spot)>);
     let shown = Shown {
         props: props.clone(),
         theme,
-        lines: lines(&props.branches, opened.get()),
+        lines: lines(&props.branches, given.as_ref().unwrap_or(opened.get())),
         landing: landing.get().clone(),
         set: opened.setter(),
         land: landing.setter(),
@@ -423,9 +451,13 @@ fn moved_about<M: Clone + Send + Sync + 'static>(
     line.drag_item(format!("{tree}-{}", written(path)))
         .on_item_over(move |item: Option<&ItemOver>| {
             let landed = item.and_then(|item| landing(&within, item, &over));
-            landing_on.set(landed.map(|landed| (landed.to, landed.spot)))
+            let landed = landed.map(|landed| (landed.to, landed.spot));
+            item.is_none_or(|item| is_of(&within, item)).then(|| landing_on.set(landed))
         })
-        .on_item_drop(move |item| landing(&tree, item, &to).map(|landed| on_move.call(landed)))
+        .on_item_drop(move |item| {
+            let landed = landing(&tree, item, &to).map_or(Action::heard(), |landed| on_move.call(landed));
+            is_of(&tree, item).then_some(landed)
+        })
 }
 
 /// Shows where a branch would land.

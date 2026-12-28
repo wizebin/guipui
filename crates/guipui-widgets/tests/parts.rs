@@ -3,7 +3,7 @@ use std::sync::Arc;
 use guipui::access::Role;
 use guipui::component::{Callback, Cx, Function, component};
 use guipui::element::{Element, column, row, text};
-use guipui::event::{Direction, Event, Key};
+use guipui::event::{Direction, Event, ItemOver, Key, Shortcut};
 use guipui::geometry::{Point, Size};
 use guipui::paint::Color;
 use guipui::ui::Ui;
@@ -11,7 +11,10 @@ use guipui_widgets::badge::{avatar, count_badge};
 use guipui_widgets::choice::{segmented, stepper};
 use guipui_widgets::color_picker::{ColorPickerProps, color_picker};
 use guipui_widgets::controls::{Steps, slider, stepped_slider};
+use guipui_widgets::menu::MenuItem;
+use guipui_widgets::menu_button::{MenuButtonProps, menu_button};
 use guipui_widgets::progress::{level_meter, progress_bar};
+use guipui_widgets::reorder::{Moved, ReorderProps, reorder};
 use guipui_widgets::theme::{Theme, Tint};
 use guipui_widgets::toast::{Toast, toasts};
 use guipui_widgets::tree::{Branch, Move, Spot, TreeProps, tree};
@@ -186,4 +189,85 @@ fn a_tree_of_very_many_makes_only_the_lines_in_view() {
     assert!(ui.visible_texts().len() < 100);
     assert!(ui.scroll_to_row("files", 49_999));
     assert!(ui.visible_texts().contains(&"File 49999".to_owned()));
+}
+
+#[test]
+fn an_application_can_say_which_branches_are_open() {
+    #[derive(Clone, Debug, PartialEq)]
+    enum Told {
+        Picked(Vec<usize>),
+        Opened(Vec<usize>, bool),
+    }
+    let branches = Arc::new(vec![
+        Branch::holding("Fruit", vec![Branch::leaf("Apple")]),
+        Branch::holding("Nuts", vec![Branch::leaf("Hazel")]),
+    ]);
+    let props = |open: Vec<Vec<usize>>| TreeProps {
+        open: Some(Arc::new(open)),
+        on_open: Callback::new(|(path, open)| Told::Opened(path, open)),
+        ..TreeProps::new("food", branches.clone(), Callback::new(Told::Picked))
+    };
+    assert_eq!(props(vec![vec![0]]).line_of(&[1]), Some(2));
+    assert_eq!(props(vec![vec![0]]).line_of(&[1, 0]), None);
+    let mut ui = Ui::new(Size::new(300.0, 300.0), tree(props(vec![vec![0]])));
+    assert_eq!(ui.click_key("food-Fruit").messages, [Told::Opened(vec![0], false)]);
+    assert!(ui.find("food-Fruit-Apple").is_some(), "it's the application's to close");
+    ui.set_root(tree(props(vec![vec![1]])));
+    assert!(ui.find("food-Fruit-Apple").is_none());
+    assert!(ui.find("food-Nuts-Hazel").is_some());
+}
+
+#[test]
+fn a_long_menu_scrolls_and_stays_in_the_window() {
+    let items =
+        Function::new(|()| (0..60).map(|at| MenuItem::new(format!("Line {at}"), at).key(at.to_string())).collect());
+    let opener = menu_button(MenuButtonProps::new("open", "Open", items));
+    let mut ui = Ui::new(Size::new(300.0, 600.0), row::<usize>().child(opener));
+    ui.click_key("open");
+    ui.run(0.3);
+    assert!(ui.rect("59").height > 20.0);
+    for _ in 0..59 {
+        ui.press(Key::Down);
+    }
+    ui.run(0.5);
+    assert_eq!(ui.focused_key().as_deref(), Some("59"));
+    assert!(ui.rect("59").bottom() <= 600.0);
+}
+
+fn in_order(keys: usize) -> ReorderProps<String> {
+    let keys: Vec<Arc<str>> = (0..keys).map(|place| place.to_string().into()).collect();
+    let line = Function::new(|place: usize| {
+        column().height(30 + place % 3 * 10).key(format!("row-{place}")).focusable(true).child(text("row"))
+    });
+    ReorderProps::new("list", keys, line, Callback::new(|moved: Moved| format!("{} to {}", moved.from, moved.to)))
+}
+
+#[test]
+fn rows_put_in_order_leave_other_items_alone() {
+    let around = column().size(200, 300).on_item_drop(|over: &ItemOver| over.item.to_string());
+    let page = row().child(column().size(40, 40).drag_item("mine")).child(around.child(reorder(in_order(3))));
+    let mut ui = Ui::new(Size::new(300.0, 300.0), page);
+    for to in [Point::new(100.0, 250.0), Point::new(100.0, 60.0)] {
+        assert_eq!(ui.drag_mouse(Point::new(20.0, 20.0), to, 10).messages, ["mine"]);
+    }
+    let own = ui.rect("row-0").center();
+    assert!(ui.drag_mouse(own, Point::new(own.x, own.y + 12.0), 10).messages.is_empty(), "it's still where it was");
+}
+
+#[test]
+fn a_row_that_was_just_focused_moves_with_the_keys() {
+    let mut ui = Ui::new(Size::new(300.0, 300.0), column().child(reorder(in_order(3))));
+    ui.focus_key("row-0");
+    assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Down).alt()).messages, ["0 to 1"]);
+}
+
+#[test]
+fn long_rows_that_differ_are_only_made_in_view() {
+    let props = ReorderProps { row_guess: Some(40.0), ..in_order(5000) };
+    let mut ui = Ui::new(Size::new(300.0, 300.0), column().fill().child(reorder(props)));
+    assert!(ui.find("row-0").is_some() && ui.find("row-100").is_none());
+    ui.scroll_to_row("list", 4000);
+    assert!(ui.find("row-4000").is_some());
+    let (from, below) = (ui.rect("row-4000").center(), ui.rect("row-3998").center());
+    assert_eq!(ui.drag_mouse(from, below, 10).messages.len(), 1);
 }

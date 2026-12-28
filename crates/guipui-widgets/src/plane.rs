@@ -109,12 +109,15 @@ pub struct PlaneProps<M> {
     pub zooms: (f32, f32),
     /// Whether dragging where nothing is moves it. An `on_pointer` on the plane takes the place of this.
     pub drags: bool,
-    /// Whether a wheel zooms. It moves the plane otherwise, as two fingers on a trackpad always do, and zooms with Control.
+    /// Whether a wheel zooms. It moves the plane otherwise, as two fingers on a trackpad always do, and zooms with Control or
+    /// Cmd. An `on_scroll` on the plane hears it first, and leaves it to this by returning `None`.
     pub wheel_zooms: bool,
     /// Draws dots on it that move with it, so that it's seen to move where it's empty.
     pub dots: bool,
     /// Shows a small map of it all in a corner, where there's room.
     pub overview: bool,
+    /// The color of each thing on that map, as for those that are selected.
+    pub overview_color: Option<Function<usize, Color>>,
 }
 
 impl<M> PlaneProps<M> {
@@ -134,6 +137,7 @@ impl<M> PlaneProps<M> {
             wheel_zooms: false,
             dots: true,
             overview: false,
+            overview_color: None,
         }
     }
 }
@@ -148,6 +152,7 @@ impl<M> Clone for PlaneProps<M> {
             under: self.under.clone(),
             over: self.over.clone(),
             on_view: self.on_view.clone(),
+            overview_color: self.overview_color.clone(),
             ..*self
         }
     }
@@ -169,6 +174,7 @@ impl<M> PartialEq for PlaneProps<M> {
             && self.wheel_zooms == other.wheel_zooms
             && self.dots == other.dots
             && self.overview == other.overview
+            && self.overview_color == other.overview_color
     }
 }
 
@@ -232,6 +238,7 @@ struct Map {
     areas: Arc<[Rect]>,
     view: View,
     color: Color,
+    colors: Option<Arc<[Color]>>,
 }
 
 fn on_map(view: &View, area: &Rect) -> Rect {
@@ -240,9 +247,10 @@ fn on_map(view: &View, area: &Rect) -> Rect {
 }
 
 fn paint_map(painter: &mut Painter, map: &Map) {
-    for area in map.areas.iter() {
+    for (place, area) in map.areas.iter().enumerate() {
         let Rect { x, y, width, height } = on_map(&map.view, area);
-        painter.rect(Rect::new(x, y, width.max(1.5), height.max(1.5)), 1.0, map.color);
+        let color = map.colors.as_ref().map_or(map.color, |colors| colors[place]);
+        painter.rect(Rect::new(x, y, width.max(1.5), height.max(1.5)), 1.0, color);
     }
 }
 
@@ -261,7 +269,9 @@ fn overview<M: Clone + Send + Sync + 'static>(
     };
     let frame = column().size(seen.width, seen.height).radius(2).border(1, theme.accent);
     let frame = frame.background(theme.accent.with_alpha(0.06));
-    let drawing = Map { areas: props.areas.clone(), view: map, color: theme.muted };
+    let colors = props.overview_color.as_ref();
+    let colors = colors.map(|color| (0..props.areas.len()).map(|place| color.call(place)).collect());
+    let drawing = Map { areas: props.areas.clone(), view: map, color: theme.muted, colors };
     stack()
         .key(format!("{}-overview", props.name))
         .absolute()
@@ -303,7 +313,8 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &PlaneProps<M>) 
     let wheel_zooms = props.wheel_zooms;
     let on_scroll = move |event: &ScrollEvent| {
         let view = scrolled.get();
-        Some(scroll(match wheel_zooms && event.notched && !event.modifiers.shift {
+        let zooms_it = event.modifiers.meta || (wheel_zooms && event.notched && !event.modifiers.shift);
+        Some(scroll(match zooms_it {
             true => view.zoomed((-event.delta.y / TURN).exp(), event.local, zooms),
             false => view.moved(Point::new(-event.delta.x, -event.delta.y)),
         }))

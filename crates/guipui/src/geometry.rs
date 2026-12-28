@@ -25,6 +25,13 @@ impl std::ops::Add for Point {
     }
 }
 
+impl std::ops::Mul<f32> for Point {
+    type Output = Point;
+    fn mul(self, by: f32) -> Point {
+        Point::new(self.x * by, self.y * by)
+    }
+}
+
 impl std::ops::Sub for Point {
     type Output = Point;
     fn sub(self, other: Point) -> Point {

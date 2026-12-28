@@ -98,7 +98,8 @@ placed against their parent's box. Paint order is document order.
 `.fill()` takes all the room there is, and `.when(so, |element| ..)` changes an element only if something's so.
 
 `.on_layout(|rect| ..)` is told where something was laid out, whenever that changes, and `ui.rect_of("key")` and
-`ui.scroll_of("key")` say when asked. `rect_of` is where it was laid out: a `transform` moves only what's shown. What `on_layout` tells comes
+`ui.scroll_of("key")` say when asked, `ui.scroll_of_axis("key", axis)` one way of a grid, and
+`.on_scrolled(|info| ..)` each time it changes. `rect_of` is where it was laid out: a `transform` moves only what's shown. What `on_layout` tells comes
 after the layout, so a page built from it is a frame late. In a test, `ui.arrivals()` gives what it has to say, and `Bench` hands that
 to the application by itself. `ui.scroll_to_end("key")` and `scroll_to_start` go all the way, as for a log or a chat, and
 `ui.scroll_to("key", offset)` to a place. `.sticks_to_end()` stays at the end as more comes. `ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
@@ -235,7 +236,8 @@ A `Transform` moves, sizes and turns an element with everything in it, and what'
 `turn` is in space, with perspective from `distance` away: `Turn::across(0.4).then(Turn::down(0.2))` moves its front to
 the right, then down. `lift` raises it off its own face first, which is how six elements make a cube, and `one_sided`
 hides it from the pointer and the keyboard as well as from sight once it faces away. The kitchen sink has a cube with
-controls on every side. Words and pictures are drawn again at the size they're shown, so they're sharp however much bigger they're made.
+controls on every side. Words and pictures are drawn again at the size they're shown. Those that are neither turned nor tilted are as sharp as any others
+once they've been still for a tenth of a second, and a little softer as they move.
 
 ### Shaders
 
@@ -324,7 +326,8 @@ values holding it under the text without taking focus, where down and up light o
 Enter with none lit keeps the text, and `Back` puts the list away. Its button opens them all in a list that
 scrolls (`tall_menu`) and takes focus, which is the controller's way in. `tree(props)` shows branches that open and close by a press or
 by left and right, with long names cut in the middle and shown whole as a hint. A branch is known by its name and those it's in, or by its `.key(..)`, and in
-a tree that `scrolls` only the lines in view are made. One can be `selected`, each can have something of yours at
+a tree that `scrolls` only the lines in view are made. With `open` and `on_open` the application says what's open, and `props.line_of(&path)`
+is the row to scroll to. One can be `selected`, each can have something of yours at
 its end, and with `on_move` they're dragged about. `toasts(..)` stacks notices in a corner, each gone after a while. `color_picker(props)`
 has a square, a strip of hues and a code. `table(props)` is headings pinned
 over any number of rows, built only where they show. Its columns can be sorted, dragged wider and moved, and its cells, blocks

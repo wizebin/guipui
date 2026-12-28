@@ -144,13 +144,11 @@ impl PixelRect {
         self.left >= self.right || self.top >= self.bottom
     }
 
+    /// Nothing wide or tall where they don't meet, and never less than that.
     pub fn intersect(&self, other: &PixelRect) -> PixelRect {
-        PixelRect {
-            left: self.left.max(other.left),
-            top: self.top.max(other.top),
-            right: self.right.min(other.right),
-            bottom: self.bottom.min(other.bottom),
-        }
+        let (left, top) = (self.left.max(other.left), self.top.max(other.top));
+        let (right, bottom) = (self.right.min(other.right), self.bottom.min(other.bottom));
+        PixelRect { left, top, right: right.max(left), bottom: bottom.max(top) }
     }
 }
 
@@ -173,6 +171,8 @@ pub struct Placing {
     pub within: Option<Rect>,
     pub transform: Projection,
     pub opacity: f32,
+    /// Whether it has been where it is for a while, so that what's in it is worth drawing for just there.
+    pub still: bool,
 }
 
 /// The largest side of a picture that's only so large because it's zoomed into.
@@ -183,27 +183,61 @@ fn no_larger(detail: f32, size: f32, most: f32) -> f32 {
     detail.min((most / size.max(1.0)).max(1.0))
 }
 
-/// How many times larger than on something flat to draw the letters of a text.
-pub fn letter_detail(transform: &Projection, rect: &Rect, content: &TextContent, scale: f32) -> f32 {
-    no_larger(transform.detail(&physical(rect, scale)), content.size * scale, LARGEST_LETTER)
+/// How the letters of a text are drawn before they're put where they show.
+pub struct Lettering {
+    /// How many times larger than on something flat.
+    pub detail: f32,
+    /// Where the corner of what they're in comes out, for letters drawn for whole pixels of the surface.
+    shift: Point,
+    scale: f32,
 }
 
-pub fn picture_detail(transform: &Projection, rect: &Rect, (width, height): (u32, u32), scale: f32) -> f32 {
-    no_larger(transform.detail(&physical(rect, scale)), width.max(height) as f32, LARGEST_DETAIL)
+impl Lettering {
+    pub fn new(placing: &Placing, rect: &Rect, content: &TextContent, scale: f32) -> Lettering {
+        let Placing { transform, still, .. } = placing;
+        let exact = transform.upright().filter(|_| *still && !transform.is_identity());
+        if let Some((detail, shift)) = exact.filter(|(detail, _)| content.size * scale * detail <= LARGEST_LETTER) {
+            return Lettering { detail, shift, scale };
+        }
+        let detail = no_larger(transform.detail(&physical(rect, scale)), content.size * scale, LARGEST_LETTER);
+        Lettering { detail, shift: Point::ZERO, scale }
+    }
+
+    fn away(&self) -> Point {
+        self.shift * (1.0 / (self.scale * self.detail))
+    }
+
+    /// Where to have the text placed, at `scale` times `detail`.
+    pub fn origin(&self, rect: &Rect) -> Point {
+        Point::new(rect.x, rect.y) + self.away()
+    }
+
+    /// Where a line or a mark beside the letters goes.
+    pub fn beside(&self, rect: &Rect) -> Rect {
+        let away = self.away();
+        Rect { x: rect.x - away.x, y: rect.y - away.y, ..*rect }
+    }
+
+    pub fn letter(&self, x: i32, y: i32, width: u32, height: u32) -> Rect {
+        let (x, y) = (x as f32 - self.shift.x, y as f32 - self.shift.y);
+        let along = 1.0 / self.detail;
+        Rect::new(x * along, y * along, width as f32 * along, height as f32 * along)
+    }
+}
+
+pub fn picture_detail(placing: &Placing, rect: &Rect, (width, height): (u32, u32), scale: f32) -> f32 {
+    let exact = placing.transform.upright().filter(|_| placing.still);
+    let detail = exact.map_or_else(|| placing.transform.detail(&physical(rect, scale)), |(detail, _)| detail);
+    no_larger(detail, width.max(height) as f32, LARGEST_DETAIL)
 }
 
 pub fn at_detail(side: u32, detail: f32) -> u32 {
     ((side as f32 * detail).round() as u32).max(1)
 }
 
-/// Where a letter goes that was drawn so many times larger.
-pub fn drawn_larger(x: i32, y: i32, width: u32, height: u32, detail: f32) -> Rect {
-    Rect::new(x as f32 / detail, y as f32 / detail, width as f32 / detail, height as f32 / detail)
-}
-
 impl Placing {
     pub fn on(clip: PixelRect) -> Placing {
-        Placing { clip, within: None, transform: Projection::IDENTITY, opacity: 1.0 }
+        Placing { clip, within: None, transform: Projection::IDENTITY, opacity: 1.0, still: true }
     }
 
     pub fn clipped(self, to: &Rect, scale: f32) -> Placing {
@@ -215,11 +249,11 @@ impl Placing {
         Placing { within: Some(self.within.map_or(to, |within| within.intersect(&to))), ..self }
     }
 
-    pub fn transformed(self, by: Projection, opacity: f32, scale: f32) -> Placing {
+    pub fn transformed(self, by: Projection, opacity: f32, still: bool, scale: f32) -> Placing {
         let shown = self.within.and_then(|within| self.transform.bounds(&within));
         let clip = shown.map_or(self.clip, |shown| self.clip.intersect(&PixelRect::from_rect(&shown, 1.0)));
         let transform = physical_transform(by, scale).then(self.transform);
-        Placing { clip, within: None, transform, opacity: self.opacity * opacity }
+        Placing { clip, within: None, transform, opacity: self.opacity * opacity, still: self.still && still }
     }
 
     /// The pixels something may show on.
@@ -470,6 +504,12 @@ impl Target<'_> {
         destination[3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
+    fn put(&mut self, x: i32, y: i32, pixel: [u8; 4]) {
+        let (x, y) = (x - self.origin.0, y - self.origin.1);
+        let at = ((y as u32 * self.pixmap.width + x as u32) * 4) as usize;
+        self.pixmap.data[at..at + 4].copy_from_slice(&pixel);
+    }
+
     fn fill(&mut self, y: i32, first: i32, last: i32, source: [f32; 4]) {
         if first >= last || source == [0.0; 4] {
             return;
@@ -507,13 +547,23 @@ impl Target<'_> {
         let shape = layered.shape.map(|(shape, corners)| (physical(&shape, self.scale), corners.scaled(self.scale)));
         let even = transform.even_stretch();
         let table = decode_table();
+        let flat = shape.as_ref().filter(|_| transform.is_identity());
+        let middle = flat.map(|(shape, corners)| Middle::new(shape, corners, 0.0));
+        let simply = layered.blend == Blend::Normal && opacity == 1.0;
         for y in area.top..area.bottom {
+            let whole =
+                middle.as_ref().map_or((area.right, area.right), |middle| middle.span(y, area.left, area.right));
             for x in area.left..area.right {
                 let pixel = drawn.pixel((x - area.left) as u32, (y - area.top) as u32);
                 if pixel[3] == 0 {
                     continue;
                 }
-                let covered = shape.as_ref().map_or(1.0, |(shape, corners)| {
+                let inside = shape.is_none() || (whole.0..whole.1).contains(&x);
+                if inside && simply && pixel[3] == 255 {
+                    self.put(x, y, pixel);
+                    continue;
+                }
+                let covered = shape.as_ref().filter(|_| !inside).map_or(1.0, |(shape, corners)| {
                     let Some(point) = seen_at(&inverse, x, y) else { return 0.0 };
                     let from_edge = |point: Point| corner_distance(point, shape, corners);
                     let stretch = even.unwrap_or_else(|| stretch_across(&inverse, x, y, point, from_edge));
@@ -618,8 +668,8 @@ impl Target<'_> {
                 strokes.all().iter().for_each(|stroke| self.stroke(*corner, stroke));
             }
             DrawCommand::PushClip(rect) => self.placings.push(self.placing().clipped(rect, self.scale)),
-            DrawCommand::PushTransform { transform, opacity } => {
-                self.placings.push(self.placing().transformed(*transform, *opacity, self.scale));
+            DrawCommand::PushTransform { transform, opacity, still } => {
+                self.placings.push(self.placing().transformed(*transform, *opacity, *still, self.scale));
             }
             DrawCommand::PopClip | DrawCommand::PopTransform => {
                 if self.placings.len() > 1 {
@@ -722,7 +772,7 @@ impl Target<'_> {
     }
 
     fn stroke(&mut self, corner: Point, stroke: &Stroke) {
-        let Placing { clip, within, transform, opacity } = self.placing();
+        let Placing { clip, within, transform, opacity, .. } = self.placing();
         let Some((bounds, inverse)) = stroke.bounds().zip(transform.inverse()) else { return };
         let bounds = physical(&bounds.translate(corner), self.scale);
         let stretch = transform.least_stretch(&bounds);
@@ -816,10 +866,11 @@ impl Target<'_> {
         let table = decode_table();
         let (transform, _) = self.transform();
         let seen = transform.is_identity().then(|| self.placing().clip.rect());
-        let detail = letter_detail(&transform, rect, content, self.scale);
-        let placed = self.fonts.place(content, rect.width, Point::new(rect.x, rect.y), self.scale * detail, seen);
+        let lettering = Lettering::new(&self.placing(), rect, content, self.scale);
+        let detail = lettering.detail;
+        let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen);
         for (rect, fill) in &placed.behind {
-            self.rect(rect, Fill::Solid(*fill), &Corners::ZERO, None);
+            self.rect(&lettering.beside(rect), Fill::Solid(*fill), &Corners::ZERO, None);
         }
         for glyph in placed.glyphs {
             let color = glyph.color.unwrap_or(color);
@@ -830,7 +881,7 @@ impl Target<'_> {
             if width == 0 || height == 0 {
                 continue;
             }
-            let local = drawn_larger(glyph.x, glyph.y, mask.width, mask.height, detail);
+            let local = lettering.letter(glyph.x, glyph.y, mask.width, mask.height);
             let inside = |column: i32, row: i32| column >= 0 && row >= 0 && column < width && row < height;
             if mask.color {
                 let texel = |column: i32, row: i32| {
@@ -859,7 +910,7 @@ impl Target<'_> {
             }
         }
         for (rect, fill) in &placed.over {
-            self.rect(rect, Fill::Solid(fill.unwrap_or(color)), &Corners::ZERO, None);
+            self.rect(&lettering.beside(rect), Fill::Solid(fill.unwrap_or(color)), &Corners::ZERO, None);
         }
     }
 
@@ -868,7 +919,7 @@ impl Target<'_> {
         if width == 0 || height == 0 {
             return;
         }
-        let detail = picture_detail(&self.placing().transform, rect, (width, height), self.scale);
+        let detail = picture_detail(&self.placing(), rect, (width, height), self.scale);
         let [across, down] = [width, height].map(|side| at_detail(side, detail));
         let raster;
         let textures = self.textures;

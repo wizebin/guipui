@@ -58,6 +58,8 @@ pub enum DrawCommand {
     PushTransform {
         transform: Projection,
         opacity: f32,
+        /// Whether it has stopped moving, so that letters can be drawn for just where they are.
+        still: bool,
     },
     PopTransform,
     PushEffect(Box<Affected>),
@@ -119,6 +121,7 @@ pub struct Interaction<'a> {
     pub pointer: Option<Point>,
     pub pressed_at: Option<(Point, f32)>,
     pub less_motion: bool,
+    pub still: &'a dyn Fn(NodeId) -> bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -336,7 +339,11 @@ impl Painter {
                 Some((DrawCommand::PushClip(EVERYWHERE), DrawCommand::PopClip))
             }
             None if plain && extent(inside).1 <= 1 => {
-                let fade = DrawCommand::PushTransform { transform: Projection::IDENTITY, opacity: layered.opacity };
+                let fade = DrawCommand::PushTransform {
+                    transform: Projection::IDENTITY,
+                    opacity: layered.opacity,
+                    still: true,
+                };
                 Some((fade, DrawCommand::PopTransform))
             }
             _ => None,
@@ -439,7 +446,11 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
         let pose = pose_of(node, interaction);
         let transformed = pose.map(|pose| {
             let transform = pose.transform.projection(&node.rect);
-            painter.go_in(node.within, node.own_clip(), DrawCommand::PushTransform { transform, opacity: 1.0 })
+            painter.go_in(
+                node.within,
+                node.own_clip(),
+                DrawCommand::PushTransform { transform, opacity: 1.0, still: (interaction.still)(node.id) },
+            )
         });
         let paint = paint_of(node, interaction);
         let left = if interaction.lifted == Some(node.id) { LEFT_OPACITY } else { 1.0 };

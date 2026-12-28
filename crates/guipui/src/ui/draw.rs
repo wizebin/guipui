@@ -1,7 +1,7 @@
 use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::paint::display::{
-    Affected, DrawCommand, Interaction, display_list, redacted_list, settled_paint, transforms,
+    Affected, DrawCommand, Interaction, display_list, pose_of, redacted_list, settled_paint, transforms,
 };
 use crate::paint::image::{Pixmap, Textures};
 use crate::paint::projection::Projection;
@@ -13,6 +13,8 @@ use crate::text::fonts::Fonts;
 use crate::ui::{Fade, Ui};
 use std::iter::successors;
 
+const SETTLES: f64 = 0.1;
+
 impl<M: Clone> Ui<M> {
     /// What to draw now. Pictures made by `painted` are only places in it, for the renderer to have filled.
     pub fn display_list(&mut self) -> Vec<DrawCommand> {
@@ -21,6 +23,7 @@ impl<M: Clone> Ui<M> {
         self.refresh();
         self.show_caret();
         self.ease_paints();
+        self.follow_poses();
         self.undrawn = false;
         self.tree.components.states.take_moved();
         self.tree.components.states.settle();
@@ -40,6 +43,38 @@ impl<M: Clone> Ui<M> {
             commands.push(DrawCommand::PopEffect);
         }
         commands
+    }
+
+    /// Letters in something that moves are drawn at steps of a size, and for just where they are once it has been still.
+    fn follow_poses(&mut self) {
+        let now = self.now;
+        let poses = self.with_interaction(|interaction| {
+            let posed = self.layout.nodes.iter().filter_map(|node| {
+                let shown = pose_of(node, interaction)?.transform.projection(&node.rect);
+                let since = match self.poses.get(&node.id) {
+                    Some((before, since)) => {
+                        if *before == shown {
+                            *since
+                        } else {
+                            now
+                        }
+                    }
+                    None => f64::NEG_INFINITY,
+                };
+                Some((node.id, (shown, since)))
+            });
+            posed.collect()
+        });
+        self.poses = poses;
+    }
+
+    /// One more frame once the wait is over, unless it came to rest at its own size and on whole pixels, which is sharp already.
+    pub(super) fn settling(&self) -> bool {
+        let whole = |along: f32| (along * self.scale()).fract() == 0.0;
+        let differs = |shown: &Projection| {
+            shown.upright().is_some_and(|(larger, at)| larger != 1.0 || !whole(at.x) || !whole(at.y))
+        };
+        self.poses.values().any(|(shown, since)| differs(shown) && self.now - since < SETTLES + 0.05)
     }
 
     pub(super) fn follows_pointer(&self) -> bool {
@@ -101,6 +136,7 @@ impl<M: Clone> Ui<M> {
             bar: &|id, axis| self.bar((id, axis)),
             pointer: self.pointer_at,
             pressed_at: self.pressed_at,
+            still: &|id| self.poses.get(&id).is_none_or(|(_, since)| now - since >= SETTLES),
         })
     }
 

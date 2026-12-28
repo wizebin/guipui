@@ -306,10 +306,11 @@ impl<M: Clone> Tree<M> {
         let (parent, scope) = (node.parent, node.scope);
         let mut instances = node.instances[..depth].to_vec();
         self.epoch += 1;
+        let joins = render.joins();
         let mut element = Element::from_kind(Kind::Component(render));
         if let Some(Instance { key, said, asked, .. }) = instance {
             if let Some(asked) = asked {
-                element = element.within(&asked);
+                element = element.within(&asked, &joins);
             }
             element.key = key.as_deref().map(str::to_owned);
             element.semantics = said;
@@ -408,7 +409,7 @@ impl<M: Clone> Tree<M> {
                 output.semantics = Some(Box::new(output.semantics.unwrap_or_default().under(said)));
             }
             if let Some(asked) = asked {
-                output = output.within(&asked);
+                output = output.within(&asked, &render.joins());
             }
             return self.reconcile_chain(parent, &output, output_id, id, instances, unchanged && !fresh);
         }
@@ -758,6 +759,13 @@ impl<M: Clone> Tree<M> {
                 Some((Axis::Vertical, (rows.start(row) - pinned).max(0.0), rows.extent(row)))
             }
             _ => None,
+        }
+    }
+
+    pub(crate) fn headings(&self, id: NodeId) -> usize {
+        match self.index.get(&id).map(|index| &self.at(*index).kind) {
+            Some(Kind::Grid { headings, .. }) => *headings,
+            _ => 0,
         }
     }
 

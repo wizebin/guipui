@@ -111,3 +111,13 @@ fn a_cell_is_scrolled_to_both_ways() {
     assert!(shown.right() <= 300.0 && shown.bottom() <= 200.0 && shown.x >= 50.0, "{shown:?}");
     assert!(ui.scroll_to_cell("table", 0, 0) && !ui.scroll_to_cell("table", 1, 100));
 }
+
+#[test]
+fn a_press_where_there_are_no_cells_says_so() {
+    let cells = grid(Tracks::uniform(3, 20.0), Tracks::uniform(2, 50.0), |_, _| row());
+    let cells = cells.fill().on_cells(|event: &CellEvent| (event.row, event.column, event.inside));
+    let mut ui = Ui::new(Size::new(300.0, 200.0), cells);
+    assert_eq!(ui.click(Point::new(10.0, 150.0)).messages, [(2, 0, false); 2]);
+    assert_eq!(ui.click(Point::new(200.0, 10.0)).messages, [(0, 1, false); 2]);
+    assert_eq!(ui.click(Point::new(10.0, 10.0)).messages, [(0, 0, true); 2]);
+}

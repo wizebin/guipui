@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use guipui::access::Role;
-use guipui::component::{Callback, Cx, Function, bring_into_view, component, scroll_to_row};
-use guipui::element::{Element, column, list, row};
+use guipui::component::{Action, Callback, Cx, Function, bring_into_view, component, scroll_to_row};
+use guipui::element::{Element, column, list, row, uneven_list};
 use guipui::event::{ItemOver, Key, Shortcut};
 use guipui::geometry::Insets;
 use guipui::style::{Align, Length};
@@ -53,6 +53,9 @@ pub struct ReorderProps<M> {
     /// How tall every row is, for long lists: only those in view are made, and the list scrolls and fills what it's in.
     /// Without one each is as tall as what's in it, and all are made.
     pub row_height: Option<f32>,
+    /// About how tall a row is, for long lists of rows that differ: the same as with `row_height`, but each is as tall as
+    /// what's in it.
+    pub row_guess: Option<f32>,
 }
 
 impl<M> ReorderProps<M> {
@@ -63,7 +66,16 @@ impl<M> ReorderProps<M> {
         on_move: Callback<Moved, M>,
     ) -> ReorderProps<M> {
         let name = name.into();
-        ReorderProps { group: name.clone(), name, keys: keys.into(), row, on_move, gap: 6.0, row_height: None }
+        ReorderProps {
+            group: name.clone(),
+            name,
+            keys: keys.into(),
+            row,
+            on_move,
+            gap: 6.0,
+            row_height: None,
+            row_guess: None,
+        }
     }
 }
 
@@ -77,6 +89,7 @@ impl<M> Clone for ReorderProps<M> {
             group: self.group.clone(),
             gap: self.gap,
             row_height: self.row_height,
+            row_guess: self.row_guess,
         }
     }
 }
@@ -90,6 +103,7 @@ impl<M> PartialEq for ReorderProps<M> {
             && self.group == other.group
             && self.gap == other.gap
             && self.row_height == other.row_height
+            && self.row_guess == other.row_guess
     }
 }
 
@@ -113,6 +127,10 @@ impl<M> ReorderProps<M> {
         let own = *list == *self.name;
         let to = if own && before > from { before - 1 } else { before };
         (!own || to != from).then(|| Moved { key: key.into(), from_list: list.into(), from, to })
+    }
+
+    fn holds(&self, item: &str) -> bool {
+        item.split_once(BETWEEN).is_some_and(|(group, _)| *group == *self.group)
     }
 
     fn before(&self, place: usize, over: &ItemOver) -> usize {
@@ -139,12 +157,16 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ReorderProps<M>
         let props = props.clone();
         move |item: Option<&ItemOver>, before: &dyn Fn(&ItemOver) -> usize| {
             let before = item.map(|over| (over, before(over)));
-            land.set(before.filter(|(over, before)| props.landing(&over.item, *before).is_some()).map(|(_, at)| at))
+            let lands = before.filter(|(over, before)| props.landing(&over.item, *before).is_some());
+            item.is_none_or(|over| props.holds(&over.item)).then(|| land.set(lands.map(|(_, at)| at)))
         }
     };
     let dropped = {
         let props = props.clone();
-        move |over: &ItemOver, before: usize| props.landing(&over.item, before).map(|moved| props.on_move.call(moved))
+        move |over: &ItemOver, before: usize| {
+            let moved = props.landing(&over.item, before);
+            props.holds(&over.item).then(|| moved.map_or(Action::heard(), |moved| props.on_move.call(moved)))
+        }
     };
 
     let build = {
@@ -190,10 +212,11 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ReorderProps<M>
         }
     };
 
-    let holder = match props.row_height {
+    let holder = match (props.row_height, props.row_guess) {
         // The first has no gap above it, so it's a little taller.
-        Some(height) => list(count, height + props.gap, build).fill(),
-        None => column().min_height(if count == 0 { EMPTY } else { 0.0 }).children((0..count).map(build)),
+        (Some(height), _) => list(count, height + props.gap, build).fill(),
+        (None, Some(guess)) => uneven_list(count, guess + props.gap, build).fill(),
+        (None, None) => column().min_height(if count == 0 { EMPTY } else { 0.0 }).children((0..count).map(build)),
     };
     let holder = holder
         .key(&*props.name)
@@ -214,7 +237,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ReorderProps<M>
         let moved = to.map(|to| {
             let (key, from_list) = (props.keys[from].clone(), props.name.clone());
             let row = format!("{}-{key}", props.name);
-            let follow = match props.row_height {
+            let follow = match props.row_height.or(props.row_guess) {
                 Some(_) => scroll_to_row(&*props.name, to),
                 None => bring_into_view(row),
             };

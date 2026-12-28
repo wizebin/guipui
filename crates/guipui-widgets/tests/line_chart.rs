@@ -78,3 +78,13 @@ fn steps_are_round_and_numbers_short() {
     let shown = [0.0, 0.25, 2.5, 940.0, 999.7, 1284.0, 12_900.0, 4_200_000.0, -3.0].map(short);
     assert_eq!(shown, ["0", "0.25", "2.5", "940", "1,000", "1,284", "12.9K", "4.2M", "-3"]);
 }
+
+#[test]
+fn the_lines_across_can_be_chosen() {
+    let line = Line::new("Memory", vec![(0.0, 3.0), (10.0, 12.0)]);
+    let marks = Some([0.0, 4.0, 8.0, 16.0].into());
+    let mut ui = ui(LineChartProps { marks, ..LineChartProps::new("load", "Load", vec![line]) });
+    ui.run(0.1);
+    let texts = ui.visible_texts();
+    assert!(["0", "4", "8", "16"].iter().all(|mark| texts.iter().any(|text| text == mark)), "{texts:?}");
+}

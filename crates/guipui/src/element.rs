@@ -31,7 +31,7 @@ use crate::text::plugin::{Edits, Plugin};
 use crate::text::rich::{HOLE, RichText, Selected, Spans, TextSpan, TextStyle};
 use crate::text::words::IntoText;
 use crate::tracks::Tracks;
-use crate::ui::layout::Place;
+use crate::ui::layout::{Place, ScrollInfo};
 
 pub type RowBuilder<M> = Arc<dyn Fn(usize) -> Element<M> + Send + Sync>;
 pub type CellBuilder<M> = Arc<dyn Fn(usize, usize) -> Element<M> + Send + Sync>;
@@ -264,6 +264,8 @@ pub enum Kind<M> {
         columns: Tracks,
         pinned_rows: usize,
         pinned_columns: usize,
+        /// How many of the first rows aren't counted when a row is asked for.
+        headings: usize,
         build: CellBuilder<M>,
     },
     Text(TextContent),
@@ -286,9 +288,11 @@ pub struct Handlers<M> {
     pub(crate) back: Option<Action<M>>,
     pub(crate) appear: Option<(f32, Action<M>)>,
     pub(crate) rest: Option<Action<M>>,
-    pub(crate) placed: Option<Arc<dyn Fn(Rect) -> Action<M> + Send + Sync>>,
+    pub(crate) placed: Option<Placed<M>>,
+    pub(crate) scrolled: Option<Told<ScrollInfo, M>>,
     pub(crate) hover: Option<Toggled<M>>,
     pub(crate) focus: Option<Toggled<M>>,
+    pub(crate) own_focus: Option<Toggled<M>>,
     pub(crate) files_over: Option<Toggled<M>>,
     pub(crate) drop: Option<Received<M>>,
     pub(crate) pointer: Option<Followed<M>>,
@@ -365,23 +369,62 @@ pub type Scrolled<M> = Arc<dyn Fn(&ScrollEvent) -> Action<M> + Send + Sync>;
 pub type ItemMoved<M> = Arc<dyn Fn(Option<&ItemOver>) -> Action<M> + Send + Sync>;
 pub type Received<M> = Arc<dyn Fn(&[File]) -> Action<M> + Send + Sync>;
 
+pub type Placed<M> = Arc<dyn Fn(Rect) -> Action<M> + Send + Sync>;
 pub type Toggled<M> = Arc<dyn Fn(bool) -> Action<M> + Send + Sync>;
 
+type Join<Heard> = fn(Heard, Heard) -> Heard;
+
+/// How two handlers of the same thing become one, which a component can say as its messages last long enough for it.
+pub struct Joins<M> {
+    toggled: Join<Toggled<M>>,
+    placed: Join<Placed<M>>,
+    told: Join<Told<ScrollInfo, M>>,
+    steered: Join<Steered<M>>,
+    pressed: Join<Pressed<M>>,
+    scrolled: Join<Scrolled<M>>,
+    located: Join<Located<M>>,
+}
+
+impl<M: 'static> Joins<M> {
+    /// What only tells of something goes to both. What can be left alone goes to the inner one if it is.
+    pub(crate) fn new() -> Joins<M> {
+        Joins {
+            toggled: |outer, inner| Arc::new(move |now| Action::Batch(vec![inner(now), outer(now)])),
+            placed: |outer, inner| Arc::new(move |at| Action::Batch(vec![inner(at), outer(at)])),
+            told: |outer, inner| Arc::new(move |info| Action::Batch(vec![inner(info), outer(info)])),
+            steered: |outer, inner| Arc::new(move |way| outer(way).or_else(|| inner(way))),
+            pressed: |outer, inner| Arc::new(move |key| outer(key).or_else(|| inner(key))),
+            scrolled: |outer, inner| Arc::new(move |event| outer(event).or_else(|| inner(event))),
+            located: |outer, inner| Arc::new(move |at| outer(at).or_else(|| inner(at))),
+        }
+    }
+}
+
+fn both<Heard: Clone>(outer: &Option<Heard>, inner: &Option<Heard>, join: Join<Heard>) -> Option<Heard> {
+    match (outer, inner) {
+        (Some(outer), Some(inner)) => Some(join(outer.clone(), inner.clone())),
+        (outer, inner) => outer.clone().or_else(|| inner.clone()),
+    }
+}
+
 impl<M: Clone> Handlers<M> {
-    fn over(&self, inner: &Handlers<M>) -> Handlers<M> {
+    /// Those put on a component go over its own.
+    fn over(&self, inner: &Handlers<M>, joins: &Joins<M>) -> Handlers<M> {
         Handlers {
             press: self.press.clone().or_else(|| inner.press.clone()),
-            nav: self.nav.clone().or_else(|| inner.nav.clone()),
+            nav: both(&self.nav, &inner.nav, joins.steered),
             let_go: self.let_go.clone().or_else(|| inner.let_go.clone()),
             text: self.text.clone().or_else(|| inner.text.clone()),
-            key: self.key.clone().or_else(|| inner.key.clone()),
+            key: both(&self.key, &inner.key, joins.pressed),
             back: self.back.clone().or_else(|| inner.back.clone()),
             appear: self.appear.clone().or_else(|| inner.appear.clone()),
             rest: self.rest.clone().or_else(|| inner.rest.clone()),
-            placed: self.placed.clone().or_else(|| inner.placed.clone()),
-            hover: self.hover.clone().or_else(|| inner.hover.clone()),
-            focus: self.focus.clone().or_else(|| inner.focus.clone()),
-            files_over: self.files_over.clone().or_else(|| inner.files_over.clone()),
+            placed: both(&self.placed, &inner.placed, joins.placed),
+            scrolled: both(&self.scrolled, &inner.scrolled, joins.told),
+            hover: both(&self.hover, &inner.hover, joins.toggled),
+            focus: both(&self.focus, &inner.focus, joins.toggled),
+            own_focus: both(&self.own_focus, &inner.own_focus, joins.toggled),
+            files_over: both(&self.files_over, &inner.files_over, joins.toggled),
             drop: self.drop.clone().or_else(|| inner.drop.clone()),
             pointer: self.pointer.clone().or_else(|| inner.pointer.clone()),
             track: self.track.clone().or_else(|| inner.track.clone()),
@@ -393,11 +436,11 @@ impl<M: Clone> Handlers<M> {
             item_over: self.item_over.clone().or_else(|| inner.item_over.clone()),
             item_drop: self.item_drop.clone().or_else(|| inner.item_drop.clone()),
             pinch: self.pinch.clone().or_else(|| inner.pinch.clone()),
-            scroll: self.scroll.clone().or_else(|| inner.scroll.clone()),
+            scroll: both(&self.scroll, &inner.scroll, joins.scrolled),
             change: self.change.clone().or_else(|| inner.change.clone()),
             submit: self.submit.clone().or_else(|| inner.submit.clone()),
             dismiss: self.dismiss.clone().or_else(|| inner.dismiss.clone()),
-            context: self.context.clone().or_else(|| inner.context.clone()),
+            context: both(&self.context, &inner.context, joins.located),
             adjust: self.adjust.clone().or_else(|| inner.adjust.clone()),
             shortcut: self.shortcut.clone().or_else(|| inner.shortcut.clone()),
             keys: self.keys.clone().or_else(|| inner.keys.clone()),
@@ -430,8 +473,10 @@ impl<M> Default for Handlers<M> {
             appear: None,
             rest: None,
             placed: None,
+            scrolled: None,
             hover: None,
             focus: None,
+            own_focus: None,
             files_over: None,
             drop: None,
             pointer: None,
@@ -583,7 +628,14 @@ pub fn grid<M>(
     columns: Tracks,
     cell: impl Fn(usize, usize) -> Element<M> + Send + Sync + 'static,
 ) -> Element<M> {
-    Element::from_kind(Kind::Grid { rows, columns, pinned_rows: 0, pinned_columns: 0, build: Arc::new(cell) })
+    Element::from_kind(Kind::Grid {
+        rows,
+        columns,
+        pinned_rows: 0,
+        pinned_columns: 0,
+        headings: 0,
+        build: Arc::new(cell),
+    })
 }
 
 /// Words that wrap to the room they have. `.truncate()` keeps them to a line. `rich` is for several styles.
@@ -815,13 +867,13 @@ impl<M> Element<M> {
     }
 
     /// As though the calls on `outer` had been made on this one, after its own.
-    pub(crate) fn within(self, outer: &Element<M>) -> Element<M>
+    pub(crate) fn within(self, outer: &Element<M>, joins: &Joins<M>) -> Element<M>
     where
         M: Clone,
     {
         let outer = outer.clone();
         let handlers = match (outer.handlers, self.handlers) {
-            (Some(outer), Some(inner)) => Some(Box::new(outer.over(&inner))),
+            (Some(outer), Some(inner)) => Some(Box::new(outer.over(&inner, joins))),
             (outer, inner) => outer.or(inner),
         };
         let states = match (outer.states, self.states) {
@@ -1084,6 +1136,15 @@ impl<M> Element<M> {
         self
     }
 
+    /// As `on_focus`, but only for this itself, and not for what's in it.
+    pub fn on_own_focus<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        focus: impl Fn(bool) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().own_focus = Some(Arc::new(move |has| focus(has).into_action()));
+        self
+    }
+
     /// True as the focus comes to it or anything inside it, and false as it leaves.
     pub fn on_focus<Marker, Done: IntoAction<M, Marker>>(
         mut self,
@@ -1172,8 +1233,8 @@ impl<M> Element<M> {
     }
 
     /// For selecting cells of a grid or rows of a list: hears a press on one, each that it's dragged to, and its end. Held
-    /// past an edge, it scrolls on. Do nothing for the press to have no more of it. A finger is only heard as it taps, and a
-    /// field in a cell keeps its own presses.
+    /// past an edge, it scrolls on. Where there are no cells it's told of the nearest, and `inside` is false. Do nothing for the press to have no more of it. A finger is only heard as it taps. A
+    /// field in a cell keeps its own presses, and so does a button.
     pub fn on_cells<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         told: impl Fn(&CellEvent) -> Done + Send + Sync + 'static,
@@ -1664,6 +1725,17 @@ impl<M> Element<M> {
         self
     }
 
+    /// Told how far something that scrolls has been scrolled and how far it can be, once it's first shown and whenever either
+    /// changes, however it came about. A `grid` tells of each way apart. For a mark beside a list, or getting more as its end
+    /// comes near.
+    pub fn on_scrolled<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        scrolled: impl Fn(&ScrollInfo) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().scrolled = Some(Arc::new(move |info| scrolled(info).into_action()));
+        self
+    }
+
     /// What can be pressed or typed in can have the focus already.
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
@@ -1727,6 +1799,15 @@ impl<M> Element<M> {
     pub fn pin(mut self, rows: usize, columns: usize) -> Self {
         if let Kind::Grid { pinned_rows, pinned_columns, .. } = &mut self.kind {
             (*pinned_rows, *pinned_columns) = (rows, columns);
+        }
+        self
+    }
+
+    /// The first rows of a `grid` are headings: they stay put, and `scroll_to_row` and `scroll_to_cell` count from the one
+    /// after them. The function that makes cells, and `on_cells`, still count them.
+    pub fn headings(mut self, count: usize) -> Self {
+        if let Kind::Grid { pinned_rows, headings, .. } = &mut self.kind {
+            (*pinned_rows, *headings) = (count, count);
         }
         self
     }
@@ -2002,11 +2083,12 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 rows,
                 build: carrying!(map, RowBuilder<N>, move |index| build(index).mapped(&map)),
             },
-            Kind::Grid { rows, columns, pinned_rows, pinned_columns, build } => Kind::Grid {
+            Kind::Grid { rows, columns, pinned_rows, pinned_columns, headings, build } => Kind::Grid {
                 rows,
                 columns,
                 pinned_rows,
                 pinned_columns,
+                headings,
                 build: carrying!(map, CellBuilder<N>, move |row, column| build(row, column).mapped(&map)),
             },
             Kind::Text(content) => Kind::Text(content),
@@ -2028,8 +2110,10 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 appear,
                 rest,
                 placed,
+                scrolled,
                 hover,
                 focus,
+                own_focus,
                 files_over,
                 drop,
                 pointer,
@@ -2081,11 +2165,15 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 back: back.map(|action| action.mapped(map)),
                 appear: appear.map(|(delay, action)| (delay, action.mapped(map))),
                 rest: rest.map(|action| action.mapped(map)),
+                scrolled: scrolled.map(|scrolled| {
+                    carrying!(map, Told<ScrollInfo, N>, move |info: &ScrollInfo| scrolled(info).mapped(&map))
+                }),
                 placed: placed.map(|placed| {
-                    carrying!(map, Arc<dyn Fn(Rect) -> Action<N> + Send + Sync>, move |at| placed(at).mapped(&map))
+                    carrying!(map, Placed<N>, move |at| placed(at).mapped(&map))
                 }),
                 hover: hover.map(toggled),
                 focus: focus.map(toggled),
+                own_focus: own_focus.map(toggled),
                 files_over: files_over.map(toggled),
                 drop: drop.map(|drop| carrying!(map, Received<N>, move |files: &[File]| drop(files).mapped(&map))),
                 pointer: pointer.map(followed),

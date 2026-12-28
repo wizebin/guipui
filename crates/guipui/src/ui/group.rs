@@ -301,8 +301,10 @@ impl<M: Clone> Ui<M> {
         (past * PULL * (1.0 + self.pulling * self.pulling)).clamp(-most, most)
     }
 
-    pub(super) fn keep_pulling(&mut self, pulls: bool, seconds: f32) {
-        self.pulling = if pulls { self.pulling + seconds } else { 0.0 };
+    pub(super) fn keep_pulling(&mut self, pulls: &[(Track, f32)], seconds: f32) {
+        let goes_on = pulls.iter().any(|(track, _)| self.pulled.contains(track));
+        self.pulling = if goes_on { self.pulling + seconds } else { 0.0 };
+        self.pulled = pulls.iter().map(|(track, _)| *track).collect();
     }
 
     /// The regions that scroll as a selection, of text or of cells, is held past their edges, and how fast.
@@ -333,7 +335,7 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn pull_held(&mut self, seconds: f32, messages: &mut Vec<M>) {
         let Some((position, pulled)) = self.pulled() else { return };
-        self.keep_pulling(!pulled.is_empty(), seconds);
+        self.keep_pulling(&pulled, seconds);
         for (track, speed) in pulled {
             self.scroll_region(track, f64::from(speed * seconds));
         }
