@@ -15,7 +15,7 @@ use crate::theme::theme;
 const MOST_SHOWN: f32 = 10.5;
 
 pub struct SelectProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub options: Vec<Arc<str>>,
     pub selected: Option<usize>,
     pub placeholder: Arc<str>,
@@ -26,7 +26,7 @@ pub struct SelectProps<M> {
 impl<M> Clone for SelectProps<M> {
     fn clone(&self) -> SelectProps<M> {
         SelectProps {
-            name: self.name,
+            name: self.name.clone(),
             options: self.options.clone(),
             selected: self.selected,
             placeholder: self.placeholder.clone(),
@@ -71,7 +71,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &SelectProps<M>)
         close.set(false),
     );
     row()
-        .key(name)
+        .key(&*name)
         .width(width)
         .height(theme.control)
         .pad_xy(10, 0)

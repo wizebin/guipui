@@ -120,7 +120,7 @@ fn holder<'a>(branches: &'a mut Vec<Branch>, path: &[usize]) -> Option<(&'a mut 
 
 /// Begin with `TreeProps::new`, and change what should be different.
 pub struct TreeProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub branches: Arc<Vec<Branch>>,
     /// By their places at first. Give the tree another `name` or key when branches are added or moved, as what's open is
     /// remembered by place too.
@@ -138,9 +138,13 @@ pub struct TreeProps<M> {
 }
 
 impl<M> TreeProps<M> {
-    pub fn new(name: &'static str, branches: Arc<Vec<Branch>>, on_pick: Callback<Vec<usize>, M>) -> TreeProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        branches: Arc<Vec<Branch>>,
+        on_pick: Callback<Vec<usize>, M>,
+    ) -> TreeProps<M> {
         TreeProps {
-            name,
+            name: name.into(),
             branches,
             opened: Vec::new(),
             on_pick,
@@ -155,7 +159,7 @@ impl<M> TreeProps<M> {
 impl<M> Clone for TreeProps<M> {
     fn clone(&self) -> TreeProps<M> {
         TreeProps {
-            name: self.name,
+            name: self.name.clone(),
             branches: self.branches.clone(),
             opened: self.opened.clone(),
             on_pick: self.on_pick.clone(),
@@ -292,7 +296,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TreeProps<M>) -
                     });
                     (stays_open, on_move.call(moved))
                 });
-                moved_about(line, props.name, &name, &path, landing_on.setter(), moved)
+                moved_about(line, props.name.clone(), &name, &path, landing_on.setter(), moved)
                     .child(spot.map(|spot| mark(&theme, spot)))
             }
             None => line,
@@ -314,19 +318,19 @@ type Landing = Setter<Option<(Vec<usize>, Spot)>>;
 
 fn moved_about<M: Clone + Send + Sync + 'static>(
     line: Element<M>,
-    tree: &'static str,
+    tree: Arc<str>,
     name: &str,
     path: &[usize],
     landing_on: Landing,
     on_move: Callback<Move, M>,
 ) -> Element<M> {
-    let (over, to) = (path.to_vec(), path.to_vec());
+    let (over, to, within) = (path.to_vec(), path.to_vec(), tree.clone());
     line.drag_item(name)
         .on_item_over(move |item: Option<&ItemOver>| {
-            let landed = item.and_then(|item| landing(tree, item, &over));
+            let landed = item.and_then(|item| landing(&within, item, &over));
             landing_on.set(landed.map(|landed| (landed.to, landed.spot)))
         })
-        .on_item_drop(move |item| landing(tree, item, &to).map(|landed| on_move.call(landed)))
+        .on_item_drop(move |item| landing(&tree, item, &to).map(|landed| on_move.call(landed)))
 }
 
 /// Shows where a branch would land.

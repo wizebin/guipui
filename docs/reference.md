@@ -335,7 +335,7 @@ The application keeps the arrangement, a `Dock`, and can save it:
 
 ```rust
 let layout = Dock::row([(1.0, Dock::tabs(["files", "search"])), (3.0, Dock::tabs(["editor"]))]);
-dock(DockProps { name: "dock", layout, panels, on_change: Callback::new(Msg::Arranged) })
+dock(DockProps { name: "dock".into(), layout, panels, on_change: Callback::new(Msg::Arranged) })
 ```
 
 What's in a panel keeps its state as it's moved. A hidden tab's doesn't show, so keep what matters in the application.

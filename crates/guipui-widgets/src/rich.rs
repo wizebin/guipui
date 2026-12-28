@@ -16,7 +16,7 @@ use crate::words::words;
 const TOOL_SIZE: f32 = 30.0;
 
 pub struct RichEditorProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub label: Arc<str>,
     pub words: RichText,
     pub min_height: f32,
@@ -26,7 +26,7 @@ pub struct RichEditorProps<M> {
 impl<M> Clone for RichEditorProps<M> {
     fn clone(&self) -> RichEditorProps<M> {
         RichEditorProps {
-            name: self.name,
+            name: self.name.clone(),
             label: self.label.clone(),
             words: self.words.clone(),
             min_height: self.min_height,
@@ -88,7 +88,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &RichEditorProps
         .child(tool("S", &said.strike, TextStyle::new().strike()))
         .child(style_tool(&theme, "T".into(), &said.plain, false, Restyle::Clear));
     let field = rich_input(&words)
-        .key(name)
+        .key(&*name)
         .label(label.to_string())
         .min_height(min_height)
         .pad(10)

@@ -1,5 +1,7 @@
 //! A square, a strip of hues and a code.
 
+use std::sync::Arc;
+
 use guipui::access::Role;
 use guipui::component::{Callback, Cx, component};
 use guipui::element::{Element, column, painted, row, stack};
@@ -95,14 +97,14 @@ fn same(first: Color, second: Color) -> bool {
 
 pub struct ColorPickerProps<M> {
     /// Its key, and the start of the keys of what's in it.
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub value: Color,
     pub on_change: Callback<Color, M>,
 }
 
 impl<M> Clone for ColorPickerProps<M> {
     fn clone(&self) -> ColorPickerProps<M> {
-        ColorPickerProps { on_change: self.on_change.clone(), ..*self }
+        ColorPickerProps { name: self.name.clone(), value: self.value, on_change: self.on_change.clone() }
     }
 }
 
@@ -180,7 +182,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ColorPickerProp
         })
         .on_focus(move |focused| (!focused).then(|| write.set(None)));
     let sample = Paint { background: Some(value), radius: theme.radius, ..theme.boxed(value, theme.line) };
-    column().key(name).width(SQUARE.width).gap(10).child(square).child(strip).child(
+    column().key(&*name).width(SQUARE.width).gap(10).child(square).child(strip).child(
         row()
             .gap(8)
             .align(Align::Center)

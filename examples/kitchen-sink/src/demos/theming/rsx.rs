@@ -45,7 +45,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
             <row>{segmented(&theme, "preset", &Preset::NAMES, Preset::of(&theme) as usize, Callback::new(Msg::preset))}</row>
             <wrap gap=20>
                 {color_picker(ColorPickerProps {
-                    name: "swatch",
+                    name: "swatch".into(),
                     value: mine.of(&theme),
                     on_change: Callback::new(move |color| Msg::Paint(mine, color)),
                 })}

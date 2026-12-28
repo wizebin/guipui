@@ -26,7 +26,7 @@ struct Suggesting {
 }
 
 pub struct ComboProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub value: Arc<str>,
     pub options: Vec<Arc<str>>,
     pub placeholder: Arc<str>,
@@ -36,7 +36,7 @@ pub struct ComboProps<M> {
 impl<M> Clone for ComboProps<M> {
     fn clone(&self) -> ComboProps<M> {
         ComboProps {
-            name: self.name,
+            name: self.name.clone(),
             value: self.value.clone(),
             options: self.options.clone(),
             placeholder: self.placeholder.clone(),
@@ -148,7 +148,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ComboProps<M>) 
         None => open.set(true).into_action(),
     };
     let text = field(&theme, value.to_string())
-        .key(name)
+        .key(&*name)
         .role(Role::ComboBox)
         .expanded(showing || *open.get())
         .placeholder(placeholder)

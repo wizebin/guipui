@@ -1,7 +1,9 @@
+use guipui::access::AccessAction;
 use guipui::command::Command;
 use guipui::element::{Element, column, input, list, row, scroll, stack, text, wrap};
-use guipui::event::{Direction, Event, Key, PointerEvent, ScrollEvent, Shortcut};
+use guipui::event::{Direction, Event, Key, PointerEvent, PointerId, PointerKind, PointerPhase, ScrollEvent, Shortcut};
 use guipui::geometry::{Point, Rect, Size};
+use guipui::paint::canvas::Canvas;
 use guipui::paint::display::Scrollbars;
 use guipui::style::{Float, Length};
 use guipui::ui::Ui;
@@ -250,4 +252,52 @@ fn what_is_placed_in_a_stack_is_no_larger_than_what_is_in_it() {
         let mut ui: Ui<()> = shown(around.child(tip()));
         assert_eq!(ui.rect("tip"), Rect::new(20.0, 20.0, 24.0, 10.0));
     }
+}
+
+#[test]
+fn letting_go_of_a_control_is_told_once_however_it_was_changed() {
+    let control = column()
+        .key("control")
+        .size(100, 20)
+        .focusable(true)
+        .value(0.5)
+        .on_pointer(|event: &PointerEvent| (event.phase != PointerPhase::Up).then_some("moved"))
+        .on_nav(|direction| (direction == Direction::Right).then_some("nudged"))
+        .on_set_value(|_: f32| "set");
+    let mut ui = shown(column().fill().on_let_go("let go").child(control));
+    let (from, to) = (Point::new(10.0, 10.0), Point::new(250.0, 150.0));
+    let pointer = PointerId::default();
+    let kind = PointerKind::Mouse;
+    let mut told = ui.handle(Event::PointerDown { pointer, position: from, kind }).messages;
+    told.extend(ui.handle(Event::PointerMove { pointer, position: to, kind }).messages);
+    assert_eq!(told, ["moved", "moved"]);
+    assert_eq!(ui.handle(Event::PointerUp { pointer, position: to }).messages, ["let go"]);
+    ui.handle(Event::PointerDown { pointer, position: from, kind });
+    assert_eq!(ui.handle(Event::PointerCancel { pointer }).messages, ["let go"]);
+    assert!(ui.focus_key("control"));
+    assert_eq!(ui.press(Key::Right).messages, ["nudged", "let go"]);
+    assert_eq!(ui.press(Key::Left).messages, [""; 0]);
+    let id = ui.layout().find("control").unwrap().id;
+    assert_eq!(ui.perform(id, &AccessAction::SetValue(0.7)).unwrap().messages, ["set", "let go"]);
+}
+
+#[test]
+fn a_wheel_that_turns_in_notches_is_told_from_fingers() {
+    let mut ui = shown(column().fill().on_scroll(|event: &ScrollEvent| event.notched));
+    let (position, delta) = (Point::new(50.0, 50.0), Point::new(0.0, 40.0));
+    assert_eq!(ui.handle(Event::Notch { position, delta }).messages, [true]);
+    assert_eq!(ui.handle(Event::Scroll { position, delta }).messages, [false]);
+}
+
+#[test]
+fn a_test_can_put_the_pointer_on_something() {
+    let mut ui = shown(column().child(column().key("row").size(50, 20).on_hover(|over| over)));
+    assert_eq!(ui.hover_key("row").messages, [true]);
+}
+
+#[test]
+fn a_canvas_is_only_the_same_as_itself() {
+    let (one, other) = (Canvas::new(2, 2), Canvas::new(2, 2));
+    assert_eq!(one, one.clone());
+    assert_ne!(one, other);
 }

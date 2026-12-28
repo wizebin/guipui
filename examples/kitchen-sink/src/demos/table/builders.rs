@@ -38,7 +38,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         popup(menu(&theme, vec![water]), Float::at(at), close)
     });
     let plants = table(TableProps {
-        name: "plants",
+        name: "plants".into(),
         columns: vec![
             heading("No.", 80.0, true),
             heading("Plant", 170.0, false),

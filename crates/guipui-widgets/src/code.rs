@@ -55,7 +55,7 @@ impl Default for Extras {
 }
 
 pub struct CodeEditorProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub label: Arc<str>,
     pub source: Arc<str>,
     pub language: Language,
@@ -70,7 +70,7 @@ pub struct CodeEditorProps<M> {
 impl<M> Clone for CodeEditorProps<M> {
     fn clone(&self) -> CodeEditorProps<M> {
         CodeEditorProps {
-            name: self.name,
+            name: self.name.clone(),
             label: self.label.clone(),
             source: self.source.clone(),
             language: self.language.clone(),
@@ -109,7 +109,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &CodeEditorProps
         extras.close_pairs.then(Plugin::close_pairs),
     ];
     let field = input(source.to_string())
-        .key(name)
+        .key(&*name)
         .label(label.to_string())
         .code(typed)
         .spans(tinted)

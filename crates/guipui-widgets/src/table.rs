@@ -49,7 +49,7 @@ impl Cells {
 }
 
 pub struct TableProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub columns: Vec<Column>,
     pub rows: usize,
     pub cells: Cells,
@@ -61,7 +61,7 @@ pub struct TableProps<M> {
 impl<M> Clone for TableProps<M> {
     fn clone(&self) -> TableProps<M> {
         TableProps {
-            name: self.name,
+            name: self.name.clone(),
             columns: self.columns.clone(),
             rows: self.rows,
             cells: self.cells.clone(),
@@ -146,6 +146,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) 
     let dragged = |title: &str| widths.get().iter().find(|(known, _)| **known == *title).map(|(_, width)| *width);
     let sizes: Vec<f32> = columns.iter().map(|column| dragged(&column.title).unwrap_or(column.width)).collect();
     let tracks = Tracks::sized(sizes.iter().copied());
+    let table = name.clone();
     let square = move |row_place: usize, across: usize| {
         let Some(data_row) = row_place.checked_sub(1) else {
             let edge = grip(
@@ -196,7 +197,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) 
     };
     let outline = Border { width: 1.0, colors: Sides::all(theme.line) };
     grid(Tracks::uniform(rows + 1, row_height), tracks, square)
-        .key(name)
+        .key(&*table)
         .pin(1, 0)
         .expand(1)
         .role(Role::Grid)

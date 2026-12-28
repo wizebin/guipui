@@ -36,7 +36,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         field(&theme, keywords.get()).key("keywords").label("Keywords").on_change(move |text| name.set(text.to_owned()))
     });
     let editor = code_editor(CodeEditorProps {
-        name: "editor",
+        name: "editor".into(),
         label: "Source".into(),
         source: sources.get()[place].as_str().into(),
         language,

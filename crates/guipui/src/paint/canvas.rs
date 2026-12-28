@@ -1,6 +1,7 @@
 //! Pictures an application draws itself, with a `Painter` and `Path`s.
 
 use std::any::Any;
+use std::fmt;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -48,9 +49,24 @@ struct Shared {
     state: Mutex<State>,
 }
 
+/// A picture to draw on. A clone is the same picture, and only that is equal to it.
 #[derive(Clone)]
 pub struct Canvas {
     shared: Arc<Shared>,
+}
+
+impl PartialEq for Canvas {
+    fn eq(&self, other: &Canvas) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+}
+
+impl Eq for Canvas {}
+
+impl fmt::Debug for Canvas {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "Canvas({})", self.shared.id)
+    }
 }
 
 fn clear_picture(width: u32, height: u32) -> Pixmap {

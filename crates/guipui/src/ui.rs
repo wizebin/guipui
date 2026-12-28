@@ -453,7 +453,8 @@ impl<M: Clone> Ui<M> {
         &self.layout
     }
 
-    /// Where the element with a key is in the window, if there is one.
+    /// Where the element with a key is in the window, if there is one, as it was laid out: a `transform` moves only what's
+    /// shown. It has `&mut` as it first lays out whatever has changed.
     pub fn rect_of(&mut self, key: &str) -> Option<Rect> {
         self.layout().find(key).map(|node| node.rect)
     }
@@ -761,7 +762,8 @@ impl<M: Clone> Ui<M> {
                 self.hover_bar(None);
                 Response::ignored()
             }
-            Event::Scroll { position, delta } => self.scroll_at(position, delta),
+            Event::Scroll { position, delta } => self.scroll_at(position, delta, false),
+            Event::Notch { position, delta } => self.scroll_at(position, delta, true),
             Event::Pinch { position, by } => self.pinch_at(position, by),
             Event::Fling { position, velocity } => self.fling(position, velocity),
             Event::FilesOver { position } => self.files_at(position),

@@ -20,7 +20,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         <column gap=10>
             <row>
                 {select(SelectProps {
-                    name: "planet",
+                    name: "planet".into(),
                     options: PLANETS.map(Arc::from).to_vec(),
                     selected: *planet.get(),
                     placeholder: "Pick a planet".into(),

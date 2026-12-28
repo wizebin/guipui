@@ -14,7 +14,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let shown = *color.get();
     rsx! {
         <wrap gap=24>
-            {color_picker(ColorPickerProps { name: "paint", value: shown, on_change: color.setter().into() })}
+            {color_picker(ColorPickerProps { name: "paint".into(), value: shown, on_change: color.setter().into() })}
             <column size={(180, 120)} radius=12 background={shown} justify={Justify::Center} align={Align::Center}>
                 <text font_size=20 weight=600 color={ink_on(shown)}>"Readable"</text>
             </column>

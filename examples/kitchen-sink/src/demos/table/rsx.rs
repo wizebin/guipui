@@ -47,7 +47,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         <column gap=10>
             <column height=260>
                 {table(TableProps {
-                    name: "plants",
+                    name: "plants".into(),
                     columns,
                     rows: ROWS,
                     cells: Cells::new(cell),

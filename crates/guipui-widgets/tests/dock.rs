@@ -18,8 +18,12 @@ fn page(cx: &mut Cx, _: &u8) -> Element<()> {
         Panel::new("two", "Two", text("second")),
         Panel::new("three", "Three", text("third")).closes(),
     ];
-    let props =
-        DockProps { name: "dock", layout: layout.get().clone(), panels, on_change: Callback::Set(layout.setter()) };
+    let props = DockProps {
+        name: "dock".into(),
+        layout: layout.get().clone(),
+        panels,
+        on_change: Callback::Set(layout.setter()),
+    };
     column().size(805, 400).child(dock(props))
 }
 

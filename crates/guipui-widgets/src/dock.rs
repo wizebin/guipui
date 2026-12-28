@@ -245,7 +245,7 @@ impl<M> PartialEq for Panel<M> {
 }
 
 pub struct DockProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub layout: Dock,
     pub panels: Vec<Panel<M>>,
     pub on_change: Callback<Dock, M>,
@@ -254,7 +254,7 @@ pub struct DockProps<M> {
 impl<M> Clone for DockProps<M> {
     fn clone(&self) -> DockProps<M> {
         DockProps {
-            name: self.name,
+            name: self.name.clone(),
             layout: self.layout.clone(),
             panels: self.panels.clone(),
             on_change: self.on_change.clone(),
@@ -373,7 +373,7 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
     }
 
     fn tab(&self, panel: &Panel<M>, chosen: bool, place: usize, count: usize) -> Element<M> {
-        let (theme, name) = (self.theme, self.props.name);
+        let (theme, name) = (self.theme, self.props.name.clone());
         let dragged = self.held.as_ref().is_some_and(|held| held.moving && held.panel == panel.id);
         let clear = Color::TRANSPARENT;
         let over = if chosen { theme.accent } else { clear };
@@ -617,7 +617,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DockProps<M>) -
         ask: asked.setter(),
     };
     let whole = stack()
-        .key(props.name)
+        .key(&*props.name)
         .expand(1)
         .width(Length::Fill(1.0))
         .height(Length::Fill(1.0))

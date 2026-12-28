@@ -53,7 +53,7 @@ fn gallery(cx: &mut Cx, theme: &Theme) -> Element<Msg> {
                 .on_change(move |text| rename.set(text.to_owned())),
         )
         .child(select(SelectProps {
-            name: "species",
+            name: "species".into(),
             options: SPECIES.iter().map(|species| Arc::from(*species)).collect(),
             selected: *species.get(),
             placeholder: "Pick a creature".into(),
@@ -61,7 +61,7 @@ fn gallery(cx: &mut Cx, theme: &Theme) -> Element<Msg> {
             on_select: chosen,
         }))
         .child(combo(ComboProps {
-            name: "kind",
+            name: "kind".into(),
             value: kind.get().as_str().into(),
             options: KINDS.iter().map(|kind| Arc::from(*kind)).collect(),
             placeholder: "Any type".into(),
@@ -374,7 +374,7 @@ fn a_table_follows_its_columns() {
     let root = |count: usize| -> Element<Msg> {
         let columns = (0..count).map(|place| Column { title: format!("T{place}").into(), width: 60.0, numeric: false });
         column().size(400, 200).child(table(TableProps {
-            name: "sheet",
+            name: "sheet".into(),
             columns: columns.collect(),
             rows: 2,
             cells: cells.clone(),
@@ -458,7 +458,7 @@ fn a_form_row_names_its_field_and_says_what_is_wrong_with_it() {
 #[test]
 fn a_long_select_scrolls_to_what_is_chosen() {
     let props = SelectProps {
-        name: "numbers",
+        name: "numbers".into(),
         options: (0..40).map(|number| Arc::from(format!("Number {number}"))).collect(),
         selected: Some(30),
         placeholder: "None".into(),

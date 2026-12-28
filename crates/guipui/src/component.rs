@@ -188,6 +188,13 @@ pub struct Effected;
 pub struct OnText;
 pub struct OnStyle;
 
+/// What a handler does: a message, a component's `Update`, a `SideEffect`, a `Copy`, a pair of these, or an `Option`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't something a handler can do",
+    label = "give a message, or what a component's `cx` or state gave",
+    note = "a handler that does nothing gives `None::<Message>`, of the application's own message, or is left out",
+    note = "a function of no arguments is run as it's done, and has to give a message"
+)]
 pub trait IntoAction<M, Marker> {
     fn into_action(self) -> Action<M>;
 }

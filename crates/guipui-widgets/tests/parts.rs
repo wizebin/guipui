@@ -101,7 +101,7 @@ fn a_notice_goes_away_by_itself() {
 
 #[test]
 fn a_colour_is_picked_by_its_code() {
-    let props = ColorPickerProps { name: "ink", value: Color::BLACK, on_change: Callback::new(Msg::Color) };
+    let props = ColorPickerProps { name: "ink".into(), value: Color::BLACK, on_change: Callback::new(Msg::Color) };
     let mut ui = ui(color_picker(props));
     ui.click_key("ink-hex");
     ui.handle(Event::Key(Key::End));

@@ -69,7 +69,7 @@ fn a_tree_says_how_deep_a_line_is_and_folds() {
 #[test]
 fn a_select_takes_the_name_it_is_given_and_says_what_is_picked() {
     let props = SelectProps {
-        name: "species",
+        name: "species".into(),
         options: vec!["Embo".into(), "Pebblin".into()],
         selected: Some(1),
         placeholder: "Pick one".into(),

@@ -256,6 +256,7 @@ pub enum Kind<M> {
 pub struct Handlers<M> {
     pub(crate) press: Option<Action<M>>,
     pub(crate) nav: Option<Steered<M>>,
+    pub(crate) let_go: Option<Action<M>>,
     pub(crate) text: Option<Changed<M>>,
     pub(crate) key: Option<Pressed<M>>,
     pub(crate) back: Option<Action<M>>,
@@ -346,6 +347,7 @@ impl<M: Clone> Handlers<M> {
         Handlers {
             press: self.press.clone().or_else(|| inner.press.clone()),
             nav: self.nav.clone().or_else(|| inner.nav.clone()),
+            let_go: self.let_go.clone().or_else(|| inner.let_go.clone()),
             text: self.text.clone().or_else(|| inner.text.clone()),
             key: self.key.clone().or_else(|| inner.key.clone()),
             back: self.back.clone().or_else(|| inner.back.clone()),
@@ -395,6 +397,7 @@ impl<M> Default for Handlers<M> {
         Handlers {
             press: None,
             nav: None,
+            let_go: None,
             text: None,
             key: None,
             back: None,
@@ -1419,6 +1422,14 @@ impl<M> Element<M> {
         self
     }
 
+    /// The end of what `on_pointer` follows, wherever the pointer is by then, or right after `on_nav` or `on_set_value`
+    /// changes something at once. One step of undo goes from one of these to the next. Something around several controls
+    /// hears it of all of them, as around a `color_picker` or a panel of sliders.
+    pub fn on_let_go<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
+        self.handlers_mut().let_go = Some(action.into_action());
+        self
+    }
+
     /// For a screen reader or an AI client setting the value outright.
     pub fn on_set_value<Marker, Done: IntoAction<M, Marker>>(
         mut self,
@@ -1921,6 +1932,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             let Handlers {
                 press,
                 nav,
+                let_go,
                 text,
                 key,
                 back,
@@ -1968,6 +1980,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             };
             Box::new(Handlers {
                 press: press.map(|action| action.mapped(map)),
+                let_go: let_go.map(|action| action.mapped(&map)),
                 nav: nav.map(|nav| {
                     carrying!(map, Steered<N>, move |direction| nav(direction).map(|action| action.mapped(&map)))
                 }),

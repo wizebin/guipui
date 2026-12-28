@@ -12,7 +12,7 @@ fn editor(source: &str) -> Element<String> {
 
 fn submitting(source: &str, on_submit: Option<Callback<String, String>>) -> Element<String> {
     column().size(400, 300).child(code_editor(CodeEditorProps {
-        name: "editor",
+        name: "editor".into(),
         label: "Source".into(),
         source: source.into(),
         language: Language::rust(),

@@ -40,7 +40,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let [numbers, matches, brackets, close_pairs, own] = *on.get();
     let chores = cx.memo("chores", theme, || chores(theme.danger.with_alpha(0.45)));
     let editor = code_editor(CodeEditorProps {
-        name: "editor",
+        name: "editor".into(),
         label: "Source".into(),
         source: source.get().as_str().into(),
         language: Language::rust(),

@@ -4,7 +4,7 @@ use std::iter::successors;
 use crate::component::Action;
 use crate::element::{Handlers, Toggled};
 use crate::event::{
-    Event, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response, Swipe, SwipePhase,
+    Direction, Event, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response, Swipe, SwipePhase,
 };
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Point};
@@ -632,6 +632,7 @@ impl<M: Clone> Ui<M> {
         {
             self.act(action, &mut messages);
         }
+        self.tell_let_go(&press, &mut messages);
         let pressed = self.layout.index.get(&target).copied().and_then(|index| {
             let node = &self.layout.nodes[index];
             let inside = match self.with_interaction(|interaction| transforms(&self.layout, interaction)) {
@@ -655,6 +656,29 @@ impl<M: Clone> Ui<M> {
             self.act(double, &mut messages);
         }
         Response { messages, consumed: true }
+    }
+
+    fn tell_let_go(&mut self, press: &Press, messages: &mut Vec<M>) {
+        if let Some(action) = press.target.filter(|_| press.captured).and_then(|target| self.on_let_go(target)) {
+            self.act(action, messages);
+        }
+    }
+
+    fn on_let_go(&self, id: NodeId) -> Option<Action<M>> {
+        let nodes = self.chain(Some(id)).into_iter().filter_map(|id| self.layout.get(id));
+        nodes.filter(|node| !node.disabled).find_map(|node| node.handlers.as_ref()?.let_go.clone())
+    }
+
+    /// Something that changes at once is let go of at once.
+    pub(super) fn at_once(&self, id: NodeId, action: Action<M>) -> Action<M> {
+        match self.on_let_go(id).filter(|_| !matches!(action, Action::Nothing)) {
+            Some(let_go) => Action::Batch(vec![action, let_go]),
+            None => action,
+        }
+    }
+
+    pub(super) fn steer(&self, node: &Node<M>, direction: Direction) -> Option<Action<M>> {
+        node.handlers.as_ref()?.nav.as_ref()?(direction).map(|action| self.at_once(node.id, action))
     }
 
     pub(super) fn pointer_cancel(&mut self, pointer: PointerId) -> Response<M> {
@@ -681,6 +705,7 @@ impl<M: Clone> Ui<M> {
         {
             self.act(action, &mut messages);
         }
+        self.tell_let_go(&press, &mut messages);
         Response { messages, consumed: true }
     }
 

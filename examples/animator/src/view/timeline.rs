@@ -224,7 +224,7 @@ fn rate(app: &App) -> Element<Msg> {
     let options = rates.iter().map(|rate| format!("{rate} fps").into()).collect();
     let selected = rates.iter().position(|rate| *rate == current);
     select(SelectProps {
-        name: "rate",
+        name: "rate".into(),
         options,
         selected,
         placeholder: "Frame rate".into(),

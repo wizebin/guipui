@@ -104,6 +104,12 @@ fn reach(page: &Element, canvas: &HtmlCanvasElement) {
     }
 }
 
+pub(crate) fn name_page(title: &str) {
+    if let Some(document) = document() {
+        document.set_title(title);
+    }
+}
+
 pub(crate) fn page_showing() -> Showing {
     document()
         .map_or(Showing::AT_FIRST, |page| Showing { seen: !page.hidden(), focused: page.has_focus().unwrap_or(false) })

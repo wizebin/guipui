@@ -25,7 +25,7 @@ use objc2::rc::Retained;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, Ime, KeyEvent, MouseButton, TouchPhase, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key as WindowKey, NamedKey};
 #[cfg(target_os = "linux")]
@@ -70,9 +70,9 @@ use crate::tray::{OnTray, Tray, TrayEvent};
 use crate::viewport::Shown;
 use crate::visit::{show_file, visit};
 #[cfg(target_arch = "wasm32")]
-use crate::web::page_showing;
-#[cfg(target_arch = "wasm32")]
 use crate::web::typing::{Typed, follow, typed};
+#[cfg(target_arch = "wasm32")]
+use crate::web::{name_page, page_showing};
 use crate::{
     Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
     OnShowing, OnWindows, Raw, RawInput, Request, RunError, Showing, Tick, Wake, Window,
@@ -776,7 +776,12 @@ impl<M: Clone> Host<M> {
         let window = &open.window;
         self.seeing = true;
         match request {
-            Request::Title(title) => window.set_title(&title),
+            Request::Title(title) => {
+                // winit only has it say what the canvas is.
+                #[cfg(target_arch = "wasm32")]
+                name_page(&title);
+                window.set_title(&title);
+            }
             Request::Visible(visible) => window.set_visible(visible),
             Request::Focus => {
                 window.set_minimized(false);
@@ -1027,8 +1032,10 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let (notched, position) = (matches!(delta, MouseScrollDelta::LineDelta(..)), pointer);
                 let delta = wheel(&delta, scale, pane.settings.wheel_step);
-                self.handle(at, Event::Scroll { position: pointer, delta });
+                let turned = if notched { Event::Notch { position, delta } } else { Event::Scroll { position, delta } };
+                self.handle(at, turned);
             }
             WindowEvent::PinchGesture { delta, .. } => {
                 self.handle(at, Event::Pinch { position: pointer, by: 1.0 + delta as f32 });

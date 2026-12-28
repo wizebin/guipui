@@ -155,7 +155,7 @@ fn highlight(app: &App, draft: &Draft) -> Element<Msg> {
         .group(Group::list(Axis::Horizontal))
         .children(Tint::ALL.map(|tint| swatch(theme, draft, tint)));
     let format = select(SelectProps {
-        name: "highlight-format",
+        name: "highlight-format".into(),
         options: Format::all().map(|format| Arc::from(format.title())).collect(),
         selected: Some(draft.format.place()),
         placeholder: "".into(),

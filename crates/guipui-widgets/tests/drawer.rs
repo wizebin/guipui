@@ -13,7 +13,7 @@ fn page(cx: &mut Cx, (edge, stubborn): &(Edge, bool)) -> Element<()> {
     let theme = theme(cx);
     let open = cx.state("open", || false);
     let props = DrawerProps {
-        name: "drawer",
+        name: "drawer".into(),
         label: Arc::from("Places"),
         edge: *edge,
         open: *open.get(),

@@ -17,7 +17,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let land = planet.setter();
     let said = planet.get().map_or("Nowhere to go yet".to_owned(), |place| format!("Off to {}", PLANETS[place]));
     let choice = select(SelectProps {
-        name: "planet",
+        name: "planet".into(),
         options: PLANETS.map(Arc::from).to_vec(),
         selected: *planet.get(),
         placeholder: "Pick a planet".into(),

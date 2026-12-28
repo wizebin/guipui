@@ -37,6 +37,7 @@ fn ask<Answer>(question: impl FnOnce(&mut Clipboard) -> Result<Answer, arboard::
 }
 
 /// The same clipboard the interface uses, for an application to read and write itself.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SystemClipboard;
 
 impl Platform for SystemClipboard {

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use crate::file::File;
 use crate::geometry::{Axis, Point, Size};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Which finger, pen or mouse. The usual one is the mouse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PointerId(pub u64);
 
 impl PointerId {
@@ -257,10 +258,15 @@ impl Swipe {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollEvent {
+    /// How far to go, in logical pixels. Positive is right and down.
     pub delta: Point,
+    /// Where the pointer is, from the element's own corner.
     pub local: Point,
+    /// The element's.
     pub size: Size,
     pub modifiers: Modifiers,
+    /// Whether a wheel was turned by a notch, and not fingers on a trackpad. A browser doesn't say, so it's false there.
+    pub notched: bool,
 }
 
 /// What a host tells the interface.
@@ -306,6 +312,11 @@ pub enum Event {
         position: Point,
         delta: Point,
     },
+    /// As `Scroll`, for a wheel that turns in notches.
+    Notch {
+        position: Point,
+        delta: Point,
+    },
     /// `by` is how much bigger things should be: 1 is no change.
     Pinch {
         position: Point,
@@ -346,9 +357,9 @@ impl Event {
             | Event::PointerUp { position, .. }
             | Event::Button { position, .. }
             | Event::Secondary { position } => whole(position),
-            Event::Scroll { position, delta: by } | Event::Fling { position, velocity: by } => {
-                whole(position) && whole(by)
-            }
+            Event::Scroll { position, delta: by }
+            | Event::Notch { position, delta: by }
+            | Event::Fling { position, velocity: by } => whole(position) && whole(by),
             Event::FilesOver { position } | Event::FilesDropped { position, .. } => position.as_ref().is_none_or(whole),
             Event::Pressure { pressure, .. } => pressure.is_finite(),
             Event::Pinch { position, by } => whole(position) && by.is_finite() && *by > 0.0,
@@ -367,7 +378,7 @@ impl Event {
             Event::Secondary { .. } => "secondary press",
             Event::Menu => "menu",
             Event::PointerLeave => "pointer leave",
-            Event::Scroll { .. } => "scroll",
+            Event::Scroll { .. } | Event::Notch { .. } => "scroll",
             Event::Fling { .. } => "fling",
             Event::Pinch { .. } => "pinch",
             Event::Nav(_) => "navigate",

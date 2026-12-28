@@ -447,6 +447,7 @@ impl<M: Clone> Ui<M> {
             return Err(Refusal::BadValue);
         }
         let action = handlers.adjust.as_ref().ok_or(Refusal::Unsupported)?(value);
+        let action = self.at_once(node.id, action);
         self.done(action)
     }
 
@@ -461,9 +462,8 @@ impl<M: Clone> Ui<M> {
             let next = (if up { value + step } else { value - step }).max(min).min(max);
             return self.set_value(index, next);
         }
-        let nav = handlers.nav.clone().ok_or(Refusal::Unsupported)?;
         let along = if up { [Direction::Right, Direction::Up] } else { [Direction::Left, Direction::Down] };
-        let action = along.into_iter().find_map(|direction| nav(direction)).ok_or(Refusal::Unsupported)?;
+        let action = along.into_iter().find_map(|direction| self.steer(node, direction)).ok_or(Refusal::Unsupported)?;
         self.done(action)
     }
 
@@ -474,7 +474,7 @@ impl<M: Clone> Ui<M> {
             return Ok(Response::consumed());
         }
         let toward = if open { Direction::Right } else { Direction::Left };
-        let steered = node.handlers.as_ref().and_then(|handlers| handlers.nav.as_ref()?(toward));
+        let steered = self.steer(node, toward);
         match steered {
             Some(action) => self.done(action),
             None => self.press_node(index),

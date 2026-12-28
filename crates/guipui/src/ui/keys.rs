@@ -159,7 +159,7 @@ impl<M: Clone> Ui<M> {
     /// What the focused element, or what it's in, does with an arrow.
     pub(super) fn steered(&self, direction: Direction) -> Option<Action<M>> {
         let nodes = self.chain(self.focus).into_iter().filter_map(|id| self.layout.get(id));
-        nodes.filter(|node| !node.disabled).find_map(|node| node.handlers.as_ref()?.nav.clone()?(direction))
+        nodes.filter(|node| !node.disabled).find_map(|node| self.steer(node, direction))
     }
 
     fn page_key(&mut self, pressed: &Shortcut) -> bool {

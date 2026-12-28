@@ -47,6 +47,12 @@ impl<M: Clone> Ui<M> {
     }
 
     /// Needs the `testing` feature.
+    pub fn hover_key(&mut self, key: &str) -> Response<M> {
+        let position = self.point_on(key);
+        self.handle(Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse })
+    }
+
+    /// Needs the `testing` feature.
     pub fn scroll_by(&mut self, position: Point, delta_y: f32) -> Response<M> {
         self.handle(Event::Scroll { position, delta: Point::new(0.0, delta_y) })
     }

@@ -39,7 +39,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     };
     let presets = segmented(&theme, "preset", &Preset::NAMES, Preset::of(&theme) as usize, Callback::new(Msg::preset));
     let picker = color_picker(ColorPickerProps {
-        name: "swatch",
+        name: "swatch".into(),
         value: mine.of(&theme),
         on_change: Callback::new(move |color| Msg::Paint(mine, color)),
     });

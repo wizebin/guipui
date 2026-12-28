@@ -46,7 +46,7 @@ pub fn toolbar(app: &App) -> Element<Msg> {
                 .child(summary(app)),
         })
         .child(select(SelectProps {
-            name: "measure",
+            name: "measure".into(),
             options: MEASURES.iter().map(|(_, name)| Arc::from(*name)).collect(),
             selected: MEASURES.iter().position(|(measure, _)| *measure == app.choices.measure),
             placeholder: "".into(),
@@ -54,7 +54,7 @@ pub fn toolbar(app: &App) -> Element<Msg> {
             on_select: Callback::new(|place: usize| Msg::Measured(MEASURES[place].0)),
         }))
         .child(select(SelectProps {
-            name: "smallest",
+            name: "smallest".into(),
             options: SMALLEST.iter().map(|(_, name)| Arc::from(*name)).collect(),
             selected: SMALLEST.iter().position(|(bytes, _)| *bytes == app.choices.smallest),
             placeholder: "".into(),

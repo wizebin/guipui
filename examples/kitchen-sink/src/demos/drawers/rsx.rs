@@ -18,7 +18,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let open = cx.state("open", || false);
     let edge = cx.state("edge", || Edge::Left);
     let props = DrawerProps {
-        name: "places",
+        name: "places".into(),
         label: "Places".into(),
         edge: *edge.get(),
         open: *open.get(),

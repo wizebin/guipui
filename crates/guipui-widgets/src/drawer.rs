@@ -19,7 +19,7 @@ const REACH: f32 = 24.0;
 const SHADE: f32 = 0.45;
 
 pub struct DrawerProps<M> {
-    pub name: &'static str,
+    pub name: Arc<str>,
     pub label: Arc<str>,
     pub edge: Edge,
     pub open: bool,
@@ -106,7 +106,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
     let drawer = shown.then(|| {
         let (color, offset, blur) = shadow(&theme);
         let sized = column()
-            .key(props.name)
+            .key(&*props.name)
             .role(Role::Dialog)
             .label(props.label.to_string())
             .background(theme.surface)

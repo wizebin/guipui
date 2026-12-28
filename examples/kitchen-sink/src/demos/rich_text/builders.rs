@@ -38,7 +38,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         .and(" has the keyboard next. Last followed: ")
         .styled(followed.get(), TextStyle::new().bold());
     let editor = RichEditorProps {
-        name: "draft",
+        name: "draft".into(),
         label: "Draft".into(),
         words: words.get().clone(),
         min_height: 96.0,

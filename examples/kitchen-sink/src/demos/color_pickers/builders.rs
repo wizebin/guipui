@@ -12,7 +12,8 @@ use guipui_widgets::theme::ink_on;
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let color = cx.state("color", || Color::hex(0x2a_9d8f));
     let shown = *color.get();
-    let picker = color_picker(ColorPickerProps { name: "paint", value: shown, on_change: color.setter().into() });
+    let picker =
+        color_picker(ColorPickerProps { name: "paint".into(), value: shown, on_change: color.setter().into() });
     let sample = column()
         .size(180, 120)
         .radius(12)

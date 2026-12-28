@@ -272,7 +272,7 @@ fn top_bar(app: &App) -> Element<Msg> {
 
 fn in_drawer(app: &App, page: Element<Msg>) -> Element<Msg> {
     let props = DrawerProps {
-        name: "drawer",
+        name: "drawer".into(),
         label: "Menu".into(),
         edge: Edge::Left,
         open: app.drawer,

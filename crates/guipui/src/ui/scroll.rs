@@ -158,7 +158,7 @@ impl<M: Clone> Ui<M> {
         if leftover.abs() < 1e-3 { 0.0 } else { leftover }
     }
 
-    pub(super) fn scroll_at(&mut self, position: Point, delta: Point) -> Response<M> {
+    pub(super) fn scroll_at(&mut self, position: Point, delta: Point, notched: bool) -> Response<M> {
         let Some(index) = self.hit(position, Node::is_there) else { return Response::ignored() };
         if self.modifiers.control && delta.y != 0.0 {
             let hears = |node: &Node<M>| {
@@ -174,7 +174,7 @@ impl<M: Clone> Ui<M> {
         let (mut left, mut heard, mut scrolls) = (delta, delta, false);
         for id in around {
             if heard != Point::ZERO
-                && let Some(action) = self.scrolled_on(id, position, heard)
+                && let Some(action) = self.scrolled_on(id, position, heard, notched)
                 && !matches!(action, Action::Nothing)
             {
                 self.act(action, &mut messages);
@@ -196,13 +196,13 @@ impl<M: Clone> Ui<M> {
         Response { messages, consumed: scrolls || blocked }
     }
 
-    fn scrolled_on(&self, id: NodeId, position: Point, delta: Point) -> Option<Action<M>> {
+    fn scrolled_on(&self, id: NodeId, position: Point, delta: Point, notched: bool) -> Option<Action<M>> {
         let index = self.layout.index.get(&id).copied()?;
         let node = &self.layout.nodes[index];
         let scroll = node.handlers.as_ref().filter(|_| !node.disabled)?.scroll.as_ref()?;
         let within = self.local_point(index, position).unwrap_or(position);
         let local = Point::new(within.x - node.rect.x, within.y - node.rect.y);
-        Some(scroll(&ScrollEvent { delta, local, size: node.rect.size(), modifiers: self.modifiers }))
+        Some(scroll(&ScrollEvent { delta, local, size: node.rect.size(), modifiers: self.modifiers, notched }))
     }
 
     pub(super) fn fling(&mut self, position: Point, velocity: Point) -> Response<M> {
