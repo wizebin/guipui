@@ -372,15 +372,12 @@ fn it_draws() {
 fn a_table_follows_its_columns() {
     let cells = Cells::new(|row, column| format!("{row}/{column}"));
     let root = |count: usize| -> Element<Msg> {
-        let columns = (0..count).map(|place| Column { title: format!("T{place}").into(), width: 60.0, numeric: false });
+        let columns = (0..count).map(|place| Column::new(format!("T{place}"), 60.0));
         column().size(400, 200).child(table(TableProps {
-            name: "sheet".into(),
-            columns: columns.collect(),
-            rows: 2,
-            cells: cells.clone(),
             row_height: 20.0,
             on_pick: Callback::new(|_| Msg::Saved),
             on_menu: Callback::new(|_| Msg::Saved),
+            ..TableProps::new("sheet", columns.collect(), 2, cells.clone())
         }))
     };
     let mut ui = Ui::new(Size::new(400.0, 200.0), root(3));

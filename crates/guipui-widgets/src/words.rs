@@ -47,6 +47,9 @@ pub struct Words {
     pub color_code: Phrase,
     /// Said of a row that can be put in another place.
     pub alt_arrows_move_it: Phrase,
+    /// What a table is sorted by, from the least.
+    pub ascending: Phrase,
+    pub descending: Phrase,
     pub choose_a_date: Phrase,
     pub month_before: Phrase,
     pub month_after: Phrase,
@@ -98,6 +101,8 @@ impl Default for Words {
             saturation_and_brightness: "Saturation and brightness".into(),
             color_code: "Hex code".into(),
             alt_arrows_move_it: "Alt and the arrows move it".into(),
+            ascending: "Sorted upwards".into(),
+            descending: "Sorted downwards".into(),
             choose_a_date: "Choose a date".into(),
             month_before: "Month before".into(),
             month_after: "Month after".into(),

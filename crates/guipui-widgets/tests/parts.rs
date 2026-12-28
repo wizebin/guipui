@@ -130,10 +130,10 @@ fn props() -> TreeProps<Msg> {
 fn a_tree_can_pick_what_holds_others_and_open_by_its_arrow() {
     let mut ui = ui(tree(props()));
     assert_eq!(ui.by_role(Role::TreeItem, "Fruit").selected, Some(true));
-    assert_eq!(ui.click_key("food-0").messages, [Msg::Picked(vec![0])]);
-    assert!(ui.find("food-0-0").is_none());
-    ui.click_key("food-0-fold");
-    assert!(ui.find("food-0-0").is_some());
+    assert_eq!(ui.click_key("food-Fruit").messages, [Msg::Picked(vec![0])]);
+    assert!(ui.find("food-Fruit-Apple").is_none());
+    ui.click_key("food-Fruit-fold");
+    assert!(ui.find("food-Fruit-Apple").is_some());
     assert!(ui.visible_texts().contains(&"12".to_owned()));
 }
 
@@ -151,12 +151,39 @@ fn planted(cx: &mut Cx, _: &()) -> Element<Msg> {
 #[test]
 fn a_branch_is_dragged_elsewhere_and_what_was_open_stays_so() {
     let mut still = ui(tree(props()));
-    let (nut, fruit) = (still.rect("food-1").center(), still.rect("food-0").center());
+    let (nut, fruit) = (still.rect("food-Nut").center(), still.rect("food-Fruit").center());
     let told = still.drag_mouse(nut, fruit, 4).messages;
     assert_eq!(told, [Msg::Moved(Move { from: vec![1], to: vec![0], spot: Spot::Inside })]);
     assert_eq!(still.drag_mouse(nut, Point::new(nut.x, nut.y + 5.0), 1).messages, [], "not into itself");
     let mut ui = ui(component(planted, ()));
-    let (fruit, seed) = (ui.rect("food-0").center(), ui.rect("food-2"));
+    let (fruit, seed) = (ui.rect("food-Fruit").center(), ui.rect("food-Seed"));
     ui.drag_mouse(fruit, Point::new(fruit.x, seed.bottom() - 2.0), 4);
     assert_eq!(ui.visible_texts(), ["Nut", "Seed", "Fruit", "Apple", "Pear"]);
+}
+
+#[test]
+fn what_is_open_stays_so_as_others_come_before_it() {
+    let shown = |branches: Vec<Branch>| {
+        let opened = vec![vec![1]];
+        let props = TreeProps::new("food", Arc::new(branches), Callback::new(Msg::Picked));
+        column().size(400, 300).child(tree(TreeProps { opened, ..props }))
+    };
+    let fruit = || Branch::holding("Fruit", vec![Branch::leaf("Apple")]);
+    let bread = || Branch::holding("Bread", vec![Branch::leaf("Rye")]);
+    let mut ui = Ui::new(Size::new(400.0, 300.0), shown(vec![bread(), fruit()]));
+    assert_eq!(ui.visible_texts(), ["Bread", "Fruit", "Apple"]);
+    ui.set_root(shown(vec![Branch::leaf("Water"), bread(), Branch::holding("Fruit", Vec::new()), fruit()]));
+    assert_eq!(ui.visible_texts(), ["Water", "Bread", "Fruit", "Fruit"], "the second of a name is another");
+    ui.set_root(shown(vec![Branch::leaf("Water"), fruit(), bread()]));
+    assert_eq!(ui.visible_texts(), ["Water", "Fruit", "Apple", "Bread"]);
+}
+
+#[test]
+fn a_tree_of_very_many_makes_only_the_lines_in_view() {
+    let branches = (0..50_000).map(|place| Branch::leaf(format!("File {place}"))).collect();
+    let props = TreeProps { scrolls: true, ..TreeProps::new("files", Arc::new(branches), Callback::new(Msg::Picked)) };
+    let mut ui = ui(tree(props));
+    assert!(ui.visible_texts().len() < 100);
+    assert!(ui.scroll_to_row("files", 49_999));
+    assert!(ui.visible_texts().contains(&"File 49999".to_owned()));
 }

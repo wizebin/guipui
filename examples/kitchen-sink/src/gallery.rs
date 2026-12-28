@@ -292,8 +292,8 @@ pub const GROUPS: &[Group] = &[
             entry!(
                 table,
                 "Table",
-                "A hundred thousand rows, with columns to drag wider and a menu on each cell.",
-                "grid spreadsheet columns rows cells resize"
+                "A hundred thousand rows. Drag over cells to select them, press a heading to sort, drag one to move it, and press a plant's name twice to change it.",
+                "grid spreadsheet columns rows cells resize sort select edit"
             ),
             entry!(
                 tree,

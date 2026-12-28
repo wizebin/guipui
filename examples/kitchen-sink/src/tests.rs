@@ -373,6 +373,26 @@ fn rows_are_put_in_order_by_dragging_and_from_the_keyboard() {
 }
 
 #[test]
+fn plants_are_sorted_and_renamed_in_the_table() {
+    let mut driven = Driven::on("table");
+    driven.click("plants-heading-1");
+    let first = driven.ui.rect("plants-cell-0-Plant").center();
+    for _ in 0..2 {
+        driven.ui.click(first);
+    }
+    driven.run(0.1);
+    assert_eq!(driven.ui.focused_key().as_deref(), Some("name"));
+    driven.event(Event::Text("Aster ".to_owned()));
+    driven.event(Event::Key(Key::Enter));
+    driven.run(0.1);
+    let shown = driven.ui.visible_texts();
+    assert!(shown.iter().any(|text| text.contains("Aster") && text.contains("Clover")), "{shown:?}");
+    driven.click("plants-heading-3");
+    driven.click("plants-heading-3");
+    assert!(driven.ui.visible_texts().iter().any(|text| text == "99.9"));
+}
+
+#[test]
 fn charts_answer_to_pointer_and_arrows_and_turn_into_tables() {
     let mut driven = Driven::on("line_chart");
     let march = driven.ui.rect("distance-2").center();
@@ -572,6 +592,13 @@ fn it_draws_what_opens() {
     bars.point_at(friday);
     bars.run(0.3);
     save(&mut bars, &fonts, "open-bars");
+    let mut plants = on("table", Preset::Light);
+    plants.click("plants-heading-1");
+    let (from, to) = (plants.ui.rect("plants-cell-1-Plant").center(), plants.ui.rect("plants-cell-3-Likes").center());
+    plants.event(Event::PointerDown { pointer: PointerId::MOUSE, position: from, kind: PointerKind::Mouse });
+    plants.point_at(to);
+    plants.run(0.3);
+    save(&mut plants, &fonts, "open-plants");
     let mut table = on("line_chart", Preset::Light);
     table.click("distance-view-1");
     table.run(0.3);

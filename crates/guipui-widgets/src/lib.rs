@@ -7,6 +7,7 @@
 //! | [`select`], [`combo`], [`palette`], [`date_picker`] | Picking one of many |
 //! | [`tree`], [`table`], [`reorder`], [`dock`] | Branches, columns, and rows and panels that can be rearranged |
 //! | [`choice`], [`color_picker`] | `radio`, `segmented`, `stepper`, and a colour |
+//! | [`scrollbar`] | For what an application scrolls itself |
 //! | [`badge`], [`progress`], [`toast`] | Counts, faces, how far along things are, and notices |
 //! | [`code`], [`rich`] | Editors for code and styled text |
 //! | [`theme`], [`words`], [`icons`] | How they look and what they say |
@@ -32,6 +33,7 @@ pub mod palette;
 pub mod progress;
 pub mod reorder;
 pub mod rich;
+pub mod scrollbar;
 pub mod select;
 pub mod shortcuts;
 pub mod table;
