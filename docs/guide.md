@@ -11,12 +11,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.2.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.2.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.2.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.3.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.3.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.3.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.2.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.3.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
