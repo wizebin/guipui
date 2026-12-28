@@ -434,8 +434,12 @@ impl<M: Clone> Ui<M> {
     pub fn set_root(&mut self, root: Element<M>) {
         self.root = root;
         self.rebuild = true;
+        let open = self.scopes.last().map(|(scope, _)| *scope);
         for wish in std::mem::take(&mut self.wishes) {
-            self.grant(&wish);
+            let later = matches!(&wish, Wish::Focus(key) if self.waits_for_scope(key, open));
+            if !later {
+                self.grant(&wish);
+            }
         }
         self.grant_asked();
     }

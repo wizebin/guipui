@@ -73,6 +73,19 @@ impl<M: Clone> Ui<M> {
         id.is_some()
     }
 
+    /// Something that has just opened keeps the focus, and gives it to this as it closes.
+    pub(super) fn waits_for_scope(&mut self, key: &str, open: Option<NodeId>) -> bool {
+        let Some(asked) = self.layout().find(key).map(|node| node.id) else { return false };
+        let Some(scope) = self.scope().filter(|index| Some(self.layout.nodes[*index].id) != open) else { return false };
+        if self.layout.index.get(&asked).is_some_and(|index| self.layout.is_within(*index, scope)) {
+            return false;
+        }
+        if let Some((_, before)) = self.scopes.last_mut() {
+            *before = Some(asked);
+        }
+        true
+    }
+
     pub(super) fn keep_focus_place(&mut self) {
         if let Some(focused) = self.focused_index().map(|index| &self.layout.nodes[index]) {
             self.focus_place = Some(focused.rect.clamp_into(&focused.clip).center());
