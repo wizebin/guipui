@@ -420,15 +420,23 @@ impl Look {
 /// Moves, sizes and turns an element with everything in it, once it's been laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
+    /// How far it moves, in logical pixels.
     pub translate: Point,
+    /// How many times larger it is each way. 1 is no change.
     pub scale: Point,
+    /// Clockwise, in radians.
     pub rotate: f32,
+    /// What stays put as it's sized and turned, as a part of its own size: 0 is its left or top, 1 its right or bottom, and
+    /// 0.5 its middle, as it is unless set.
     pub origin: Point,
     pub opacity: f32,
+    /// In space, towards or away from the viewer.
     pub turn: Turn,
+    /// Towards the viewer from its own face, before it's turned, in logical pixels.
     pub lift: f32,
     /// How far away the viewer is, in logical pixels. The nearer, the more its near edge grows. 0 is no perspective.
     pub distance: f32,
+    /// Isn't there once it faces away.
     pub one_sided: bool,
 }
 

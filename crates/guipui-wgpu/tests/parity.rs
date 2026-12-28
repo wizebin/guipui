@@ -432,3 +432,17 @@ fn what_is_behind_glass_is_blurred_alike() {
     let apart = stack().size(150, 70).radius(20).clip().child(behind()).child(place(30.0, 10.0, glass(5.0)));
     compare("glass-in-a-layer", column().pad(12).background(MAUVE).child(apart), Size::new(180.0, 94.0), 1.0);
 }
+
+#[test]
+fn layers_before_and_after_glass_match() {
+    let photo = || column().size(70, 46).radius(12).clip().child(canvases().shrink(0));
+    let faded = || column().opacity(0.6).pad(6).background(MAUVE).child(photo()).child(text("Under").color(CLASH));
+    let glassy = stack()
+        .size(150, 110)
+        .background(PLUM)
+        .child(faded())
+        .child(glass(6.0).absolute().margin(Insets { left: 30.0, top: 30.0, ..Insets::ZERO }))
+        .child(photo().absolute().margin(Insets { left: 76.0, top: 60.0, ..Insets::ZERO }));
+    let root = row().pad(10).gap(10).background(Color::BLACK).child(glassy.clone().opacity(0.8)).child(glassy);
+    compare("layers-and-glass", root, Size::new(340.0, 130.0), 1.0);
+}

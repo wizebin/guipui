@@ -216,7 +216,7 @@ fn it_draws() {
 
 ## A larger one
 
-`examples/contacts` is a list of people that can be searched and added to, kept in a file. It has what the first one
+[`examples/contacts`](https://github.com/wizebin/guipui/tree/main/examples/contacts) is a list of people that can be searched and added to, kept in a file. It has what the first one
 lacks: work done in the background, a list of any length, and a dialog that checks what's typed.
 
 `run_app` takes an `App`, which is `view` and `update` as before, and a method for anything else an application might
@@ -333,8 +333,8 @@ title. Work on other threads may be done before the next line or not, so wait fo
 
 | For | `use` |
 | --- | --- |
-| `column`, `row`, `text`, `input`, `list`, `uneven_list`, `tile_list`, `scroll` | `guipui::element` |
-| `button`, `field`, `checkbox`, `slider`, `stepped_slider`, `tabs`, `form_row` | `guipui_widgets::controls` |
+| `column`, `row`, `text`, `input`, `list`, `uneven_list`, `tile_list`, `grid`, `scroll`, `painted`, `strokes` | `guipui::element` |
+| `button`, `field`, `text_area`, `checkbox`, `slider`, `stepped_slider`, `tabs`, `form_row` | `guipui_widgets::controls` |
 | `radio`, `segmented`, `stepper` | `guipui_widgets::choice` |
 | `badge`, `count_badge`, `avatar` | `guipui_widgets::badge` |
 | `progress_bar`, `progress_ring`, `spinner`, `level_meter` | `guipui_widgets::progress` |
@@ -343,14 +343,16 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `menu`, `popup` | `guipui_widgets::menu` |
-| `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette` | `guipui_widgets::select` and so on, each with its own name |
+| `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
 | `Point`, `Size`, `Rect`, `Insets` | `guipui::geometry` |
 | `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
 | `Color`, `Paint`, `Transform` | `guipui::paint` |
+| `Canvas`, `Painter`, `Path` | `guipui::paint::canvas` |
+| `Stroke` | `guipui::paint::stroke` |
 | `Animated`, `Steps`, `Feel`, `Curve` | `guipui::animation` |
 | `Cx`, `component`, `Callback` | `guipui::component` |
-| `Key`, `Shortcut`, `Event`, `PointerEvent`, `Pinch`, `ItemOver` | `guipui::event` |
+| `Key`, `Shortcut`, `Event`, `PointerEvent`, `Pinch`, `ItemOver`, `CellEvent`, `ScrollEvent` | `guipui::event` |
 | `Command`, `Reply` | `guipui::command` |
 | `Keymap` | `guipui::keymap` |
 | `Menu` | `guipui::menu` |
@@ -370,6 +372,10 @@ Some things that are easy to trip over:
 - `on_key` isn't told what's held along with a key, and `on_press` isn't either. `ui.modifiers()` says, in `update`.
 - A `scroll` in a plain `column` is as tall as what's in it, and so never scrolls. Give that `column` `.expand(1)`, and whatever it's
   in. [Sizes and places](#sizes-and-places) has more.
+- The nearest element to the pointer that does anything has a press, and what's around it isn't told. That's so even if it only
+  shows a hint of its own or can be selected. [Who hears what](#who-hears-what) has the rest.
+- A colour that's partly clear looks heavier on a dark background than on a light one, as colours are mixed as light is. A wash
+  of 0.14 that's faint on white takes about 0.05 on dark blue.
 
 [The kitchen sink](../examples/kitchen-sink) has a "How do I..." table, and the code of everything it shows. There are
 applications of a single file too: `cargo run -p guipui-window --example counter`, and `clock`, which hears from another
@@ -383,7 +389,8 @@ A `column` puts what's in it one under another, and a `row` side by side. Along 
 | --- | --- |
 | nothing | As big as what's in it. With too little room it's made smaller, though not so small that what's in it doesn't fit. |
 | `.expand(1)` | A share of the room that's left once the rest have had theirs, however big what's in it is. Two with the same number come out the same size, and one with 2 is twice as big. |
-| `.shrink(0)` | Never made smaller. Buttons and tabs have this already. |
+| `.width(200)` in a `row`, or `.height(..)` in a `column` | That big, but made smaller all the same with too little room. |
+| `.shrink(0)` | Never made smaller, whether its size was set or not. Buttons and tabs have this already. |
 
 `Length::Fill(1.0)` as a width or height is the same as `.expand(1)` along the line. Across it, it takes all there is. `.fill()` is that both
 ways, so it does for the outermost element, and wherever you'd rather not think about which way the line goes.
@@ -404,7 +411,29 @@ stack().child(picture).child(badge.absolute().align_x(Align::End).margin(Insets 
 
 - `.outline(2, color)` draws a line round the outside, which takes no room, so what's selected doesn't push the rest about. A
   `border` does take room.
-- `ui.measure()` measures text before it's shown, as for a column as wide as its longest name.
+- `ui.measure()` measures text before it's shown, as for a column as wide as its longest name. Its `width` is exact, for letters
+  that have to line up with something else.
+- Text wraps when there's too little room. `.truncate()` keeps it to one line ending in dots, and `.no_wrap()` to one line that's cut
+  off, as for code. `.even_digits()` has numbers line up.
+- `.on_layout(|rect| ..)` tells where something is, once it's been laid out. So what depends on it is a frame late. For what depends on
+  the window's size, `App::resized` is told before the first frame, and a component can ask `cx.screen()`.
+
+## Who hears what
+
+| | |
+| --- | --- |
+| A press, `on_press`, `on_pointer` | The nearest element under the pointer that does anything, and no other. One that's only a `list` or a `scroll` leaves a mouse's press to what's around it. |
+| The rest of a drag | The element it began on, wherever the pointer goes, until it's let go of. |
+| The wheel, `on_scroll` | The nearest first, then outward. One that returns `None` leaves it to the next. What scrolls takes the way that it scrolls, and what's around it hears of the other. |
+| `on_hover`, `on_focus` | Every element the pointer or the focus is inside. |
+| Keys, `on_key` | What has the focus, then outward, then shortcuts and commands. |
+| Arrows, `on_nav` | What has the focus, then outward until one returns `Some`. With none, the focus moves. A controller's are the same. |
+| A menu, `on_context` | The nearest with one, by a right click, a finger held still, a keyboard's menu key or Shift and F10, a controller's button, or a screen reader. On what can be dragged by a finger, it opens as the finger lifts. Text to select or type in has its own instead, and what `on_pointer` follows has none by finger. |
+
+An element that only shows something is looked through by presses, and one with a background is too unless something in it takes them.
+`.blocks_pointer(true)` stops them.
+
+A `PointerEvent` has `position` in the window, and `local` from the element's own corner, whose `size` it gives as well.
 
 ## Lists
 
@@ -414,6 +443,12 @@ stack().child(picture).child(badge.absolute().align_x(Align::End).margin(Insets 
 | `uneven_list(count, guess, row)` | Each is as tall as what's in it. |
 | `tile_list(count, least_width, height, tile)` | As many across as fit, each at least so wide. |
 | `grid(rows, columns, cell)` | Scrolls both ways, with headings held in place. `Tracks::sized` gives each row or column a size of its own. |
+
+| `table(props)` | A `grid` with the rest done: headings that sort and are dragged, selecting, copying and editing. |
+
+Use `list` unless rows differ in height, `grid` for cells of your own or to hold some columns still, with `.pin(rows, columns)`, as for line
+numbers beside code that scrolls sideways, and `table` for figures and records. `list`, `grid` and `table` stay exact however many
+millions of rows there are. An `uneven_list` keeps a height for every row, so it's for thousands more than millions.
 
 All of them make only what's near the view, so they need a height, or `.expand(1)` in something that has one. Margins on a row
 are ignored: use padding.
@@ -429,7 +464,26 @@ uneven_list(messages.len(), 60, move |place| bubble(&messages[place]).key(messag
 
 The keys are how it holds still while older messages are put in above what's being read. `ui.scroll_to_row("messages", place)`,
 `ui.scroll_to_end("messages")` and `ui.scroll_to("messages", offset)` move it. Until a row has been seen it counts as `guess` tall, so
-the scrollbar settles as it goes.
+the scrollbar settles as it goes. `ui.scroll_to_cell("table", row, column)` does it for a `grid`.
+
+`.on_cells(|event| ..)` on a `list` or `grid` hears a press on a row or cell and each that it's dragged on to, for selecting them.
+`.selection_group()` has its words selected as one, and `.selection_column(1)` on some of them keeps a selection to those.
+For something that scrolls in a way of its own, `scrollbar` is one to put beside it.
+
+A `table` is given its columns, how many rows, and what a cell says:
+
+```rust
+let cells = Cells::of(files.clone(), |files, row, column| files[row].say(column));
+let columns = vec![Column::new("Name", 220.0), Column::new("Size", 90.0).numeric()];
+table(TableProps {
+    selects: Selects::Rows,
+    on_sort: Callback::new(Msg::Sort),
+    sorted: Some((1, Order::Descending)),
+    ..TableProps::new("files", columns, files.len(), cells)
+})
+```
+
+It sorts nothing itself: `on_sort` asks you to.
 
 ## Drag things about
 
@@ -501,6 +555,46 @@ painted(filled, paint).size(40, 40).on_press(Msg::Toggle).role(Role::Switch).lab
 `paint` can't capture anything: what it shows comes through `deps`. A `Painter` draws no text. Put `text` over the picture,
 as further children of a `stack`. A picture says nothing to a screen reader, so give it a
 role and a label; [accessibility.md](accessibility.md) has a checklist.
+
+It's drawn again only as `deps` or its size changes, so give each part that changes by itself its own.
+
+`strokes` is for lines and curves that move, such as wires between things. The GPU draws them, so they cost much less and stay
+sharp as they're zoomed into:
+
+```rust
+let mut path = Path::new();
+path.move_to(from);
+path.curve_to(from + bend, to - bend, to);
+strokes([Stroke::new(&path, 2.0, theme.accent)])
+```
+
+They're placed from the element's corner, and may go past its edges. `Path::through(&points)` is a smooth line through points, and
+`stroke.distance(point)` says how near a press was.
+
+`line_chart(LineChartProps::new("load", "Processor", vec![Line::new("Core 1", points)]))` draws a chart, with its axes, the values
+under the pointer, gaps where a value is `NaN`, and a table of the same for whoever would rather read it.
+
+`plane` is a surface to move about and zoom, for a board or a map. It's given a rectangle for each thing on it and a function
+that shows one, and makes only those in view. `under` and `over` are for what's drawn behind and in front, such as `strokes`.
+
+### What costs most
+
+For 400 of each in view, with a frame's work on the processor and the graphics chip of an M-series Mac together:
+
+| | Milliseconds a frame |
+| --- | --- |
+| Plain boxes, `.radius(8)` or not | 2 |
+| The same with a `soft_shadow` | 2 |
+| `.clip()` with square corners | 2 |
+| `strokes`, a new curve in each every frame | 8 |
+| `painted`, still | 3 |
+| `painted`, a new picture in each every frame | 27 |
+| `.radius(8).clip()` cutting something at the corners | 31 |
+| `.opacity(0.5)` on more than one thing at once | 30 |
+
+A frame has 16 ms, or 8 on a fast screen. So on hundreds of small things leave out rounded clips and `opacity`. Only what's in it reaching the
+corners makes `.clip()` cost this: a card with rounded corners and padding costs nothing more, and neither do pictures cut to theirs.
+A colour with `with_alpha` fades one thing for nothing.
 
 ## Draw on the GPU
 
@@ -684,7 +778,7 @@ These methods of `App` hear of the rest:
 | `visible: false` | Opens hidden, to show later. |
 | `in_dock: false` | Stays out of the Dock or taskbar. |
 | `icon` | An `Icon` of RGBA pixels, for Windows and Linux. macOS uses the bundle's. |
-| `software: true` | Draws on the CPU. |
+| `software: true` | Draws on the CPU. It takes about half the memory, and more of the processor while anything moves. |
 | `accessible: false` | Hides the interface from screen readers. |
 | `hints: None` | No tooltips. Given a `Hints`, how they look and how long they wait. |
 | `options` | How the interface behaves, as an `Options`: whether Tab moves the focus, for one. |
@@ -818,7 +912,7 @@ fn windows(&mut self, windows: &mut Windows<Msg>) {
 - It's called often, so set a new root only when the state has changed since the last one.
 - Closing the main window closes the application. Without `on_close`, the user closing another just closes it.
 - `windows.request(name, ..)` does to that window what `Handle::request` does to the main one.
-- To cover every screen, open one with `cover: true` for each of `windows.displays()`, as `examples/screenshot` does.
+- To cover every screen, open one with `cover: true` for each of `windows.displays()`, as [`examples/screenshot`](https://github.com/wizebin/guipui/tree/main/examples/screenshot) does.
 
 ### No console on Windows
 
@@ -830,6 +924,17 @@ program, and a library can't make it, so put this first in `main.rs`:
 ```
 
 The condition keeps the console in debug builds, where it shows what's printed.
+
+### When it's shown again
+
+`App::view` is called for the first frame, and after each message, dropped file, link, tray event, controller's change, change in
+`showing`, and request to close. After `idle` and `resized` it's only if they return true. What moves by itself, or changes inside a component,
+doesn't need it. An application that shows some other way, or skips what changes nothing, has its own `App::show`.
+
+### Notifications
+
+guipui doesn't send the system's notifications. A crate such as [notify-rust](https://docs.rs/notify-rust) does. A Mac shows them only
+from an application in a bundle.
 
 ## Menus and shortcuts
 
@@ -996,7 +1101,7 @@ fn close_requested(&mut self, why: Closing, _ui: &mut Ui<Msg>) -> bool {
 - On Linux there's no saying where the icon is, some desktops show no tray without an extension, and the desktop decides
   which button opens the menu. Under Wayland a window can't be hidden, or brought to the front by the application.
 
-`examples/kitchen-sink` has a menu, and `examples/screenshot` a panel.
+[`examples/kitchen-sink`](https://github.com/wizebin/guipui/tree/main/examples/kitchen-sink) has a menu, and [`examples/screenshot`](https://github.com/wizebin/guipui/tree/main/examples/screenshot) a panel.
 
 ### From any application
 
@@ -1016,7 +1121,7 @@ let refused = hotkeys.set([("capture", Shortcut::main(Key::Character('a')).alt()
 - macOS asks for no permission. On Linux it needs X11: under Wayland, applications can't do this, and `Hotkeys::new`
   says `Unsupported`.
 
-`examples/screenshot` does all of this.
+[`examples/screenshot`](https://github.com/wizebin/guipui/tree/main/examples/screenshot) does all of this.
 
 ### Keys that are held
 
@@ -1054,7 +1159,7 @@ fn preferences(&mut self, preferences: &Preferences) -> Option<Msg> {
 ## The clipboard and files
 
 Text fields copy and paste by themselves. For a button or a command, `copy(text)` is something to do when it's pressed, and
-`copy_with(|| ..)` works its text out only then. In `update`, `ui.clipboard()` is the clipboard:
+`copy_with(|| ..)` works its text out only then. In `App::update`, the `ui` it's given has the clipboard:
 
 ```rust
 let clipboard = ui.clipboard();
@@ -1068,7 +1173,8 @@ clipboard.write_kinds(&svg, &[("image/svg+xml", svg.as_bytes())]);
 - `write_files` copies files, to be pasted in a file manager. `Request::ShowFile(path)` shows one there, picked out in its
   folder.
 - `write_kinds` gives text along with richer kinds, named by MIME type, so whatever is pasted into can choose.
-- Away from the interface, `guipui_host::clipboard::SystemClipboard` is the same one. A test can give its `Ui` a `MemoryClipboard`
+- Away from the interface, `SystemClipboard` in `guipui_host::clipboard` is the same one. For that, add `guipui-host` to
+  `Cargo.toml` as you did the others. A test can give its `Ui` a `MemoryClipboard`
   with `set_platform`, and look at what's in it.
 
 All of it works on macOS, Windows and Wayland. X11 has text and files but no other kinds, and a browser only text.
@@ -1160,6 +1266,19 @@ start();
 </script>
 ```
 
+
+- A small application comes to 12 MB like that, and 6 MB built for size, which is 2.3 MB as it's sent with gzip and 1.7 MB with
+  Brotli. Have what serves it compress it. In `Cargo.toml`, with `--profile web` in place of `--release` and `--remove-name-section`
+  given to `wasm-bindgen`:
+
+```toml
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+```
 
 - It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page. The canvas
   it makes itself stays as large as the screen when the window is made smaller, and only what's in sight is laid out and shown.

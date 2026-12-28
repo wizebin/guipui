@@ -147,6 +147,7 @@ pub struct KeyChange {
     pub down: bool,
 }
 
+/// What `on_pointer` and `on_button` hear, from a press on an element until it's let go of.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerEvent {
     pub phase: PointerPhase,
@@ -157,9 +158,13 @@ pub struct PointerEvent {
     pub clicks: u32,
     /// From 0 to 1, and always 1 from something that can't tell.
     pub pressure: f32,
+    /// In the window.
     pub position: Point,
+    /// From the element's own corner, before any `transform`. In a drag it goes on past the element's edges.
     pub local: Point,
+    /// The element's.
     pub size: Size,
+    /// The keys held with it.
     pub modifiers: Modifiers,
 }
 
@@ -268,6 +273,7 @@ impl Swipe {
     }
 }
 
+/// What `on_scroll` hears.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollEvent {
     /// How far to go, in logical pixels. Positive is right and down.

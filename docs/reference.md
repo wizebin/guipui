@@ -68,7 +68,8 @@ clicks it makes, for anything dragged; `on_let_go(action)` hears that end, or a 
 of undo; `drag_item(name)` and `on_item_drop(|over| ..)` are for dragging one element to another;
 `on_pinch(|pinch| ..)` hears two fingers spread; `on_swipe(SwipeWay::Sideways, |swipe| ..)` hears a drag one way, and shares it
 with what scrolls; `on_button(PointerButton::Middle, |event| ..)` does the same for another
-button; `on_double_press(action)` hears the second press of two; and
+button; `on_double_press(action)` hears the second press of two; `on_cells(|event| ..)` hears presses and drags over the cells of a
+`list` or `grid`; `on_context(|at| ..)` hears a right click, a finger held still, or a keyboard's or controller's menu button; and
 `shortcut(Shortcut::new(Key::Character('s')).control(), action)` binds a key that works while the element is on
 screen. Keys and typed text go to the focused element, then outward through everything it's inside, then to
 shortcuts. Hosts send `Event::Modifiers` as modifier keys change. `on_key_change(|change| ..)` is for keys that are
@@ -91,15 +92,17 @@ be dragged. `scroll().cull()` leaves children more than a view's length outside 
 out, drawn and navigated until they're scrolled near, for long content whose rows aren't all one height; they
 stay mounted and keep their state.
 Sizes per axis: `Px`, `Fit`, `Fill(weight)`, `Parent(fraction)`, `Screen`, with min/max in the same terms, `expand` and `shrink`
-weights along the parent's axis, aspect ratios, padding, margins, gaps, `justify`, `align`, and absolute children
+weights along the parent's axis (a set width is made smaller too with too little room, unless `.shrink(0)`), aspect ratios, padding, margins, gaps, `justify`, `align`, and absolute children
 placed against their parent's box. Paint order is document order.
 
 `.fill()` takes all the room there is, and `.when(so, |element| ..)` changes an element only if something's so.
 
 `.on_layout(|rect| ..)` is told where something was laid out, whenever that changes, and `ui.rect_of("key")` and
-`ui.scroll_of("key")` say when asked. `ui.scroll_to_end("key")` and `scroll_to_start` go all the way, as for a log or a chat, and
+`ui.scroll_of("key")` say when asked. `rect_of` is where it was laid out: a `transform` moves only what's shown. What `on_layout` tells comes
+after the layout, so a page built from it is a frame late. In a test, `ui.arrivals()` gives what it has to say, and `Bench` hands that
+to the application by itself. `ui.scroll_to_end("key")` and `scroll_to_start` go all the way, as for a log or a chat, and
 `ui.scroll_to("key", offset)` to a place. `.sticks_to_end()` stays at the end as more comes. `ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
-those near what's showing have been built. For a handler to know, keep a `Place` with `cx.memo` and give it to the element with `.place_in(&place)`.
+those near what's showing have been built, and `ui.scroll_to_cell("key", row, column)` one cell. For a handler to know, keep a `Place` with `cx.memo` and give it to the element with `.place_in(&place)`.
 Handlers can then read `place.get()`.
 
 ## Input
@@ -204,7 +207,7 @@ The display list is rects (rounded, each corner by its own amount with `.corners
 borders, box shadows), gradients (`.gradient(from, to, angle)`), soft shadows (`.soft_shadow(color, offset, blur)`),
 text, images (SVG, host textures, assets, tiled), clips, transforms, and layers. `.transition(seconds)` eases an
 element's paint whenever it changes, between states such as hovered or when it's given new colours. Text stays on
-one line with an ellipsis at its end (`.truncate()`) or in its middle (`.truncate_middle()`), and
+one line with an ellipsis at its end (`.truncate()`) or in its middle (`.truncate_middle()`), or cut off (`.no_wrap()`), and
 `Fonts::load_system_fonts` adds the machine's fonts for glyphs the loaded ones lack. Both backends:
 
 - blend premultiplied in linear light into sRGB-encoded targets,
@@ -228,10 +231,11 @@ can do the same with `paint::layers::flattened`.
 ### Turning in space
 
 A `Transform` moves, sizes and turns an element with everything in it, and what's in it is pressed where it shows. Its
+`origin` is what stays put as it's sized or turned, as a part of the element's own size: the middle, 0.5 and 0.5, unless set. Its
 `turn` is in space, with perspective from `distance` away: `Turn::across(0.4).then(Turn::down(0.2))` moves its front to
 the right, then down. `lift` raises it off its own face first, which is how six elements make a cube, and `one_sided`
 hides it from the pointer and the keyboard as well as from sight once it faces away. The kitchen sink has a cube with
-controls on every side.
+controls on every side. Words and pictures are drawn again at the size they're shown, so they're sharp however much bigger they're made.
 
 ### Shaders
 
@@ -246,7 +250,8 @@ A `Canvas` (`guipui::paint::canvas`) is a picture the application draws itself a
 a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, so every renderer shows it alike.
 
 - `Canvas::new(width, height)` has pixels of its own and is stretched over whatever box it's shown in.
-  `it.draw(|painter| ..)` draws into it at any time; build the interface again afterwards so the change shows.
+  `it.draw(|painter| ..)` draws into it at any time; build the interface again afterwards so the change shows. A copy of a `Canvas`
+  is the same canvas, and only equal to its copies.
 - `painted(deps, paint)` is painted on demand at exactly the pixels it's shown at, in logical units, by
   `paint(painter, &deps)`. It keeps its picture across rebuilds, painting again only when its size or the screen's
   density changes or a rebuild brings different `deps`. `paint` is a plain `fn`, so it can't capture anything:
@@ -259,9 +264,11 @@ a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, s
   else. Shapes are antialiased and blend in linear light.
 - Follow the pointer over one with `.on_pointer(..)`, whose event carries where it is within the element.
 
-For drawing on the GPU, `viewport(id)` shows what the application draws there itself: see the guide.
+`strokes(all)` draws lines and curves on the GPU, for those that move or that there are many of. For drawing of your own there,
+`viewport(id)` shows what the application draws there itself: see the guide.
 
-A canvas that changes is sent to the GPU again whole; one that doesn't costs nothing after its first frame.
+A canvas that changes is painted and sent to the GPU again whole; one that doesn't costs next to nothing after its first frame. So
+many small ones that all change cost more than one large one. [What costs most](guide.md#what-costs-most) has numbers.
 
 `guipui-bevy`'s parity tests render scenes on the GPU and the CPU and require every pixel to match within 3 levels of
 light. Its `Filmstrip` test fixture (`crates/guipui-bevy/tests/support`) goes further: it drives a `Ui` through steps
@@ -308,21 +315,38 @@ finishes off: `button(&theme, "Save", Tone::Primary).on_press(Msg::Save)`, `fiel
 `icon_button`, `checkbox`, `radio`, `switch`, `segmented`, `stepper`, `slider(&theme, fraction, callback)`,
 `stepped_slider(&theme, value, steps, callback)`, `progress_bar`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
 menu's box and lines, `popup(content, float, close)` floats anything with focus held inside and closing on a press
-outside or `Back`, and `dialog(&theme, title, body, close)` dims and blocks everything behind it. `drawer(props, panel, page)` slides a panel
+outside or `Back`, and `dialog(&theme, title, body, close)` dims and blocks everything behind it, commands
+and shortcuts too, but for commands that only read. It's as wide as `Theme::dialog_width`, 420 unless set, and one too tall for the window scrolls. `close` is done by
+Escape and by a press outside it, which is anywhere that isn't in it or in what floats from inside it, so notices over it count as outside. `drawer(props, panel, page)` slides a panel
 in from an edge of the page, by a finger too. `select(props)`
 is a component that remembers whether it's open. `combo(props)` is a line of text with ready-made values to pick: anything can be typed, and typing lists the
 values holding it under the text without taking focus, where down and up light one, Enter or a press picks it,
 Enter with none lit keeps the text, and `Back` puts the list away. Its button opens them all in a list that
 scrolls (`tall_menu`) and takes focus, which is the controller's way in. `tree(props)` shows branches that open and close by a press or
-by left and right, with long names cut in the middle and shown whole as a hint. One can be `selected`, each can have something of yours at
+by left and right, with long names cut in the middle and shown whole as a hint. A branch is known by its name and those it's in, or by its `.key(..)`, and in
+a tree that `scrolls` only the lines in view are made. One can be `selected`, each can have something of yours at
 its end, and with `on_move` they're dragged about. `toasts(..)` stacks notices in a corner, each gone after a while. `color_picker(props)`
 has a square, a strip of hues and a code. `table(props)` is headings pinned
-over any number of rows, built only where they show, with columns dragged wider by their headings' edges and each
-cell focusable, pressable and able to ask for a menu. `palette(props)` finds a command by typing part of its name, `menu_bar(props)` draws a
+over any number of rows, built only where they show. Its columns can be sorted, dragged wider and moved, and its cells, blocks
+or rows selected, copied and edited, or show something of your own. `line_chart(props)` draws lines over an axis, in the colours
+of `theme.series(place)`. `plane(props)` is a surface to move about and zoom, and `scrollbar(props)` a bar for scrolling of your own. `palette(props)` finds a command by typing part of its name, `menu_bar(props)` draws a
 menu bar where the system has none, and `shortcuts(props)` lets people change the keys. Components take what they do as a `Callback<T, M>`, which compares, so
 props still say whether to render again. `Callback::new(Msg::Picked)` is equal to another of the same, as is any closure that
 captures nothing. For one that depends on something, pass it: `Callback::with(row, |row, name| Msg::Rename(*row, name))`.
 A table's `Cells` work the same way, with `Cells::new` and `Cells::of`.
+
+What they are to a test's `by_role` and to a screen reader is mostly what they're called. These may surprise:
+
+| | `Role` |
+| --- | --- |
+| `segmented`, `tabs`, a panel's tab in `dock` | `Tab` |
+| `radio` | `Radio` |
+| `select` | `ComboBox`, and each line of it `MenuItem`, as in a `combo` and a `menu` |
+| A command in the `palette` | `Choice` |
+| `table` | `Grid`, with `ColumnHeader` and `Cell` |
+| `drawer`, `dialog` | `Dialog` |
+| `line_chart` | `Chart` |
+| `plane` | `Canvas` |
 
 Every control can be focused, shows that it is, and answers `Activate`; what opens takes focus in and gives it back;
 a slider takes left and right while focused. `crates/guipui-widgets/tests/widgets.rs` drives a page of them all both

@@ -87,7 +87,7 @@ fn main() -> Result<(), RunError> {
 | --- | --- |
 | `crates/guipui` | Elements, components with local state, layout, retained interaction state, input routing, focus and navigation, scrolling, animation, display list, CPU rasterizer, text (`cosmic-text`), SVG (`resvg`). No Bevy. |
 | `crates/guipui-macros` | `rsx!`, `#[component]`, and `#[derive(Typed)]` for what commands take. |
-| `crates/guipui-widgets` | Themed controls built on `guipui`: button, field, checkbox, switch, slider, tabs, select, combo, menu, popup, dialog, panel, tree, table, command palette, menu bar, shortcut settings, panels to dock, a code editor and an editor for styled text. Each works from a pointer, a keyboard or a controller. |
+| `crates/guipui-widgets` | Themed controls built on `guipui`: button, field, checkbox, switch, slider, tabs, select, combo, menu, popup, dialog, panel, tree, table, line chart, boards and maps that zoom, command palette, menu bar, shortcut settings, panels to dock, a code editor and an editor for styled text. Each works from a pointer, a keyboard or a controller. |
 | `crates/guipui-host` | What both window hosts do the same way: which keys steer focus, how a held direction repeats, the system clipboard, which of the machine's fonts to use. |
 | `crates/guipui-bevy-window` | A window with a guipui interface in it and nothing else: `run(window, root, on_message)`. Feeds it mouse, touch, keyboard and controller, the system clipboard and cursor, and draws only on change. |
 | `crates/guipui-gpu` | What every GPU renderer shares: display lists turned into batches of vertices, and the atlas glyphs and small pictures are packed into. No engine, no graphics API. |

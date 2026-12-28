@@ -108,14 +108,17 @@ impl Canvas {
         self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The same for every copy of this canvas, and for no other.
     pub fn id(&self) -> u64 {
         self.shared.id
     }
 
+    /// Goes up each time it's drawn into.
     pub fn revision(&self) -> u64 {
         self.state().revision
     }
 
+    /// In its own pixels. Nothing for one made by `painted`, which has the size it's shown at.
     pub fn size(&self) -> Size {
         let state = self.state();
         match state.paint {
@@ -124,6 +127,7 @@ impl Canvas {
         }
     }
 
+    /// Draws into it. Build the interface again afterwards for it to show.
     pub fn draw<Drawn>(&self, draw: impl FnOnce(&mut Painter) -> Drawn) -> Drawn {
         let mut state = self.state();
         state.revision += 1;
@@ -131,10 +135,12 @@ impl Canvas {
         draw(&mut painter)
     }
 
+    /// What's in it, or what was last shown of one made by `painted`.
     pub fn picture(&self) -> Arc<Pixmap> {
         self.state().picture.clone()
     }
 
+    /// What to show in this many pixels, painted first if it has changed. For a renderer.
     pub fn shown(&self, width: u32, height: u32, scale: f32) -> Arc<Pixmap> {
         let mut state = self.state();
         let Some(paint) = state.paint.clone() else { return state.picture.clone() };
@@ -156,6 +162,7 @@ impl Canvas {
         format!("{file}:{}", made_at.line())
     }
 
+    /// How many times one made by `painted` has been, for a test.
     pub fn paints(&self) -> u64 {
         self.state().paints
     }
@@ -235,6 +242,7 @@ impl Painter<'_> {
         Size::new(self.pixmap.width as f32 / self.scale, self.pixmap.height as f32 / self.scale)
     }
 
+    /// How many pixels there are to one of the units it's drawn in.
     pub fn scale(&self) -> f32 {
         self.scale
     }
@@ -327,6 +335,7 @@ impl Painter<'_> {
         self.shade(reach, color, |point| segment_distance(point, from, to) - half);
     }
 
+    /// Straight lines from each point to the next, with round ends.
     pub fn path(&mut self, points: &[Point], width: f32, color: Color) {
         if let [only] = points {
             self.circle(*only, width * 0.5, color);
@@ -346,6 +355,7 @@ impl Painter<'_> {
         }
     }
 
+    /// Along the outline, half its width to each side.
     pub fn stroke(&mut self, path: &Path, width: f32, color: Color) {
         let stroke = Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
         if let Some(outline) = path.0.clone().finish().and_then(|path| path.stroke(&stroke, self.scale)) {

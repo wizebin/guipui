@@ -1,5 +1,5 @@
 use guipui::element::{Element, column, input, row, scroll, text};
-use guipui::event::{Event, PointerId, PointerKind};
+use guipui::event::{Event, Key, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
 use guipui::paint::display::DrawCommand;
 use guipui::ui::Ui;
@@ -157,4 +157,63 @@ fn a_host_can_type_through_a_field_of_its_own() {
     assert_eq!(over("oneé", 3, 3, "", 0), [], "only the caret moved");
     assert_eq!(over("oneé", 4, 5, "x", 5), [], "never inside a letter");
     assert_eq!(ui.typing().map(|typing| typing.caret), Some(0));
+}
+
+fn with_menus() -> Ui<&'static str> {
+    let item = |key: &'static str| column().key(key).height(40).on_press(|| "pressed");
+    let page = scroll()
+        .key("page")
+        .child(item("plain").on_context(|_| || "menu"))
+        .child(item("dragged").on_context(|_| || "menu").drag_item("it"))
+        .child(item("without"))
+        .child(column().height(900));
+    Ui::new(Size::new(400.0, 300.0), page)
+}
+
+fn held<M: Clone>(ui: &mut Ui<M>, y: f32) -> Vec<M> {
+    let position = Point::new(20.0, y);
+    ui.handle(Event::PointerDown { pointer: FINGER, position, kind: PointerKind::Touch });
+    (0..30).flat_map(|_| ui.tick(1.0 / 60.0)).collect()
+}
+
+fn lifted<M: Clone>(ui: &mut Ui<M>, y: f32) -> Vec<M> {
+    ui.handle(Event::PointerUp { pointer: FINGER, position: Point::new(20.0, y) }).messages
+}
+
+#[test]
+fn a_finger_held_still_opens_a_menu_in_place_of_a_press() {
+    let mut ui = with_menus();
+    assert_eq!(held(&mut ui, 20.0), ["menu"]);
+    assert!(lifted(&mut ui, 20.0).is_empty());
+    assert_eq!(ui.click(Point::new(20.0, 20.0)).messages, ["pressed"]);
+}
+
+#[test]
+fn what_is_also_dragged_opens_its_menu_as_the_finger_lifts() {
+    let mut ui = with_menus();
+    assert!(held(&mut ui, 60.0).is_empty());
+    assert_eq!(lifted(&mut ui, 60.0), ["menu"]);
+    held(&mut ui, 60.0);
+    ui.handle(Event::PointerMove { pointer: FINGER, position: Point::new(20.0, 90.0), kind: PointerKind::Touch });
+    assert_eq!(ui.dragged_item(), Some("it"));
+    assert!(lifted(&mut ui, 90.0).is_empty());
+}
+
+#[test]
+fn holding_what_has_no_menu_presses_and_a_finger_that_moves_scrolls() {
+    let mut ui = with_menus();
+    assert!(held(&mut ui, 100.0).is_empty());
+    assert_eq!(lifted(&mut ui, 100.0), ["pressed"]);
+    let position = Point::new(20.0, 20.0);
+    ui.handle(Event::PointerDown { pointer: FINGER, position, kind: PointerKind::Touch });
+    ui.handle(Event::PointerMove { pointer: FINGER, position: Point::new(20.0, -10.0), kind: PointerKind::Touch });
+    assert!((0..30).flat_map(|_| ui.tick(1.0 / 60.0)).collect::<Vec<_>>().is_empty());
+    assert_eq!(ui.scroll_offset("page"), 30.0);
+}
+
+#[test]
+fn shift_and_f10_open_the_menu_of_what_has_the_focus() {
+    let mut ui = with_menus();
+    ui.focus_key("plain");
+    assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Function(10)).shift()).messages, ["menu"]);
 }

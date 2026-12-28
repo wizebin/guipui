@@ -40,6 +40,7 @@ pub struct Line {
 }
 
 impl Line {
+    /// `points` go from left to right, and one that's `NaN` high leaves a gap.
     pub fn new(name: impl Into<Arc<str>>, points: impl Into<Points>) -> Line {
         Line { name: name.into(), points: points.into(), color: None }
     }
@@ -83,6 +84,7 @@ pub struct LineChartProps {
     pub along: Function<f64, String>,
     /// Where to say so. At round numbers otherwise, which for times are seldom the ones people would choose.
     pub stops: Option<Arc<[f64]>>,
+    /// With what's written along the bottom.
     pub height: f32,
     /// Without them it's only the lines, to go in a row or a card.
     pub axes: bool,

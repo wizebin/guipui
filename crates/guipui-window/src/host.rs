@@ -629,6 +629,8 @@ impl<M: Clone> Host<M> {
         let free = modifiers.alt && !typing;
         if let Some(named) = named_key(&event.logical_key) {
             self.key(at, named);
+        } else if event.logical_key == WindowKey::Named(NamedKey::ContextMenu) {
+            self.handle(at, Event::Menu);
         } else if self.chord(at, &event, chord || free) || chord {
             // A shortcut nothing took mustn't be typed.
         } else if let Some(text) = event.text.filter(|text| !text.chars().any(char::is_control)) {

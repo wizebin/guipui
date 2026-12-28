@@ -86,35 +86,60 @@ use crate::tray::{OnTray, Tray};
 #[cfg(target_arch = "wasm32")]
 use crate::web::{INTER, prepare};
 
+/// Whether the system shows `Window::menus` itself, which it does on macOS and Windows and nowhere else. What these pages say
+/// it is comes from the system they were made on.
 pub const NATIVE_MENUS: bool = cfg!(any(target_os = "macos", windows));
 
 /// How a window opens. Begin with `..Window::default()`.
 pub struct Window {
+    /// In the title bar, and on the tab of a browser.
     pub title: String,
+    /// The size it opens at, in logical pixels.
     pub width: u32,
     pub height: u32,
+    /// Where pictures given by a path are.
     pub assets: Option<PathBuf>,
     /// The whole interface is written in the first, unless it asks for another by name. `families` then goes unused.
     pub fonts: Vec<Vec<u8>>,
+    /// Uses the computer's fonts for letters that `fonts` don't have.
     pub system_fonts: bool,
+    /// Fonts of the computer's to write the interface in, by name: the first of them that there is.
     pub families: Vec<String>,
+    /// Fits letters to the pixels, which is sharper on a screen that isn't dense.
     pub hinting: bool,
+    /// Draws bars on what scrolls.
     pub scrollbars: bool,
+    /// How the interface behaves.
     pub options: Options,
+    /// How tooltips look, or None for none.
     pub hints: Option<Hints>,
+    /// Before the first frame, while it's resized, and behind everything.
     pub background: Color,
+    /// How many pixels there are to a logical one, in place of what the screen says.
     pub scale: Option<f32>,
+    /// Opens filling the screen.
     pub fullscreen: bool,
+    /// Has the system's title bar and border.
     pub decorated: bool,
+    /// Can be made larger and smaller by the user.
     pub resizable: bool,
+    /// Shows what's behind through a `background` that's partly clear. Needs a GPU.
     pub transparent: bool,
+    /// Stays over other windows.
     pub on_top: bool,
+    /// Off opens it hidden, for `Request::Visible` to show.
     pub visible: bool,
+    /// Off keeps it out of the Dock or the taskbar.
     pub in_dock: bool,
+    /// Where its top left corner goes, in logical pixels of the desktop.
     pub position: Option<Point>,
+    /// The screen to open in the middle of, by its id in `windows.displays()`.
     pub display: Option<u32>,
+    /// Covers the whole of that screen, menu bar and all.
     pub cover: bool,
+    /// Draws on the CPU, which takes less memory and more work.
     pub software: bool,
+    /// For Windows and Linux. A Mac shows the bundle's.
     pub icon: Option<Icon>,
     /// Off hides the interface from screen readers, for an application that describes itself to them.
     pub accessible: bool,
@@ -142,9 +167,11 @@ pub struct Window {
     pub pad_events: fn(PadButton) -> Option<Event>,
     /// How far one notch of a mouse's wheel scrolls, in logical pixels.
     pub wheel_step: f32,
+    /// The menu bar's, where `NATIVE_MENUS` is true.
     pub menus: Vec<Menu>,
     /// The words in the menus a Mac always has.
     pub menu_words: MenuWords,
+    /// An icon beside the clock.
     #[cfg(feature = "tray")]
     pub tray: Option<Tray>,
 }

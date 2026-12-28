@@ -245,8 +245,7 @@ impl<M: Clone> Ui<M> {
             }
         };
         self.remember_focus();
-        let steered = Some(&self.layout.nodes[current]).filter(|node| !node.disabled);
-        if let Some(action) = steered.and_then(|node| self.steer(node, direction)) {
+        if let Some(action) = self.steered(direction) {
             let mut messages = Vec::new();
             self.act(action, &mut messages);
             return Response { messages, consumed: true };

@@ -143,6 +143,7 @@ impl<Own: App> Bench<Own> {
         }
     }
 
+    /// The application, to look at.
     pub fn app(&self) -> Ref<'_, Own> {
         self.app.borrow()
     }
@@ -158,6 +159,7 @@ impl<Own: App> Bench<Own> {
         self.send(messages);
     }
 
+    /// Has it take messages, as from a `Handle`.
     pub fn send(&mut self, messages: impl IntoIterator<Item = Own::Message>) {
         for message in messages {
             (self.parts.on_message)(&mut self.ui, message);

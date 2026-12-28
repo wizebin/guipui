@@ -9,18 +9,25 @@ use guipui::platform::Preferences;
 pub struct Theme {
     pub background: Color,
     pub surface: Color,
+    /// What stands out from a `surface`, such as a button or a heading row.
     pub raised: Color,
+    /// Borders and dividers.
     pub line: Color,
     pub text: Color,
+    /// Words that matter less.
     pub muted: Color,
     pub accent: Color,
+    /// Words on the `accent`.
     pub on_accent: Color,
     pub danger: Color,
     pub focus: Color,
     pub radius: f32,
     pub text_size: f32,
+    /// How tall buttons and fields are.
     pub control: f32,
+    /// How many seconds a control takes to change its look.
     pub ease: f32,
+    /// The most a dialog takes across.
     pub dialog_width: f32,
 }
 

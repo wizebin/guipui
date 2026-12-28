@@ -33,6 +33,7 @@ const MAP_NEEDS: Size = Size::new(480.0, 340.0);
 pub struct View {
     /// Where the plane's own zero is, from the corner of the element.
     pub corner: Point,
+    /// How many times larger things are shown.
     pub zoom: f32,
 }
 
@@ -110,6 +111,7 @@ pub struct PlaneProps<M> {
     pub drags: bool,
     /// Whether a wheel zooms. It moves the plane otherwise, as two fingers on a trackpad always do, and zooms with Control.
     pub wheel_zooms: bool,
+    /// Draws dots on it that move with it, so that it's seen to move where it's empty.
     pub dots: bool,
     /// Shows a small map of it all in a corner, where there's room.
     pub overview: bool,

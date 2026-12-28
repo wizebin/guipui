@@ -82,7 +82,7 @@ fn keys_go_to_cells_that_are_not_made_yet() {
     ui.display_list();
     assert_eq!(ui.focused_key().as_deref(), Some("files-cell-999999-date"));
     assert!(ui.rect("files-cell-999999-date").bottom() <= 200.5);
-    assert!(ui.nav(Direction::Down).messages.is_empty());
+    assert_eq!(ui.nav(Direction::Down).messages, []);
     assert_eq!(ui.press_shortcut(&Shortcut::new(Key::PageUp)).messages, [block((999_991, 2), (999_991, 2))]);
 }
 

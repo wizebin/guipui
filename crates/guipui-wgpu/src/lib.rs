@@ -96,6 +96,21 @@ struct Drawn {
     placed: Option<Placed>,
 }
 
+/// Something being drawn on, with the batches still to go on it.
+struct Sheet<'drawing> {
+    view: &'drawing wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+    puts: Vec<usize>,
+}
+
+impl Sheet<'_> {
+    fn draw(&mut self, encoder: &mut wgpu::CommandEncoder, put: &impl Fn(&mut wgpu::RenderPass<'_>, usize)) {
+        let mut pass = begin(encoder, self.view, self.load);
+        self.puts.drain(..).for_each(|place| put(&mut pass, place));
+        self.load = wgpu::LoadOp::Load;
+    }
+}
+
 /// Textures for layers, kept from one frame to the next.
 #[derive(Default)]
 struct LayerTextures(Vec<wgpu::Texture>);
@@ -461,7 +476,7 @@ impl Renderer {
             let closing;
             match &batch.step {
                 Step::Enter(_) | Step::Open { .. } => within.extend(entered.next()),
-                Step::Leave => drop(within.pop()),
+                Step::Leave => closed = within.pop(),
                 Step::Close(blend) => {
                     closed = within.pop();
                     closing = [Put::Blend(*blend)];
@@ -526,56 +541,62 @@ impl Renderer {
         };
         let apart = matches!(batches.first().map(|batch| &batch.step), Some(Step::Open { whole: true, .. }));
         let clear_apart = if apart && matches!(clear, wgpu::LoadOp::Clear(_)) { clear } else { CLEARED };
-        let mut within: Vec<&Drawn> = Vec::new();
-        let mut entered = layers.iter();
-        {
-            let mut pass = begin(&mut encoder, target, clear);
-            for (place, (batch, range)) in batches.iter().zip(ranges).enumerate() {
-                match &batch.step {
-                    Step::Enter(_) | Step::Open { .. } => {
-                        let Some(layer) = entered.next() else { break };
-                        within.push(layer);
-                        drop(pass);
-                        pass = begin(&mut encoder, &layer.view, if place == 0 { clear_apart } else { CLEARED });
-                        continue;
-                    }
-                    Step::Leave | Step::Close(_) => {
-                        let Some(layer) = within.pop() else { break };
-                        drop(pass);
-                        let outer = within.last().map_or(target, |outer| &outer.view);
-                        pass = begin(&mut encoder, outer, wgpu::LoadOp::Load);
-                        if let Some(placed) = &layer.placed {
-                            placed.draw(&mut pass);
-                            continue;
-                        }
-                    }
-                    Step::Backdrop(_) => {
-                        let (Some(blurring), Some(blur)) = (&blurrings[place], &self.blur) else { continue };
-                        let Some(layer) = within.last() else { continue };
-                        drop(pass);
-                        blur.run(&mut encoder, blurring);
-                        pass = begin(&mut encoder, &layer.view, wgpu::LoadOp::Load);
-                    }
-                    Step::Draw => {}
-                }
-                pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-                pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                let mut put = |put: Option<Put>, group: &wgpu::BindGroup| {
-                    pass.set_pipeline(put.and_then(|put| self.puts.get(&put)).unwrap_or(&self.pipeline));
-                    pass.set_bind_group(0, group, &[]);
-                    pass.draw_indexed(range.clone(), 0, 0..1);
-                };
-                match &batch.step {
-                    Step::Close(blend) => put(Some(Put::Blend(*blend)), &groups[place]),
-                    Step::Backdrop(_) => {
-                        if let Some(white) = &white {
-                            put(Some(Put::Erase), white);
-                            put(Some(Put::Fill), &groups[place]);
-                        }
-                    }
-                    _ => put(None, &groups[place]),
-                }
+        let put = |pass: &mut wgpu::RenderPass<'_>, place: usize| {
+            let step = &batches[place].step;
+            if let (Step::Leave, Some(placed)) = (step, closes[place].and_then(|layer| layer.placed.as_ref())) {
+                placed.draw(pass);
+                return;
             }
+            pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+            pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            let mut put = |put: Option<Put>, group: &wgpu::BindGroup| {
+                pass.set_pipeline(put.and_then(|put| self.puts.get(&put)).unwrap_or(&self.pipeline));
+                pass.set_bind_group(0, group, &[]);
+                pass.draw_indexed(ranges[place].clone(), 0, 0..1);
+            };
+            match step {
+                Step::Close(blend) => put(Some(Put::Blend(*blend)), &groups[place]),
+                Step::Backdrop(_) => {
+                    if let Some(white) = &white {
+                        put(Some(Put::Erase), white);
+                        put(Some(Put::Fill), &groups[place]);
+                    }
+                }
+                _ => put(None, &groups[place]),
+            }
+        };
+        // Leaving a pass and coming back to it costs a GPU all of what it's drawing on, so a layer is drawn whole before
+        // any of what it's put down on.
+        let mut entered = layers.iter();
+        let mut open = vec![Sheet { view: target, load: clear, puts: Vec::new() }];
+        for (place, batch) in batches.iter().enumerate() {
+            match &batch.step {
+                Step::Enter(_) | Step::Open { .. } => {
+                    let Some(layer) = entered.next() else { break };
+                    let load = if place == 0 { clear_apart } else { CLEARED };
+                    open.push(Sheet { view: &layer.view, load, puts: Vec::new() });
+                    continue;
+                }
+                Step::Leave | Step::Close(_) => {
+                    if let Some(mut sheet) = (open.len() > 1).then(|| open.pop()).flatten() {
+                        sheet.draw(&mut encoder, &put);
+                    }
+                }
+                Step::Backdrop(_) => {
+                    let (Some(blurring), Some(blur)) = (&blurrings[place], &self.blur) else { continue };
+                    if let Some(sheet) = open.last_mut() {
+                        sheet.draw(&mut encoder, &put);
+                    }
+                    blur.run(&mut encoder, blurring);
+                }
+                Step::Draw => {}
+            }
+            if let Some(sheet) = open.last_mut() {
+                sheet.puts.push(place);
+            }
+        }
+        for mut sheet in open.into_iter().rev() {
+            sheet.draw(&mut encoder, &put);
         }
         self.queue.submit([encoder.finish()]);
     }

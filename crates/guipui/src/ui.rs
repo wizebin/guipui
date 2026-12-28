@@ -71,16 +71,21 @@ pub const SCROLL_STEP: f32 = 0.4;
 /// How the interface behaves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
+    /// What the pointer is over has the focus, as in a game's menu.
     pub focus_follows_pointer: bool,
+    /// An arrow at the end goes back to the beginning.
     pub nav_wraps: bool,
+    /// Tab and Shift with Tab go to the next and the one before.
     pub tab_moves_focus: bool,
     /// Lets the arrow keys move the focus out of a text field once the caret can go no further, as a game might want.
     /// Otherwise only Up and Down do, and only from a field of one line. A controller always can.
     pub arrows_leave_text: bool,
+    /// An arrow goes on from what's in view if what had the focus was scrolled away, and doesn't scroll back to it.
     pub nav_stays_in_view: bool,
     /// Draws the `focused` look even on what was pressed with a pointer. Otherwise only text fields have it then, and
     /// the rest have it once a key or a controller moves the focus.
     pub always_show_focus: bool,
+    /// Never blinks.
     pub steady_caret: bool,
     /// How long a finger stays before it's holding rather than about to scroll. 0.4 seconds without one.
     pub hold: Option<Duration>,
@@ -185,6 +190,17 @@ struct Press {
     idle: f32,
     began: f64,
     exploring: bool,
+    asking: Asking,
+}
+
+/// Whether a finger that's staying where it went down opens a menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// It may yet.
+    Waits,
+    /// It moved, or there's no menu to open.
+    Not,
+    Opened,
 }
 
 /// What hears a swipe, and which of the ways it listens for that is.
@@ -687,7 +703,9 @@ impl<M: Clone> Ui<M> {
             let told = std::mem::replace(&mut self.told_hover, hover);
             self.tell(told, hover, |handlers| handlers.hover.as_ref(), messages);
         }
-        if focus != self.told_focus {
+        // One that a handler has asked to go elsewhere is only passing.
+        let passing = self.asked.iter().any(|wish| matches!(wish, Wish::Focus(_)));
+        if focus != self.told_focus && !passing {
             let told = std::mem::replace(&mut self.told_focus, focus);
             self.tell(told, focus, |handlers| handlers.focus.as_ref(), messages);
         }
@@ -860,6 +878,7 @@ impl<M: Clone> Ui<M> {
             }
         }
         self.hold_text();
+        let mut messages = self.hold_for_menu();
         let dragged: Vec<Track> = self.presses.iter().filter_map(|press| press.dragging).collect();
         let moving: Vec<(Track, f32)> = self
             .scrolls
@@ -875,7 +894,7 @@ impl<M: Clone> Ui<M> {
             state.velocity = if stopped { 0.0 } else { decayed };
         }
         self.ease_paints();
-        let mut messages = self.timed_messages();
+        messages.extend(self.timed_messages());
         self.pull_held(seconds, &mut messages);
         self.pull_lifted(seconds, &mut messages);
         self.tell_rested(&mut messages);

@@ -44,10 +44,12 @@ impl Column {
         Column { key: title.clone(), title, width, numeric: false }
     }
 
+    /// Lines it up on the right, with digits all as wide as each other.
     pub fn numeric(self) -> Column {
         Column { numeric: true, ..self }
     }
 
+    /// What it's known by, as columns move or two have one title. It's the title otherwise.
     pub fn key(self, key: impl Into<Arc<str>>) -> Column {
         Column { key: key.into(), ..self }
     }
@@ -72,6 +74,7 @@ impl Cells {
         Cells(Function::with(source, move |source: &Source, (row, column)| value(source, row, column)))
     }
 
+    /// What a cell says.
     pub fn at(&self, row: usize, column: usize) -> String {
         self.0.call((row, column))
     }
@@ -144,6 +147,7 @@ pub struct TableProps<M> {
     pub columns: Vec<Column>,
     /// How many there are.
     pub rows: usize,
+    /// What each says.
     pub cells: Cells,
     pub row_height: f32,
     /// How many of the first columns stay put as the rest scroll sideways.
@@ -159,6 +163,7 @@ pub struct TableProps<M> {
     pub selects: Selects,
     /// What's selected, if the application says so, and otherwise the table remembers it.
     pub selected: Option<Option<Selection>>,
+    /// What's selected, each time that changes.
     pub on_select: Callback<Selection, M>,
     /// A cell that's pressed, or chosen with Enter.
     pub on_pick: Callback<(usize, usize), M>,
@@ -510,9 +515,11 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             })
             .on_press(props.on_pick.call(at))
             .on_double_press(props.on_open.call(at))
-            .on_context(move |point| {
-                let outside = (!asked.covers(place, across)).then(|| asked.select(Selection::cell(place, across)));
-                (outside, asked.props.on_menu.call((point, place, across)))
+            .when(hears(&props.on_menu), |cell| {
+                cell.on_context(move |point| {
+                    let outside = (!asked.covers(place, across)).then(|| asked.select(Selection::cell(place, across)));
+                    (outside, asked.props.on_menu.call((point, place, across)))
+                })
             })
     }
 

@@ -11,7 +11,8 @@ use guipui::text::plugin::Plugin;
 use crate::language::Language;
 use crate::theme::{Theme, theme};
 
-/// The usual font for code on each system. A browser has none, so give `Window::fonts` one by this name.
+/// The usual font for code on each system: Menlo on macOS, Consolas on Windows, JetBrains Mono in a browser and DejaVu Sans
+/// Mono elsewhere. A browser has none, so give `Window::fonts` one by that name.
 pub const MONOSPACE: &str = if cfg!(target_os = "macos") {
     "Menlo"
 } else if cfg!(target_os = "windows") {

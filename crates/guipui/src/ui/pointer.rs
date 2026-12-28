@@ -12,7 +12,7 @@ use crate::id::NodeId;
 use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
 use crate::ui::layout::{Content, Node, ScrollInfo};
-use crate::ui::{DRAG_SLOP, Press, STALE_PRESS_SECONDS, Swiping, Track, Ui};
+use crate::ui::{Asking, DRAG_SLOP, Press, STALE_PRESS_SECONDS, Swiping, Track, Ui};
 
 const CARRY_SLOP: f32 = 4.0;
 const USUAL_RATE: f32 = 60.0;
@@ -305,10 +305,12 @@ impl<M: Clone> Ui<M> {
             .chain(under)
             .into_iter()
             .filter_map(|id| self.layout.get(id).filter(|node| !node.disabled))
-            .find_map(|node| node.handlers.as_ref()?.context.clone());
+            .filter_map(|node| node.handlers.as_ref()?.context.clone())
+            .map(|open| open(position))
+            .find(|action| !matches!(action, Action::Nothing));
         let Some(open) = open else { return Response::ignored() };
         let mut messages = Vec::new();
-        self.act(open(position), &mut messages);
+        self.act(open, &mut messages);
         Response { messages, consumed: true }
     }
 
@@ -389,6 +391,7 @@ impl<M: Clone> Ui<M> {
             idle: 0.0,
             began: self.now,
             exploring: false,
+            asking: if mouse { Asking::Not } else { Asking::Waits },
         };
         if let Some(index) = target.filter(|_| mouse && !captured && !selecting && thumb.is_none()) {
             press.celled = self.press_cells(index, &press, &mut messages);
@@ -482,6 +485,9 @@ impl<M: Clone> Ui<M> {
             self.drag_cells(press_index, position, &mut messages);
             return Response { messages, consumed: true };
         }
+        if press.asking == Asking::Opened {
+            return Response::consumed();
+        }
         if press.captured {
             let action = self.pointer_event(target, press.pointing(PointerPhase::Move, position));
             self.presses[press_index].last = position;
@@ -498,6 +504,8 @@ impl<M: Clone> Ui<M> {
         if travelled.length() < DRAG_SLOP {
             return Response::consumed();
         }
+        self.presses[press_index].asking = Asking::Not;
+        let press = &self.presses[press_index];
         let explores = !press.kind.is_precise() && self.explorable(target);
         if !explores && let Some(swiping) = self.swiper(target, press, travelled) {
             self.hover = None;
@@ -609,6 +617,9 @@ impl<M: Clone> Ui<M> {
             return response;
         }
         let press = self.presses.remove(press_index);
+        if press.asking == Asking::Opened {
+            return Response::consumed();
+        }
         if let Some(region) = press.dragging {
             self.scrolls.entry(region).or_default().velocity = press.velocity;
             return Response::consumed();
@@ -619,6 +630,12 @@ impl<M: Clone> Ui<M> {
         }
         if press.exploring {
             return Response::consumed();
+        }
+        if self.holds_for_menu(&press) {
+            let opened = self.open_context(press.target, press.start);
+            if opened.consumed {
+                return opened;
+            }
         }
         let mut messages = Vec::new();
         self.release_cells(&press, &mut messages);

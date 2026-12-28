@@ -53,6 +53,7 @@ pub trait TextMeasure: Send + Sync {
 pub struct FixedMeasure;
 
 pub const FIXED_ADVANCE: f32 = 0.5;
+/// From one line to the next as `FixedMeasure` has it, which only tests use. With fonts it's `text::fonts::LINE_SPACING`.
 pub const LINE_HEIGHT: f32 = 1.25;
 
 /// What ends a line: these, alone or as a carriage return and line feed together.

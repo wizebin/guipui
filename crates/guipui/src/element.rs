@@ -1015,7 +1015,8 @@ impl<M> Element<M> {
         self
     }
 
-    /// Returning something to do keeps focus where it is.
+    /// An arrow or a controller's, while this or something in it has the focus. The nearest is asked first, and one that gives
+    /// `None` leaves it to the next. With nothing from any, the focus moves.
     pub fn on_nav<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         nav: impl Fn(Direction) -> Option<Done> + Send + Sync + 'static,
@@ -1619,7 +1620,9 @@ impl<M> Element<M> {
         self
     }
 
-    /// A right click, or a keyboard's or controller's menu button, with where the menu goes.
+    /// A right click, a finger held still, or a keyboard's or controller's menu button, with where the menu goes. Shift and
+    /// F10 is a keyboard's too, unless something has it. A finger opens one as it lifts where it could also be dragging, and
+    /// not at all where `on_pointer` follows it.
     pub fn on_context<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         open: impl Fn(Point) -> Done + Send + Sync + 'static,

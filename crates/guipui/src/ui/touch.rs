@@ -6,7 +6,7 @@ use crate::paint::{Border, Color, Corners, Sides};
 use crate::style::TextAlign;
 use crate::ui::edit::{Marked, word_round};
 use crate::ui::layout::Content;
-use crate::ui::{Press, Ui};
+use crate::ui::{Asking, Press, Ui};
 
 const KNOB: f32 = 11.0;
 const REACH: f32 = 22.0;
@@ -117,6 +117,29 @@ impl<M: Clone> Ui<M> {
                 self.undrawn = true;
             }
         }
+    }
+
+    /// Whether this is a finger that has stayed where it went down, on something with no other use for that.
+    pub(super) fn holds_for_menu(&self, press: &Press) -> bool {
+        press.asking == Asking::Waits
+            && !(press.selecting || press.exploring || press.captured)
+            && press.dragging.is_none()
+            && press.swiping.is_none()
+            && press.thumb.is_none()
+            && self.now - press.began >= self.hold_seconds()
+    }
+
+    /// What can be dragged by resting on it first waits for the finger to lift.
+    pub(super) fn hold_for_menu(&mut self) -> Vec<M> {
+        let ripe = |press: &Press| {
+            let index = press.target.and_then(|id| self.layout.index.get(&id).copied());
+            self.holds_for_menu(press) && index.is_some_and(|index| self.lifts(index).is_none())
+        };
+        let Some(place) = self.presses.iter().position(ripe) else { return Vec::new() };
+        let (target, start) = (self.presses[place].target, self.presses[place].start);
+        let opened = self.open_context(target, start);
+        self.presses[place].asking = if opened.consumed { Asking::Opened } else { Asking::Not };
+        opened.messages
     }
 
     pub(super) fn hold_text(&mut self) {

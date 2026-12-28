@@ -221,6 +221,8 @@ impl PointerInput<'_, '_> {
                     let chord = self.modifiers.control || self.modifiers.meta;
                     if let Some(named) = named_key(&key.logical_key) {
                         events.push(Event::Key(named));
+                    } else if key.logical_key == KeyboardKey::ContextMenu {
+                        events.push(Event::Menu);
                     } else if chord && key.logical_key == KeyboardKey::Space {
                         events.push(Event::Key(Key::Space));
                     } else if chord && let KeyboardKey::Character(typed) = &key.logical_key {
