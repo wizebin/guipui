@@ -711,9 +711,10 @@ impl<M: Clone> Ui<M> {
         Some(self.sites(index, content).into_iter().map(work).collect())
     }
 
+    /// What each cursor of a field has selected, from the top down, or the text that's selected outside one.
     pub fn selections(&mut self) -> Vec<String> {
         self.refresh();
-        let Some((index, content)) = self.focused_input() else { return Vec::new() };
+        let Some((index, content)) = self.focused_input() else { return self.marked_text().into_iter().collect() };
         let sites = self.sites(index, &content);
         let text = |(site, _, span): (usize, usize, Span)| sites[site].1.text.text[span.start()..span.end()].to_owned();
         self.in_order(&sites).into_iter().map(text).collect()

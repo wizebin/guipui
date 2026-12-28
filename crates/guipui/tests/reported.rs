@@ -1,8 +1,9 @@
 use guipui::command::Command;
 use guipui::element::{Element, column, input, list, row, scroll, stack, text, wrap};
-use guipui::event::{Direction, Key};
+use guipui::event::{Direction, Event, Key, PointerEvent, ScrollEvent, Shortcut};
 use guipui::geometry::{Point, Rect, Size};
-use guipui::style::Length;
+use guipui::paint::display::Scrollbars;
+use guipui::style::{Float, Length};
 use guipui::ui::Ui;
 
 const SENTENCE: &str = "a sentence that is long enough to need three lines or so in a row that is this narrow";
@@ -113,4 +114,131 @@ fn a_scrolled_page_still_goes_from_its_text() {
     let mut ui = shown(page);
     ui.scroll_by(Point::new(5.0, 5.0), 30.0);
     assert_eq!(ui.scroll_offset("page"), 30.0);
+}
+
+/// Clear, empty and over everything, as notices are while there are none.
+fn cover() -> Element<&'static str> {
+    column().key("cover").float(Float::screen())
+}
+
+#[test]
+fn an_empty_cover_takes_no_presses_from_what_is_under_it() {
+    let at = Point::new(50.0, 50.0);
+    let context = || stack().fill().child(stack().fill().on_context(|_| "menu"));
+    assert_eq!(shown(context().child(cover())).handle(Event::Secondary { position: at }).messages, ["menu"]);
+    let popup = || {
+        column()
+            .key("popup")
+            .size(200, 100)
+            .on_dismiss("closed")
+            .child(column().key("yes").size(60, 30).on_press("yes"))
+    };
+    let mut ui = shown(stack().fill().child(popup()).child(cover()));
+    assert_eq!(ui.click_key("yes").messages, ["yes"]);
+    assert_eq!(ui.click(Point::new(150.0, 80.0)).messages, [""; 0], "a clear part of it is still in it");
+    assert_eq!(ui.click(Point::new(250.0, 150.0)).messages, ["closed"]);
+}
+
+#[test]
+fn an_empty_cover_leaves_the_scrollbar_to_be_dragged() {
+    let rows = list(100, 20, |place| text(format!("{place}"))).key("rows").fill();
+    let mut ui = shown(stack().fill().child(rows).child(cover()));
+    ui.set_scrollbars(Some(Scrollbars::default()));
+    ui.drag_mouse(Point::new(297.0, 5.0), Point::new(297.0, 100.0), 4);
+    assert!(ui.scroll_offset("rows") > 500.0, "{}", ui.scroll_offset("rows"));
+}
+
+#[test]
+fn what_is_asked_for_in_an_update_is_done_to_what_it_leads_to() {
+    let field = |value: &str| input(value).key("field").width(100);
+    let rows = |count: usize| list(count, 20, |place| text(format!("{place}"))).key("rows").fill();
+    let mut ui: Ui<()> = shown(column().fill().child(rows(20)));
+    assert!(!ui.focus_key("field"));
+    ui.set_root(column().fill().child(field("")).child(rows(20)));
+    assert_eq!(ui.focused_key().as_deref(), Some("field"));
+
+    ui.select("field", 0..3);
+    ui.set_root(column().fill().child(field("words")).child(rows(20)));
+    assert_eq!(ui.selection().as_deref(), Some("wor"));
+
+    assert!(!ui.scroll_to_row("rows", 500));
+    ui.set_root(rows(1000));
+    assert!(ui.visible_texts().iter().any(|words| words == "500"));
+    ui.scroll_to("rows", 15000.0);
+    ui.set_root(rows(1001));
+    assert_eq!(ui.scroll_offset("rows"), 15000.0);
+    ui.scroll_to_end("rows");
+    ui.set_root(rows(1100));
+    assert!(ui.visible_texts().iter().any(|words| words == "1099"));
+}
+
+#[test]
+fn what_was_asked_for_is_not_done_again_later() {
+    let rows = |count: usize| list(count, 20, |place| text(format!("{place}"))).key("rows").fill();
+    let mut ui: Ui<()> = shown(rows(100));
+    ui.scroll_to("rows", 400.0);
+    ui.scroll_by(Point::new(50.0, 50.0), 100.0);
+    ui.set_root(rows(101));
+    assert_eq!(ui.scroll_offset("rows"), 500.0);
+    ui.scroll_to("rows", 0.0);
+    ui.display_list();
+    ui.set_root(rows(102));
+    assert_eq!(ui.scroll_offset("rows"), 0.0);
+}
+
+#[test]
+fn a_scroll_that_is_not_wanted_goes_on_to_scroll() {
+    let sideways = |event: &ScrollEvent| (event.delta.x != 0.0).then_some("sideways");
+    let rows = || list(100, 20, |place| text(format!("{place}"))).key("rows").fill();
+    let wheel =
+        |across: f32, down: f32| Event::Scroll { position: Point::new(50.0, 50.0), delta: Point::new(across, down) };
+    for mut ui in [shown(rows().on_scroll(sideways)), shown(column().fill().on_scroll(sideways).child(rows()))] {
+        assert_eq!(ui.handle(wheel(0.0, 40.0)).messages, [""; 0]);
+        assert_eq!(ui.scroll_offset("rows"), 40.0);
+        assert_eq!(ui.handle(wheel(40.0, 0.0)).messages, ["sideways"]);
+    }
+    let mut ui = shown(column().fill().on_scroll(|_| "around").child(rows()));
+    assert_eq!(ui.handle(wheel(0.0, -40.0)).messages, [""; 0], "at its end it still has the wheel");
+}
+
+#[test]
+fn what_a_list_is_in_hears_a_mouse_on_its_rows() {
+    let rows = list(100, 20, |place| text(format!("{place}"))).key("rows").fill();
+    let mut ui = shown(column().fill().on_pointer(|event: &PointerEvent| event.clicks).child(rows));
+    assert_eq!(ui.click(Point::new(50.0, 50.0)).messages, [1, 1]);
+}
+
+#[test]
+fn files_over_are_told_of_where_nothing_takes_them() {
+    let over = |position| Event::FilesOver { position };
+    let mut ui = shown(stack().fill().on_files_over(|over| over).child(column().fill()));
+    let response = ui.handle(over(Some(Point::new(50.0, 50.0))));
+    assert_eq!((response.messages, response.consumed), (vec![true], false));
+    assert_eq!(ui.handle(Event::FilesLeft).messages, [false]);
+    assert_eq!(ui.handle(over(None)).messages, [true]);
+}
+
+#[test]
+fn commands_on_what_floats_around_a_dialog_are_the_dialogs() {
+    let undo = |message: &'static str, name: &'static str| {
+        Command::simple(name, "Undoes.", message).shortcut(Shortcut::main(Key::Character('z')))
+    };
+    let window = column().size(100, 80).focus_scope().child(column().key("yes").size(50, 20).on_press("yes"));
+    let dialog = scroll().float(Float::screen()).child(column().child(window)).command(undo("dialog", "undo_here"));
+    let mut ui = shown(stack().fill().command(undo("page", "undo")).child(dialog));
+    let able = |ui: &mut Ui<&'static str>, name: &str| {
+        ui.commands().iter().any(|info| &*info.name == name && info.unavailable.is_none())
+    };
+    assert!(able(&mut ui, "undo_here"));
+    assert!(!able(&mut ui, "undo"), "the page is behind it");
+    assert_eq!(ui.press_shortcut(&Shortcut::main(Key::Character('z'))).messages, ["dialog"]);
+}
+
+#[test]
+fn what_is_selected_outside_a_field_is_the_selection() {
+    let mut ui: Ui<()> = shown(column().fill().child(text("Leave it by the door").selectable()));
+    ui.drag_mouse(Point::new(1.0, 8.0), Point::new(60.0, 8.0), 5);
+    assert!(ui.marked_text().is_some_and(|words| !words.is_empty()));
+    assert_eq!(ui.selection(), ui.marked_text());
+    assert_eq!(ui.selections().first().cloned(), ui.marked_text());
 }

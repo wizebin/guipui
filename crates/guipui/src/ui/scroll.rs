@@ -1,10 +1,12 @@
 use std::iter::successors;
 
+use crate::component::Action;
 use crate::event::{Direction, Response, ScrollEvent};
 use crate::geometry::{Axis, Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{Bar, Scrollbars, pose_of, scrollbar};
-use crate::ui::layout::{Content, Node, ScrollInfo};
+use crate::ui::layout::{Node, ScrollInfo};
+use crate::ui::wishes::Wish;
 use crate::ui::{BAR_GROWTH, FOCUS_MARGIN, SCROLL_STEP, Track, Ui};
 
 /// The most of a turn of the wheel that counts when zooming, in pixels. A trackpad gives a few of them at a time.
@@ -29,7 +31,7 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn thumb_at(&self, position: Point) -> Option<(Track, f32)> {
         let style = self.scrollbars?;
-        let top = self.hit(position, |_| true)?;
+        let top = self.hit(position, Node::is_there)?;
         self.scroll_chain(top).into_iter().find_map(|(region, info)| {
             if self.layout.nodes[region].bare {
                 return None;
@@ -156,17 +158,8 @@ impl<M: Clone> Ui<M> {
         if leftover.abs() < 1e-3 { 0.0 } else { leftover }
     }
 
-    /// What turning the wheel there is for. What's clear and does nothing is looked through, as a press does.
-    fn scrolls_under(&self, position: Point) -> Option<usize> {
-        self.hit(position, |node| {
-            let paint = &node.paint;
-            let seen = paint.background.is_some_and(|color| color.alpha > 0.0) || paint.gradient.is_some();
-            seen || node.claims_pointer() || !matches!(node.content, Content::None)
-        })
-    }
-
     pub(super) fn scroll_at(&mut self, position: Point, delta: Point) -> Response<M> {
-        let Some(index) = self.scrolls_under(position) else { return Response::ignored() };
+        let Some(index) = self.hit(position, Node::is_there) else { return Response::ignored() };
         if self.modifiers.control && delta.y != 0.0 {
             let hears = |node: &Node<M>| {
                 node.handlers.as_ref().is_some_and(|handlers| handlers.pinch.is_some() || handlers.scroll.is_some())
@@ -176,29 +169,44 @@ impl<M: Clone> Ui<M> {
                 return self.pinch_at(position, (-delta.y.clamp(-NOTCH, NOTCH) * GROWS).exp());
             }
         }
-        let takes =
-            |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.scroll.is_some());
-        let nearest = self.nearest(index, |node| takes(node) || node.tracks().next().is_some());
-        if let Some(taker) = nearest.filter(|nearest| takes(&self.layout.nodes[*nearest])) {
-            let node = &self.layout.nodes[taker];
-            let within = self.local_point(taker, position).unwrap_or(position);
-            let local = Point::new(within.x - node.rect.x, within.y - node.rect.y);
-            let event = ScrollEvent { delta, local, size: node.rect.size(), modifiers: self.modifiers };
-            let action = node.handlers.as_ref().and_then(|handlers| Some(handlers.scroll.as_ref()?(&event)));
-            let mut messages = Vec::new();
-            if let Some(action) = action {
+        let around = self.chain(Some(self.layout.nodes[index].id));
+        let mut messages = Vec::new();
+        let (mut left, mut heard, mut scrolls) = (delta, delta, false);
+        for id in around {
+            if heard != Point::ZERO
+                && let Some(action) = self.scrolled_on(id, position, heard)
+                && !matches!(action, Action::Nothing)
+            {
                 self.act(action, &mut messages);
+                return Response { messages, consumed: true };
             }
-            return Response { messages, consumed: true };
+            let tracks: Vec<ScrollInfo> = self.layout.get(id).map(|node| node.tracks().collect()).unwrap_or_default();
+            for info in tracks {
+                scrolls = true;
+                let along = self.scroll_region((id, info.axis), info.axis.of(left));
+                // At its end it still has the wheel, or what's around it would jump as the end is reached.
+                let has = info.max_offset() > 0.5;
+                match info.axis {
+                    Axis::Horizontal => (left.x, heard.x) = (along, if has { 0.0 } else { heard.x }),
+                    Axis::Vertical => (left.y, heard.y) = (along, if has { 0.0 } else { heard.y }),
+                }
+            }
         }
-        let chain = self.scroll_chain(index);
-        self.scroll_along(&chain, delta);
         let blocked = self.hit(position, Node::claims_pointer).is_some();
-        Response { messages: Vec::new(), consumed: !chain.is_empty() || blocked }
+        Response { messages, consumed: scrolls || blocked }
+    }
+
+    fn scrolled_on(&self, id: NodeId, position: Point, delta: Point) -> Option<Action<M>> {
+        let index = self.layout.index.get(&id).copied()?;
+        let node = &self.layout.nodes[index];
+        let scroll = node.handlers.as_ref().filter(|_| !node.disabled)?.scroll.as_ref()?;
+        let within = self.local_point(index, position).unwrap_or(position);
+        let local = Point::new(within.x - node.rect.x, within.y - node.rect.y);
+        Some(scroll(&ScrollEvent { delta, local, size: node.rect.size(), modifiers: self.modifiers }))
     }
 
     pub(super) fn fling(&mut self, position: Point, velocity: Point) -> Response<M> {
-        let Some(index) = self.scrolls_under(position) else { return Response::ignored() };
+        let Some(index) = self.hit(position, Node::is_there) else { return Response::ignored() };
         let chain = self.scroll_chain(index);
         let along = chain.iter().find(|(_, info)| info.axis.of(velocity) != 0.0);
         if let Some((region, info)) = along {
@@ -265,8 +273,12 @@ impl<M: Clone> Ui<M> {
     }
 
     /// Brings a row of the list or grid with this key into view, though it only has the rows near what's showing. It
-    /// moves no further than it has to. False if there's no such row.
+    /// moves no further than it has to. False if there's no such row yet, and then the next interface is asked for it.
     pub fn scroll_to_row(&mut self, key: &str, row: usize) -> bool {
+        self.wish(Wish::Row(key.to_owned(), row))
+    }
+
+    pub(super) fn scroll_to_row_now(&mut self, key: &str, row: usize) -> bool {
         self.refresh();
         // How tall the rows on the way are may only be known once they're there.
         for _ in 0..16 {
@@ -292,8 +304,13 @@ impl<M: Clone> Ui<M> {
         true
     }
 
-    /// Scrolls the region with this key to so far from its start. False if nothing with the key scrolls.
+    /// Scrolls the region with this key to so far from its start. It holds for the next interface too, so `update` can ask for
+    /// a place that's only about to be there. False if nothing with the key scrolls yet.
     pub fn scroll_to(&mut self, key: &str, offset: f32) -> bool {
+        self.wish(Wish::Offset(key.to_owned(), offset))
+    }
+
+    pub(super) fn scroll_to_now(&mut self, key: &str, offset: f32) -> bool {
         self.refresh();
         let Some((id, info)) = self.layout.find(key).and_then(|node| Some((node.id, node.scroll?))) else {
             return false;
@@ -304,16 +321,16 @@ impl<M: Clone> Ui<M> {
     }
 
     /// Scrolls the region with this key to its end, as for a log or a chat, even where what's there hasn't been built.
-    /// False if nothing with the key scrolls.
+    /// It's the end of what `update` leads to. False if nothing with the key scrolls yet.
     pub fn scroll_to_end(&mut self, key: &str) -> bool {
-        self.scroll_all(key, 1.0)
+        self.wish(Wish::End(key.to_owned()))
     }
 
     pub fn scroll_to_start(&mut self, key: &str) -> bool {
-        self.scroll_all(key, -1.0)
+        self.wish(Wish::Start(key.to_owned()))
     }
 
-    fn scroll_all(&mut self, key: &str, way: f32) -> bool {
+    pub(super) fn scroll_all(&mut self, key: &str, way: f32) -> bool {
         // What's built on the way can turn out longer than it was thought to be.
         for _ in 0..16 {
             self.refresh();

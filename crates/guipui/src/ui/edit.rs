@@ -27,6 +27,7 @@ use crate::ui::cursors::{Part, Span, Work, joined};
 use crate::ui::group::Together;
 use crate::ui::layout::Content;
 use crate::ui::tree::CARET_ROOM;
+use crate::ui::wishes::Wish;
 
 const CLICK_DISTANCE: f32 = 4.0;
 
@@ -1044,8 +1045,12 @@ impl<M: Clone> Ui<M> {
     }
 
     /// Selects a part of a field, by the bytes of its text, and focuses it. In text that's only for reading it's marked.
-    /// To select in a value that's only now being set, call this once the interface has it.
+    /// `update` can select in a value that it's only now setting. False if there's nothing with the key yet.
     pub fn select(&mut self, key: &str, part: Range<usize>) -> bool {
+        self.wish(Wish::Select(key.to_owned(), part))
+    }
+
+    pub(super) fn select_now(&mut self, key: &str, part: Range<usize>) -> bool {
         self.refresh();
         let Some(node) = self.layout.find(key).filter(|node| !node.disabled) else { return false };
         let id = node.id;
@@ -1240,6 +1245,7 @@ impl<M: Clone> Ui<M> {
         spans.iter().flat_map(|span| view.spans(span.start(), span.end())).collect()
     }
 
+    /// What's selected outside a field, in text that's `selectable`.
     pub fn marked_text(&mut self) -> Option<String> {
         self.refresh();
         if self.is_together() {
@@ -1305,7 +1311,7 @@ impl<M: Clone> Ui<M> {
     /// The text that's selected, in a field or out of one.
     pub fn selection(&mut self) -> Option<String> {
         self.refresh();
-        let (index, content) = self.focused_input()?;
+        let Some((index, content)) = self.focused_input() else { return self.marked_text() };
         let (caret, anchor) = self.ends(self.layout.nodes[index].id, &content.text.text);
         Some(content.text.text[caret.min(anchor)..caret.max(anchor)].to_owned())
     }

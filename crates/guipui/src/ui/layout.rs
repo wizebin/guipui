@@ -223,6 +223,18 @@ impl<M> Node<M> {
             || self.scroll.is_some()
     }
 
+    /// Whether there's anything of it to point at. What's clear and does nothing is looked through.
+    pub(crate) fn is_there(&self) -> bool {
+        let seen = self.paint.background.is_some_and(|color| color.alpha > 0.0) || self.paint.gradient.is_some();
+        seen || self.claims_pointer() || !matches!(self.content, Content::None)
+    }
+
+    /// Whether it's only in the way of a pointer so that a wheel or a finger can scroll it.
+    pub(crate) fn only_scrolls(&self) -> bool {
+        let quiet = self.handlers.is_none() && !self.focusable && !self.blocks_pointer;
+        quiet && !self.selectable && !self.selection_group && self.scroll.is_some()
+    }
+
     /// Whether pressing it does something of its own.
     pub(crate) fn takes_press(&self) -> bool {
         let heard = self.handlers.as_ref().is_some_and(|handlers| {

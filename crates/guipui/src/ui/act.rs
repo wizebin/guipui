@@ -69,7 +69,7 @@ impl<M: Clone> Ui<M> {
     /// Every command on offer now, from what's on screen.
     pub fn commands(&mut self) -> Vec<CommandInfo> {
         self.refresh();
-        self.commands_over(self.scope())
+        self.commands_over(self.answering())
     }
 
     /// As they are to what's outside the window, such as the menu of a tray, which a dialog open in it doesn't keep back.
@@ -275,7 +275,7 @@ impl<M: Clone> Ui<M> {
             }
             current = node.parent;
         }
-        match self.scope() {
+        match self.answering() {
             Some(scope) if !self.layout.is_within(index, scope) => Err(Refusal::Blocked),
             _ => Ok(()),
         }

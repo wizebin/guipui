@@ -23,6 +23,7 @@ mod scroll;
 mod text_menu;
 mod touch;
 mod tree;
+mod wishes;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,6 +51,7 @@ use crate::ui::pinch::Pinching;
 use crate::ui::profile_panel::Panel;
 use crate::ui::text_menu::Opened;
 use crate::ui::tree::{Pass, Tree};
+use crate::ui::wishes::Wish;
 
 pub const DRAG_SLOP: f32 = 12.0;
 /// A finger held still this long is pointing, whichever way it moves next.
@@ -277,6 +279,7 @@ pub struct Ui<M> {
     edit_step: u64,
     fades: HashMap<NodeId, Fade>,
     scopes: Vec<(NodeId, Option<NodeId>)>,
+    wishes: Vec<Wish>,
     autofocused: Vec<NodeId>,
     /// What took the focus as something opened, and may have to be scrolled to.
     unseen: Option<NodeId>,
@@ -353,6 +356,7 @@ impl<M: Clone> Ui<M> {
             edit_step: 0,
             fades: HashMap::new(),
             scopes: Vec::new(),
+            wishes: Vec::new(),
             autofocused: Vec::new(),
             unseen: None,
             clashes: Vec::new(),
@@ -404,6 +408,9 @@ impl<M: Clone> Ui<M> {
     pub fn set_root(&mut self, root: Element<M>) {
         self.root = root;
         self.rebuild = true;
+        for wish in std::mem::take(&mut self.wishes) {
+            self.grant(&wish);
+        }
     }
 
     /// In logical pixels.
@@ -697,6 +704,7 @@ impl<M: Clone> Ui<M> {
     /// Gives it something that happened, and returns the messages that raised.
     pub fn handle(&mut self, mut event: Event) -> Response<M> {
         let _timing = profile::time_named(Phase::Event, || event.name().into());
+        self.wishes.clear();
         self.refresh();
         if !event.is_finite() {
             return Response::ignored();
@@ -756,10 +764,7 @@ impl<M: Clone> Ui<M> {
             Event::Scroll { position, delta } => self.scroll_at(position, delta),
             Event::Pinch { position, by } => self.pinch_at(position, by),
             Event::Fling { position, velocity } => self.fling(position, velocity),
-            Event::FilesOver { position } => {
-                let taker = self.file_taker(position);
-                self.files_moved(taker.map(|index| self.layout.nodes[index].id))
-            }
+            Event::FilesOver { position } => self.files_at(position),
             Event::FilesLeft => self.files_moved(None),
             Event::FilesDropped { position, files } => self.files_dropped(position, &files),
             Event::Nav(direction) => self.navigate(direction),
@@ -800,6 +805,7 @@ impl<M: Clone> Ui<M> {
             return Vec::new();
         }
         let _timing = profile::time(Phase::Event, "tick");
+        self.wishes.clear();
         self.note_moving();
         self.now += seconds as f64;
         let mut tasks = self.tree.components.states.advance(self.now);

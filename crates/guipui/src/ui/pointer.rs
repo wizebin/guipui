@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::iter::successors;
+
 use crate::component::Action;
 use crate::element::{Handlers, Toggled};
 use crate::event::{
@@ -10,7 +13,6 @@ use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
 use crate::ui::layout::{Content, Node, ScrollInfo};
 use crate::ui::{DRAG_SLOP, Press, STALE_PRESS_SECONDS, Swiping, Track, Ui};
-use std::iter::successors;
 
 const CARRY_SLOP: f32 = 4.0;
 const USUAL_RATE: f32 = 60.0;
@@ -162,9 +164,21 @@ impl<M: Clone> Ui<M> {
         under.map(|index| self.track_pointer(index, pointer, kind, position)).unwrap_or_default()
     }
 
-    pub(super) fn file_taker(&self, position: Option<Point>) -> Option<usize> {
-        let takes =
-            |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.drop.is_some());
+    fn file_taker(&self, position: Option<Point>) -> Option<usize> {
+        self.file_place(position, |handlers| handlers.drop.is_some())
+    }
+
+    pub(super) fn files_at(&mut self, position: Option<Point>) -> Response<M> {
+        let taker = self.file_taker(position);
+        let near = self.file_place(position, |handlers| handlers.drop.is_some() || handlers.files_over.is_some());
+        let over = if position.is_some() { near } else { taker.or(near) };
+        let mut response = self.files_moved(over.map(|index| self.layout.nodes[index].id));
+        response.consumed = taker.is_some();
+        response
+    }
+
+    fn file_place(&self, position: Option<Point>, wanted: impl Fn(&Handlers<M>) -> bool) -> Option<usize> {
+        let takes = |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| wanted(handlers));
         match position {
             Some(position) => self
                 .hit(position, |node| takes(node) || node.claims_pointer())
@@ -249,8 +263,13 @@ impl<M: Clone> Ui<M> {
     fn dismiss_outside(&mut self, position: Point) -> Option<Response<M>> {
         let dismissed = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.dismiss.is_some());
         let open = self.layout.nodes.iter().rposition(dismissed)?;
-        let under = self.hit(position, |_| true);
-        if under.is_some_and(|under| self.layout.is_within(under, open)) {
+        let nodes = &self.layout.nodes;
+        let inside: HashSet<NodeId> = (open..nodes.len())
+            .filter(|index| self.layout.is_within(*index, open))
+            .map(|index| nodes[index].id)
+            .collect();
+        let under = self.hit(position, |node| node.is_there() || inside.contains(&node.id));
+        if under.is_some_and(|under| inside.contains(&nodes[under].id)) {
             return None;
         }
         let action = self.layout.nodes[open].handlers.as_ref()?.dismiss.clone()?;
@@ -263,7 +282,8 @@ impl<M: Clone> Ui<M> {
         if let Some(dismissed) = self.dismiss_outside(position) {
             return dismissed;
         }
-        let under = self.hit(position, |_| true);
+        let asks = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.context.is_some());
+        let under = self.hit(position, |node| node.is_there() || asks(node));
         if under.is_some_and(|index| self.open_text_menu(index, Some(position))) {
             return Response::consumed();
         }
@@ -307,7 +327,12 @@ impl<M: Clone> Ui<M> {
             self.scrolls.entry(track).or_default().velocity = 0.0;
             self.drag_thumb(track, held, position);
         }
-        let target = grabbed.or_else(|| self.hit(position, Node::claims_pointer).filter(|_| thumb.is_none()));
+        let mut target = grabbed.or_else(|| self.hit(position, Node::claims_pointer).filter(|_| thumb.is_none()));
+        // A mouse doesn't scroll by dragging, so a list leaves its presses to what it's in.
+        if let Some(index) = target.filter(|index| mouse && self.layout.nodes[*index].only_scrolls()) {
+            let hears = |node: &Node<M>| node.claims_pointer() && !node.only_scrolls();
+            target = self.nearest(index, hears).or(target);
+        }
         let mut messages = Vec::new();
         let mut captured = false;
         self.by_finger &= !mouse;

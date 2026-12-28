@@ -177,7 +177,7 @@ impl<M: Clone> Ui<M> {
         let scrolls = |(_, info): &(usize, ScrollInfo)| info.axis == Axis::Vertical && info.max_offset() > 0.5;
         let around = |index| self.scroll_chain(index).into_iter().find(scrolls);
         let pointed = || around(self.hover.and_then(|id| self.layout.index.get(&id).copied())?);
-        let reachable = |index: usize| self.scope().is_none_or(|scope| self.layout.is_within(index, scope));
+        let reachable = |index: usize| self.answering().is_none_or(|scope| self.layout.is_within(index, scope));
         let any = || (0..self.layout.nodes.len()).filter(|index| reachable(*index)).find_map(around);
         let found = match self.focused_index() {
             Some(focused) => around(focused),
@@ -204,7 +204,7 @@ impl<M: Clone> Ui<M> {
     fn bound_where(&self, pressed: &Shortcut, fixed: bool, wanted: impl Fn(&Offer<M>) -> bool) -> Option<Bound<M>> {
         self.layout.nodes.iter().enumerate().rev().filter(|(_, node)| !node.disabled).find_map(|(index, node)| {
             let handlers = node.handlers.as_ref()?;
-            if self.scope().is_some_and(|scope| !self.layout.is_within(index, scope)) {
+            if self.answering().is_some_and(|scope| !self.layout.is_within(index, scope)) {
                 return None;
             }
             let shortcut = handlers.shortcuts.iter().find(|(shortcut, _)| shortcut == pressed);

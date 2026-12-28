@@ -16,6 +16,7 @@ use std::iter::successors;
 impl<M: Clone> Ui<M> {
     /// What to draw now. Pictures made by `painted` are only places in it, for the renderer to have filled.
     pub fn display_list(&mut self) -> Vec<DrawCommand> {
+        self.wishes.clear();
         self.refresh();
         self.show_caret();
         self.ease_paints();

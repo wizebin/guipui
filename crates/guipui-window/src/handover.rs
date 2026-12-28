@@ -17,6 +17,20 @@ const LOOK_AGAIN: Duration = Duration::from_secs(5);
 const LONGEST: usize = 1024 * 1024;
 const A_MOMENT: Duration = Duration::from_millis(20);
 const HEARD: &[u8] = b"ok\n";
+/// The longest name that's used as it is.
+const SHORT: usize = 24;
+
+/// A socket's whole path has to fit in about a hundred bytes, and a path as a name would lead somewhere else, so any but
+/// a short, plain name is known by a number made from it.
+fn known_as(name: &str) -> String {
+    let plain = name.len() <= SHORT && !name.contains(['/', '\\', '\0']);
+    if plain { name.to_owned() } else { format!("{:016x}", number_of(name)) }
+}
+
+/// The same in every build, unlike the standard library's hashes, as two versions may be open. It's FNV-1a.
+fn number_of(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+}
 
 /// False if no copy took it in time, and then it's for whoever asked.
 pub fn hand_over(name: &str, address: &str) -> bool {
@@ -59,7 +73,10 @@ pub fn first(name: &str, said: &str) -> Option<First> {
             Ok(place) => return Some(First(Some(place))),
             Err(_) if hand_over(name, said) => return None,
             // There's nowhere to listen, or whoever has the place doesn't answer.
-            Err(_) if began.elapsed() > PATIENCE => return Some(First(None)),
+            Err(why) if began.elapsed() > PATIENCE => {
+                log::warn!("this copy can't tell whether it's the only one: {why}");
+                return Some(First(None));
+            }
             Err(_) => thread::sleep(A_MOMENT),
         }
     }
@@ -105,7 +122,7 @@ mod unix {
 
     /// Only the user can reach what's in here, and it's emptied as they log out.
     fn place(name: &str, ending: &str) -> io::Result<PathBuf> {
-        Ok(folder()?.join(format!("guipui-{name}.{ending}")))
+        Ok(folder()?.join(format!("guipui-{}.{ending}", super::known_as(name))))
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -187,7 +204,7 @@ mod windows {
     }
 
     fn place(name: &str) -> io::Result<String> {
-        Ok(format!(r"\\.\pipe\guipui-{name}-{}", session()?))
+        Ok(format!(r"\\.\pipe\guipui-{}-{}", super::known_as(name), session()?))
     }
 
     pub fn reach(name: &str) -> io::Result<File> {
@@ -270,7 +287,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{LONGEST, first, hand_over, listen};
+    use super::{LONGEST, first, hand_over, known_as, listen};
 
     #[test]
     fn a_link_reaches_the_copy_that_is_open_and_no_other() {
@@ -300,11 +317,19 @@ mod tests {
     }
 
     #[test]
+    fn names_that_are_nearly_the_same_are_kept_apart() {
+        let long = "a name that is far too long for the path of a socket, number ";
+        assert_eq!(known_as("notes"), "notes");
+        assert_ne!(known_as(&format!("{long}1")), known_as(&format!("{long}2")));
+        assert_eq!(known_as("../../elsewhere").len(), 16);
+    }
+
+    #[test]
     fn of_many_started_at_once_one_is_the_first_and_hears_of_the_rest() {
         if cfg!(target_os = "linux") && std::env::var_os("XDG_RUNTIME_DIR").is_none() {
             return;
         }
-        let name = format!("many{}", std::process::id());
+        let name = format!("many{}/a folder/{}", std::process::id(), "with a long name".repeat(20));
         let (tell, told) = channel();
         let starting = (0..8).map(|copy| {
             let (name, tell) = (name.clone(), tell.clone());

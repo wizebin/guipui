@@ -6,6 +6,7 @@ use crate::id::NodeId;
 use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
 use crate::ui::layout::Content;
+use crate::ui::wishes::Wish;
 use crate::ui::{Blink, Ui};
 
 impl<M: Clone> Ui<M> {
@@ -58,8 +59,13 @@ impl<M: Clone> Ui<M> {
         self.reading_on = false;
     }
 
-    /// Moves the focus to the element with this key. False if there's none that can have it.
+    /// Moves the focus to the element with this key. False if there's none that can have it yet. One that `update` is
+    /// only about to show gets it as it's shown.
     pub fn focus_key(&mut self, key: &str) -> bool {
+        self.wish(Wish::Focus(key.to_owned()))
+    }
+
+    pub(super) fn focus_key_now(&mut self, key: &str) -> bool {
         let id = self.layout().find(key).filter(|node| !node.disabled).map(|node| node.id);
         if id.is_some() {
             self.set_focus(id);
@@ -75,6 +81,19 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn scope(&self) -> Option<usize> {
         self.scopes.last().and_then(|(id, _)| self.layout.index.get(id).copied())
+    }
+
+    /// What's open and has to be answered, with what floats around it, such as the dimmed page behind a dialog.
+    pub(super) fn answering(&self) -> Option<usize> {
+        let scope = self.scope()?;
+        let nodes = &self.layout.nodes;
+        let alone = |index: usize| {
+            nodes[index].parent.filter(|parent| {
+                !nodes[index].floating && nodes.iter().filter(|node| node.parent == Some(*parent)).count() == 1
+            })
+        };
+        let around = successors(Some(scope), |index| alone(*index)).find(|index| nodes[*index].floating);
+        Some(around.unwrap_or(scope))
     }
 
     pub(super) fn focus_order(&self) -> Vec<usize> {

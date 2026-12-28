@@ -1195,7 +1195,8 @@ impl<M> Element<M> {
         self
     }
 
-    /// The wheel, or two fingers on a trackpad, in place of scrolling what it's in.
+    /// The wheel, or two fingers on a trackpad, in place of scrolling what it's in. Returning `None` leaves it to scroll
+    /// as it would have. A region inside this keeps the ways that it scrolls itself, and this hears of the rest.
     pub fn on_scroll<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         scroll: impl Fn(&ScrollEvent) -> Done + Send + Sync + 'static,
