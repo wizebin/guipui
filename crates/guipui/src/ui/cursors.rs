@@ -5,6 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::element::InputContent;
 use crate::event::Response;
+use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::text::rich::{Restyle, RichText, Selected, TextStyle};
 use crate::ui::Ui;
@@ -307,6 +308,7 @@ impl<M: Clone> Ui<M> {
         if let Some(found) = after {
             spans.insert(0, found);
             self.place_all(id, spans);
+            self.reveals_caret = true;
             return true;
         }
         for (other, content) in self.group(index, content) {
@@ -321,13 +323,17 @@ impl<M: Clone> Ui<M> {
                 } else {
                     self.link(other_id, taken)
                 }
-                self.scroll_into_view(other_id);
+                if self.fits_in_view(other_id) {
+                    self.scroll_into_view(other_id);
+                }
+                self.show_caret_in(other_id);
                 return true;
             }
         }
         if let Some(found) = first {
             spans.insert(0, found);
             self.place_all(id, spans);
+            self.reveals_caret = true;
         }
         true
     }
@@ -390,7 +396,21 @@ impl<M: Clone> Ui<M> {
             marked.place(spans);
         }
         self.undrawn = true;
+        if !all {
+            self.show_mark();
+        }
         picked != Some(false)
+    }
+
+    fn show_mark(&mut self) {
+        let Some((id, caret)) = self.marked.as_ref().map(|marked| (marked.id(), marked.caret())) else { return };
+        self.reveal(id, |ui, index| {
+            let rect = ui.layout.nodes[index].rect;
+            let Some(view) = ui.text_view(index) else { return rect };
+            let (number, along) = view.place(caret);
+            let line = &view.lines[number];
+            Rect::new(rect.x + along, rect.y + line.top, 0.0, line.height)
+        });
     }
 
     pub(super) fn change_all(&mut self, works: Vec<Work>) -> Response<M> {

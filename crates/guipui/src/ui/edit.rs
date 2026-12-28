@@ -1001,6 +1001,7 @@ impl<M: Clone> Ui<M> {
             TextCommand::Delete(motion) => return self.delete(sites, motion),
             TextCommand::CursorAbove | TextCommand::CursorBelow => {
                 self.add_cursor_beside(&sites, command == TextCommand::CursorAbove);
+                self.reveals_caret = true;
             }
             TextCommand::NewLine => {
                 let sites = sites.into_iter().filter(|(_, content)| content.multiline).collect();
@@ -1102,7 +1103,12 @@ impl<M: Clone> Ui<M> {
         if !std::mem::take(&mut self.reveals_caret) {
             return;
         }
-        let Some(id) = self.focused_input().map(|(index, _)| self.layout.nodes[index].id) else { return };
+        if let Some(id) = self.focused_input().map(|(index, _)| self.layout.nodes[index].id) {
+            self.show_caret_in(id);
+        }
+    }
+
+    pub(super) fn show_caret_in(&mut self, id: NodeId) {
         self.reveal(id, |ui, index| {
             let node = &ui.layout.nodes[index];
             let Content::Input(content) = &node.content else { return node.rect };

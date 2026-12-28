@@ -1,6 +1,7 @@
 use guipui::element::{Code, Element, column, input, scroll, text};
-use guipui::event::{Event, Key, PointerId, PointerKind};
+use guipui::event::{Event, Key, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
+use guipui::text::commands::TextCommand;
 use guipui::ui::{Options, Ui};
 
 fn lines(count: usize) -> String {
@@ -93,4 +94,61 @@ fn tall_text_not_yet_written_in_is_shown_from_its_start() {
         ui.focus_key("field");
         assert!(down(&mut ui) <= 40.0);
     }
+}
+
+fn select_next(ui: &mut Ui<()>) {
+    ui.press_shortcut(&Shortcut::main(Key::Character('d')));
+}
+
+fn in_view(ui: &mut Ui<()>) -> bool {
+    ui.display_list();
+    let caret = ui.caret_area().unwrap();
+    caret.y >= 0.0 && caret.bottom() <= 200.0
+}
+
+fn far_apart() -> String {
+    format!("{}\nneedle\n{}\nneedle\n{}", lines(3), lines(60), lines(60))
+}
+
+#[test]
+fn the_next_match_and_a_cursor_below_are_scrolled_to() {
+    for field in [input(far_apart()).multiline(), input(far_apart()).code(Code::default())] {
+        let mut ui = page(field);
+        ui.click(Point::new(5.0, 40.0 + 3.5 * 20.0));
+        select_next(&mut ui);
+        assert_eq!(down(&mut ui), 0.0);
+        select_next(&mut ui);
+        assert!(in_view(&mut ui) && down(&mut ui) > 1000.0);
+        let there = down(&mut ui);
+        select_next(&mut ui);
+        assert_eq!(down(&mut ui), there, "there are no more");
+
+        ui.scroll_to_start("page");
+        ui.click(Point::new(5.0, 180.0));
+        for _ in 0..5 {
+            ui.run_text_command(TextCommand::CursorBelow);
+        }
+        assert!(in_view(&mut ui) && down(&mut ui) > 60.0);
+    }
+}
+
+#[test]
+fn a_match_in_another_field_or_in_text_to_select_is_scrolled_to() {
+    let field = |key: &str| input(far_apart()).multiline().key(key).cursor_group("both").on_change(|_| ()).shrink(0);
+    let both = scroll().key("page").size(300, 200).child(field("one")).child(field("two"));
+    let mut ui: Ui<()> = Ui::new(Size::new(300.0, 200.0), both);
+    ui.click(Point::new(5.0, 70.0));
+    for _ in 0..4 {
+        select_next(&mut ui);
+    }
+    let second = ui.rect("two").y;
+    assert!(second < -1000.0, "{second}");
+
+    let words = text(far_apart()).selectable().key("words").shrink(0);
+    let mut ui: Ui<()> = Ui::new(Size::new(300.0, 200.0), scroll().key("page").size(300, 200).child(words));
+    ui.click(Point::new(5.0, 70.0));
+    select_next(&mut ui);
+    assert_eq!(down(&mut ui), 0.0);
+    select_next(&mut ui);
+    assert!(down(&mut ui) > 1000.0);
 }
