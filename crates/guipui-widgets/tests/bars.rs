@@ -98,10 +98,24 @@ fn a_strip_whose_clock_isnt_told_of_is_taken_to_have_it_at_the_top() {
 
 #[test]
 fn buttons_are_right_under_the_clock() {
-    let clock = Rect::new(618.0, 0.0, 70.0, 120.0);
-    let mut ui = shown(DUO, STRIP, &[clock]);
+    for covered in [vec![CLOCK], Vec::new()] {
+        let mut ui = shown(DUO, STRIP, &covered);
+        let back = ui.rect("Back");
+        assert_eq!(back.x + back.width * 0.5, 652.0);
+    }
+}
+
+#[test]
+fn a_bar_is_beside_a_clock_thats_in_a_corner() {
+    let edges = Insets { top: 82.0, right: 0.0, bottom: 34.0, left: 0.0 };
+    let size = Size::new(669.0, 951.0);
+    let mut ui = shown(size, edges, &[Rect::new(530.0, 0.0, 139.0, 82.0)]);
     let back = ui.rect("Back");
-    assert_eq!(back.x + back.width * 0.5, 653.0);
+    assert_eq!((ui.rect("page").y, back.y + back.height * 0.5), (82.0, 41.0));
+    let mut unsaid = shown(size, edges, &[]);
+    assert_eq!(unsaid.rect("page").y, 134.0);
+    let mut notched = shown(PHONE, Insets { top: 60.0, ..PHONE_EDGES }, &[Rect::new(140.0, 11.0, 120.0, 37.0)]);
+    assert_eq!(notched.rect("page").y, 112.0);
 }
 
 #[test]

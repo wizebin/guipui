@@ -22,6 +22,10 @@ const STRIP: f32 = 56.0;
 const APART: f32 = 12.0;
 /// As much as an iPhone Duo's clock and camera take, for when the system doesn't say.
 const CLOCK: f32 = 174.0;
+/// How far in from the edge of the screen its middle is, which isn't the middle of the strip.
+const CLOCK_IN: f32 = 48.0;
+/// The least that's worth having beside a clock at the top.
+const BESIDE: f32 = 240.0;
 
 /// A button in one of the bars. With no room for words beside it, they're its hint and what a screen reader says.
 pub struct BarItem<M> {
@@ -78,19 +82,31 @@ struct Strip {
     bottom: f32,
 }
 
-/// The longest part of the strip that nothing is over.
-fn left_free(covered: &[Rect], strip: Rect) -> (f32, f32) {
-    let mut over: Vec<&Rect> = covered.iter().filter(|rect| !rect.intersect(&strip).is_empty()).collect();
-    over.sort_by(|one, other| one.y.total_cmp(&other.y));
-    let mut free = (strip.y, strip.y);
-    let mut from = strip.y;
-    for (until, next) in over.iter().map(|rect| (rect.y, rect.bottom())).chain([(strip.bottom(), strip.bottom())]) {
+/// The longest part of a stretch that nothing is over.
+fn left_free(over: impl Iterator<Item = (f32, f32)>, whole: (f32, f32)) -> (f32, f32) {
+    let mut over: Vec<(f32, f32)> = over.collect();
+    over.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let mut free = (whole.0, whole.0);
+    let mut from = whole.0;
+    for (until, next) in over.into_iter().chain([(whole.1, whole.1)]) {
         if until - from > free.1 - free.0 {
             free = (from, until);
         }
         from = from.max(next);
     }
     free
+}
+
+/// What there is beside a clock that's in a corner, for the bar to be there and not under it.
+fn beside_clock(screen: &Screen) -> Option<(f32, f32)> {
+    let band = Rect::new(0.0, 0.0, screen.size.width, screen.safe_area.top);
+    let mut over =
+        screen.covered.iter().filter(|rect| rect.intersects(&band)).map(|rect| (rect.x, rect.right())).peekable();
+    if band.height < BAR || over.peek().is_none() {
+        return None;
+    }
+    let free = left_free(over, (0.0, band.width));
+    (free.1 - free.0 >= BESIDE).then_some(free)
 }
 
 /// A phone on its side has as much at both sides, and its bars where they always are.
@@ -105,12 +121,14 @@ fn strip_of(screen: &Screen, wants: f32) -> Option<Strip> {
         return None;
     }
     let whole = Rect::new(x, 0.0, width, size.height + keyboard);
-    let unsaid = [Rect::new(x, 0.0, width, CLOCK)];
-    let clock = covered.iter().find(|rect| !rect.intersect(&whole).is_empty());
-    let (top, bottom) = left_free(if clock.is_some() { covered } else { &unsaid }, whole);
-    let furthest = ((width - TARGET) * 0.5 - 1.0).max(0.0);
-    let aside = clock.map_or(0.0, |clock| clock.x + clock.width * 0.5 - x - width * 0.5);
-    let middle = width * 0.5 + aside.clamp(-furthest, furthest);
+    let mut over: Vec<(f32, f32)> =
+        covered.iter().filter(|rect| rect.intersects(&whole)).map(|rect| (rect.y, rect.bottom())).collect();
+    if over.is_empty() {
+        over.push((0.0, CLOCK));
+    }
+    let (top, bottom) = left_free(over.into_iter(), (0.0, whole.height));
+    let middle = CLOCK_IN.clamp(TARGET * 0.5 + 1.0, width - TARGET * 0.5 - 1.0);
+    let middle = if edge == Edge::Right { width - middle } else { middle };
     let (top, bottom) = (top.max(safe.top) + APART, bottom.min(whole.height - safe.bottom.max(APART)));
     // It stays there while the keyboard is up, with less of it in sight.
     (bottom - top >= wants).then_some(Strip { edge, width, middle, top, bottom: bottom.min(size.height - APART) })
@@ -238,14 +256,18 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
         |top: Color, bottom: Color| Border { width: 1.0, colors: Sides { top, left: clear, right: clear, bottom } };
     let bar = |edge: Border| Paint { background: Some(theme.surface), border: Some(edge), ..Paint::default() };
     let has_top = groups[0] + groups[1] > 0 || !props.title.is_empty();
+    let (height, over, from, until) = match beside_clock(&screen) {
+        Some((from, until)) => (safe.top, 0.0, from.max(safe.left), (screen.size.width - until).max(safe.right)),
+        None => (BAR + safe.top, safe.top, safe.left, safe.right),
+    };
     let top = has_top.then(|| {
         row()
-            .height(BAR + safe.top)
+            .height(height)
             .shrink(0)
             .align(Align::Center)
             .gap(4)
             .paint(bar(line(clear, theme.line)))
-            .padding(Insets { top: safe.top, left: safe.left + 4.0, right: safe.right + 4.0, bottom: 0.0 })
+            .padding(Insets { top: over, left: from + 4.0, right: until + 4.0, bottom: 0.0 })
             .children(buttons(&props.leading))
             .child(title.font_size(16).expand(1).margin(Insets { left: 12.0, ..Insets::ZERO }))
             .children(buttons(&props.trailing))

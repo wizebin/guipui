@@ -90,8 +90,8 @@ bars(props, page)
 ```
 
 The tabs are under the page on most phones. On an iPhone Duo they go in the strip beside it with the buttons, under the clock, as
-long as there's room. `bars` has no background, and takes its colours from the theme that's provided over it. For a strip of your own, `cx.whole_screen().covered` is where the clock is, from iOS 27.1 on. It can be empty even
-there, as for an application that was first installed from an older Xcode, until it's deleted and installed again. iOS blurs what's
+long as there's room. Where the clock is in a corner, as when one is unfolded, the title goes beside it. `bars` has no background, and takes its colours from the theme that's provided over it. For a strip of your own, `cx.whole_screen().covered` is where the clock is, from iOS 27.1 on. It can be empty even
+there, so don't count on it. iOS blurs what's
 drawn behind the clock, so keep lines and words from crossing it.
 
 For anything else, `cx.safe_area()` gives a component the four distances. They're zero on a desk, and where the interface
