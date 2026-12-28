@@ -95,11 +95,18 @@ fn same(first: Color, second: Color) -> bool {
     !(apart(first.red, second.red) || apart(first.green, second.green) || apart(first.blue, second.blue))
 }
 
+/// Begin with `ColorPickerProps::new`, and change what should be different.
 pub struct ColorPickerProps<M> {
     /// Its key, and the start of the keys of what's in it.
     pub name: Arc<str>,
     pub value: Color,
     pub on_change: Callback<Color, M>,
+}
+
+impl<M> ColorPickerProps<M> {
+    pub fn new(name: impl Into<Arc<str>>, value: Color, on_change: Callback<Color, M>) -> ColorPickerProps<M> {
+        ColorPickerProps { name: name.into(), value, on_change }
+    }
 }
 
 impl<M> Clone for ColorPickerProps<M> {

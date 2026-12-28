@@ -7,7 +7,8 @@ use guipui::style::Float;
 use guipui_macros::component;
 use guipui_widgets::controls::field;
 use guipui_widgets::menu::{MenuItem, menu, popup};
-use guipui_widgets::table::{Cells, Column, Order, Selects, TableProps, table};
+use guipui_widgets::reorder::Moved;
+use guipui_widgets::table::{Cell, Cells, Column, Order, Selects, TableProps, table};
 use guipui_widgets::theme::{Theme, theme};
 
 use crate::app::Msg;
@@ -23,7 +24,7 @@ struct Garden {
     renamed: Arc<BTreeMap<usize, String>>,
     columns: Vec<Column>,
     sorted: Option<(Arc<str>, Order)>,
-    editing: Option<(usize, usize)>,
+    editing: Option<Cell>,
 }
 
 impl Garden {
@@ -69,7 +70,7 @@ impl Garden {
     }
 
     fn rename(&mut self, name: &str) {
-        if let Some((row, _)) = self.editing {
+        if let Some(Cell { row, .. }) = self.editing {
             Arc::make_mut(&mut self.renamed).insert(self.plants[row], name.to_owned());
         }
     }
@@ -80,14 +81,15 @@ fn height(plant: usize) -> usize {
 }
 
 /// A field in the cell that's being edited.
-fn edited((theme, garden, change): &(Theme, Garden, Setter<Garden>), at: (usize, usize)) -> Option<Element<Msg>> {
+fn edited((theme, garden, change): &(Theme, Garden, Setter<Garden>), at: Cell) -> Option<Element<Msg>> {
     let change = *change;
-    let done = change.update(|garden| garden.editing = None);
+    let back = focus_key(format!("plants-cell-{}-Plant", at.row));
+    let done = (change.update(|garden| garden.editing = None), back);
     let typed = move |name: &str| {
         let name = name.to_owned();
         change.update(move |garden| garden.rename(&name))
     };
-    let shown = (garden.editing == Some(at)).then(|| garden.cell(at.0, at.1))?;
+    let shown = (garden.editing == Some(at)).then(|| garden.cell(at.row, at.column))?;
     Some(field(theme, shown).key("name").fill().on_change(typed).on_submit(done.clone()).on_back(done))
 }
 
@@ -98,20 +100,20 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let said = cx.state("said", || "Press a cell, or right click one".to_owned());
     let asked = cx.state("asked", || None);
     let (close, change, now) = (asked.set(None), garden.setter(), garden.get().clone());
-    let choices = asked.get().map(|(at, row, _)| {
-        let told = said.set(format!("Watered row {}", row + 1));
+    let choices = asked.get().map(|(at, cell): (_, Cell)| {
+        let told = said.set(format!("Watered row {}", cell.row + 1));
         let water = MenuItem::new("Water it", (told, close.clone())).key("water");
         popup(menu(&theme, vec![water]), Float::at(at), close)
     });
-    let pick = Callback::with((said.setter(), now.clone()), |(said, garden), (row, column)| {
-        said.set(garden.cell(row, column))
+    let pick = Callback::with((said.setter(), now.clone()), |(said, garden), at: Cell| {
+        said.set(garden.cell(at.row, at.column))
     });
-    let edit = Callback::with((change, now.clone()), |(change, garden), (row, column): (usize, usize)| {
-        let named = &*garden.columns[column].title == "Plant";
-        named.then(|| (change.update(move |garden| garden.editing = Some((row, column))), focus_key("name")))
+    let edit = Callback::with((change, now.clone()), |(change, garden), at: Cell| {
+        let named = &*garden.columns[at.column].title == "Plant";
+        named.then(|| (change.update(move |garden| garden.editing = Some(at)), focus_key("name")))
     });
     let plants = table(TableProps {
-        cell: Some(Function::with((theme, now.clone(), change), edited)),
+        own_cell: Some(Function::with((theme, now.clone(), change), edited)),
         editing: now.editing,
         selects: Selects::Block,
         sorted: now.sorted_by(),
@@ -120,11 +122,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         on_open: edit,
         on_menu: Callback::with(asked.setter(), |asked: &Setter<_>, at| asked.set(Some(at))),
         on_sort: Callback::with(change, |change, by| change.update(move |garden| garden.sort(by))),
-        on_move_column: Callback::with(change, |change, (from, to)| {
-            change.update(move |garden| {
-                let column = garden.columns.remove(from);
-                garden.columns.insert(to, column);
-            })
+        on_move_column: Callback::with(change, |change, moved: Moved| {
+            change.update(move |garden| moved.apply(&mut garden.columns))
         }),
         ..TableProps::new("plants", now.columns.clone(), ROWS, Cells::of(now.clone(), Garden::cell))
     });

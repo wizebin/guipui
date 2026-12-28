@@ -47,7 +47,7 @@ struct Shown {
 
 fn day_face<M>(theme: &Theme, words: &Words, date: Date, shown: Shown, allowed: bool) -> Element<M> {
     let chosen = shown.chosen == Some(date);
-    let ink = match (chosen, allowed && date.month == shown.cursor.month) {
+    let ink = match (chosen, allowed && date.month() == shown.cursor.month()) {
         (true, _) => theme.on_accent,
         (false, true) => theme.text,
         (false, false) => theme.muted.with_alpha(if allowed { 0.75 } else { 0.35 }),
@@ -73,7 +73,7 @@ fn day_face<M>(theme: &Theme, words: &Words, date: Date, shown: Shown, allowed: 
         .role(Role::Cell)
         .label(said(words, date))
         .selected(chosen)
-        .child(text(date.day.to_string()).font_size(theme.text_size - 1.0).color(ink))
+        .child(text(date.day().to_string()).font_size(theme.text_size - 1.0).color(ink))
 }
 
 fn steered(from: Date, bounds: Bounds, direction: Direction) -> Date {
@@ -179,13 +179,13 @@ impl<M> PartialEq for DatePickerProps<M> {
 
 /// The day in full, for a screen reader.
 fn said(words: &Words, date: Date) -> String {
-    let (weekday, month) = (&words.weekdays[date.weekday()], &words.months[date.month as usize - 1]);
-    filled(&words.weekday_day_month_year, &[weekday, &date.day.to_string(), month, &date.year.to_string()])
+    let (weekday, month) = (&words.weekdays[date.weekday()], &words.months[date.month() as usize - 1]);
+    filled(&words.weekday_day_month_year, &[weekday, &date.day().to_string(), month, &date.year().to_string()])
 }
 
 fn short(words: &Words, date: Date) -> String {
-    let month: String = words.months[date.month as usize - 1].chars().take(3).collect();
-    filled(&words.day_month_year, &[&date.day.to_string(), &month, &date.year.to_string()])
+    let month: String = words.months[date.month() as usize - 1].chars().take(3).collect();
+    filled(&words.day_month_year, &[&date.day().to_string(), &month, &date.year().to_string()])
 }
 
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DatePickerProps<M>) -> Element<M> {
@@ -200,11 +200,12 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DatePickerProps
     let place = cx.state("cursor", || start);
     let (cursor, point) = (*place.get(), place.setter());
     let shown = Shown { cursor, chosen: value, today };
-    let first = Date::new(cursor.year, cursor.month, 1);
+    let first = cursor.plus_days(1 - i64::from(cursor.day()));
     let lead = (first.weekday() + 7 - week_starts % 7) % 7;
     let day = |date: Date| {
         let allowed = bounds.allows(date);
-        let face = day_face(&theme, &phrases, date, shown, allowed).key(format!("{name}-{}-{}", date.month, date.day));
+        let face =
+            day_face(&theme, &phrases, date, shown, allowed).key(format!("{name}-{}-{}", date.month(), date.day()));
         match allowed {
             true => face
                 .cursor(Cursor::Pointer)
@@ -230,13 +231,13 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DatePickerProps
         .focusable(true)
         .autofocus()
         .on_nav(move |direction| Some(point.set(steered(cursor, bounds, direction))))
-        .on_press((close.set(false), on_change.call(cursor)))
+        .on_press(bounds.allows(cursor).then(|| (close.set(false), on_change.call(cursor))))
         .role(Role::Grid)
         .label(filled(&phrases.arrows_choose_a_day, &[&said(&phrases, cursor)]))
         .children(weeks);
     let turn = |months: i32| point.set(bounds.hold(cursor.plus_months(months)));
     let title =
-        text(filled(&phrases.month_year, &[&phrases.months[cursor.month as usize - 1], &cursor.year.to_string()]));
+        text(filled(&phrases.month_year, &[&phrases.months[cursor.month() as usize - 1], &cursor.year().to_string()]));
     let (color, offset, blur) = shadow(&theme);
     let calendar = column()
         .key(format!("{name}-calendar"))

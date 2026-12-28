@@ -323,6 +323,9 @@ impl<M: Clone> Ui<M> {
             }
         };
         let pull = |(region, info): (usize, crate::ui::layout::ScrollInfo)| {
+            if press.celled.is_some_and(|celled| region == index && celled.stays_put(info.axis)) {
+                return None;
+            }
             let at = info.axis.of(press.last);
             let (start, end) = (info.axis.start(&info.viewport) + edge, info.axis.end(&info.viewport) - edge);
             let past = (at - end).max(0.0) - (start - at).max(0.0);

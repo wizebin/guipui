@@ -346,13 +346,13 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `menu`, `popup` | `guipui_widgets::menu` |
 | `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
-| `Point`, `Size`, `Rect`, `Insets` | `guipui::geometry` |
+| `Point`, `Size`, `Rect`, `Insets`, `Axis` | `guipui::geometry` |
 | `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
 | `Color`, `Paint`, `Transform` | `guipui::paint` |
 | `Canvas`, `Painter`, `Path` | `guipui::paint::canvas` |
 | `Stroke` | `guipui::paint::stroke` |
 | `Animated`, `Steps`, `Feel`, `Curve` | `guipui::animation` |
-| `Cx`, `component`, `Callback` | `guipui::component` |
+| `Cx`, `component`, `Callback`, `Function` | `guipui::component` |
 | `Key`, `Shortcut`, `Event`, `PointerEvent`, `Pinch`, `ItemOver`, `CellEvent`, `ScrollEvent` | `guipui::event` |
 | `Command`, `Reply` | `guipui::command` |
 | `Keymap` | `guipui::keymap` |
@@ -475,7 +475,8 @@ the scrollbar settles as it goes. `ui.scroll_to_cell("table", row, column)` does
 
 `.on_cells(|event| ..)` on a `list` or `grid` hears a press on a row or cell and each that it's dragged on to, for selecting them.
 It counts the rows and columns that are held still, and its `inside` is false where there are no cells, as under a short table.
-A button or a field in a cell keeps its own presses. `.headings(1)` holds the first row still and has `scroll_to_row` count from the one after it.
+A button or a field in a cell keeps its own presses. `.headings(1)` holds the first row still, and both `on_cells` and `scroll_to_row` count
+from the one after it.
 `.selection_group()` has its words selected as one, and `.selection_column(1)` on some of them keeps a selection to those.
 `.on_scrolled(|info| ..)` hears each time something has scrolled, as for marks beside it, or for getting more as its end comes near.
 For something that scrolls in a way of its own, `scrollbar` is one to put beside it.
@@ -493,8 +494,13 @@ table(TableProps {
 })
 ```
 
-It sorts nothing itself: `on_sort` asks you to. Rows are counted without the headings, also by `ui.scroll_to_row("files", 50)`. A cell's key is
-`files-cell-50-Size`, with the key of its row if there's a `row_key`, and of its column. `ui.scroll_of("files")` says what part of it is in view.
+It sorts nothing itself: `on_sort` asks you to, with a pair of the column's place and an `Order`. What `Cells::of` is given has to be `PartialEq`, as the
+table is only made again when it changes. Rows are counted without the headings, also by `ui.scroll_to_row("files", 50)`. A cell's key is
+`files-cell-50-Size`, with the key of its row if there's a `row_key`, and of its column. `props.cell_key(cell)` makes one. `ui.scroll_of("files")` says
+what part of it is in view. With a `row_key`, what's selected goes with its row as the rows are sorted.
+
+To edit a cell, have `own_cell` give a field for the one that's `editing`, and give the focus back to the cell with `focus_key` as it ends.
+`on_move_column` gets a `Moved`, and `moved.apply(&mut columns)` does it.
 
 ## Drag things about
 
@@ -521,8 +527,8 @@ row()
   side in something that scrolls too, both do. `Options::fastest_pull` says how fast it gets.
 - A keyboard can't drag. Give another way to do the same, such as a menu, or keys that move what has the focus.
 
-`tree` in `guipui-widgets` has this built in: with `on_move` its branches are dragged into and between each other, and gives a `Move`
-that `apply` does to your branches.
+`tree` in `guipui-widgets` has this built in: with `on_move` its branches are dragged into and between each other, and gives a
+`BranchMoved` that `apply` does to your branches.
 
 For rows to put in order, `reorder` does all of this, with a line where the row would land, and Alt with the arrows, Home and End:
 
@@ -531,11 +537,14 @@ let row = Function::with(chores.clone(), |chores, place| chore(&chores[place]));
 reorder(ReorderProps::new("today", keys, row, Callback::new(Msg::Moved)))
 ```
 
-It makes every row unless it's given a `row_height`, or a `row_guess` for rows that differ. Those with the same `group` take rows from
-each other by dragging, though not with the keys. Any other items dragged over it are left to what's around it.
+`Msg::Moved` gets a `Moved`, and `moved.apply(&mut chores)` moves it. It makes every row, unless its `heights` are `Heights::Each(30.0)`,
+or `Heights::About(30.0)` for rows that differ: then it makes those in view.
 
-`Msg::Moved` gets a `Moved`, and `moved.apply(&mut chores)` moves it. Lists with the same `group` take each other's rows: then
-`from_list` says which one it came from. Give it a `row_height` if there are hundreds of rows, and only those in view are made.
+Lists with the same `group` take rows from each other by dragging, though not with the keys. Then `from_list` says which one it came from,
+and where rows can come or go while one is dragged, find it there by its `key`. Any other items dragged over it are left to what's around it.
+
+In a test, a row's key is the list's name and its own, as in `today-sweep`:
+`ui.focus_key("today-sweep")`, a `ui.tick(0.02)`, and `ui.press_shortcut(&Shortcut::new(Key::Down).alt())` moves it down.
 
 `.on_pinch(|pinch| ..)` hears two fingers on a screen or a Mac's trackpad, and a wheel turned with Control held, for zooming. `by` is
 how many times bigger, and `position` what should stay where it is.
@@ -587,7 +596,8 @@ They're placed from the element's corner, and may go past its edges. `Path::thro
 
 `line_chart(LineChartProps::new("load", "Processor", vec![Line::new("Core 1", points)]))` draws a chart, with its axes, the values
 under the pointer, gaps where a value is `NaN`, and a table of the same for whoever would rather read it. `height` is of the chart itself:
-the names of several lines go above that, and what's along the bottom under it. `marks` says which values have a line across.
+the names of several lines go above that, and what's along the bottom under it. `up_marks` says which values have a line across,
+and `across_marks` what's named along the bottom, with `up_words` and `across_words` to put them in words.
 
 `plane` is a surface to move about and zoom, for a board or a map. It's given a rectangle for each thing on it and a function
 that shows one, and makes only those in view. `under` and `over` are for what's drawn behind and in front, such as `strokes`:

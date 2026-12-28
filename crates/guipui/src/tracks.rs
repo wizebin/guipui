@@ -4,44 +4,37 @@ use std::sync::Arc;
 
 /// How big each row or column of a `grid` is.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Tracks {
-    Uniform { count: usize, extent: f32 },
-    Sized(Arc<[f64]>),
-    Led { ends: Arc<[f64]>, count: usize, extent: f32 },
+pub struct Tracks {
+    /// Where each of the first few ends, which have sizes of their own.
+    ends: Arc<[f64]>,
+    /// How many come after them.
+    count: usize,
+    extent: f32,
 }
 
 impl Tracks {
     pub fn uniform(count: usize, extent: f32) -> Tracks {
-        Tracks::Uniform { count, extent }
+        Tracks::led([], count, extent)
     }
 
     /// Each with a size of its own.
     pub fn sized(extents: impl IntoIterator<Item = f32>) -> Tracks {
-        Tracks::Sized(ends(extents))
+        Tracks::led(extents, 0, 0.0)
     }
 
     /// The first few with sizes of their own, as for headings, and any number after them that are all one size.
     pub fn led(first: impl IntoIterator<Item = f32>, count: usize, extent: f32) -> Tracks {
-        Tracks::Led { ends: ends(first), count, extent }
+        Tracks { ends: ends(first), count, extent }
     }
 
     pub fn count(&self) -> usize {
-        match self {
-            Tracks::Uniform { count, .. } => *count,
-            Tracks::Sized(ends) => ends.len(),
-            Tracks::Led { ends, count, .. } => ends.len() + count,
-        }
+        self.ends.len() + self.count
     }
 
     /// How far along one starts.
     pub fn start(&self, index: usize) -> f64 {
-        match self {
-            Tracks::Uniform { count, extent } => index.min(*count) as f64 * f64::from(*extent),
-            Tracks::Sized(ends) => start_in(ends, index),
-            Tracks::Led { ends, count, extent } => {
-                start_in(ends, index) + index.saturating_sub(ends.len()).min(*count) as f64 * f64::from(*extent)
-            }
-        }
+        let after = index.saturating_sub(self.ends.len()).min(self.count);
+        start_in(&self.ends, index) + after as f64 * f64::from(self.extent)
     }
 
     pub fn extent(&self, index: usize) -> f32 {
@@ -54,17 +47,13 @@ impl Tracks {
 
     /// Which one is this far along.
     pub fn at(&self, position: f64) -> usize {
-        match self {
-            Tracks::Uniform { count, extent } if *extent > 0.0 => {
-                ((position.max(0.0) / f64::from(*extent)).floor() as usize).min(*count)
-            }
-            Tracks::Uniform { count, .. } => *count,
-            Tracks::Sized(ends) => ends.partition_point(|end| *end <= position),
-            Tracks::Led { ends, count, extent } => match ends.partition_point(|end| *end <= position) {
-                first if first < ends.len() => first,
-                first => first + Tracks::uniform(*count, *extent).at(position - start_in(ends, first)),
-            },
+        let first = self.ends.partition_point(|end| *end <= position);
+        if first < self.ends.len() {
+            return first;
         }
+        let past = (position - start_in(&self.ends, first)).max(0.0);
+        let after = if self.extent > 0.0 { (past / f64::from(self.extent)).floor() as usize } else { self.count };
+        first + after.min(self.count)
     }
 }
 

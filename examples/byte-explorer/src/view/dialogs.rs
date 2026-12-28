@@ -27,11 +27,11 @@ pub fn over(app: &App) -> Option<Element<Msg>> {
         Over::Highlight(draft) => Some(highlight(app, draft)),
         Over::Unsaved(leaving) => Some(unsaved(theme, leaving)),
         Over::Paste(words) => Some(paste(app, words)),
-        Over::Palette(commands) => Some(palette(PaletteProps {
-            commands: commands.clone(),
-            on_pick: Callback::new(Msg::Run),
-            on_close: Callback::new(|()| Msg::Dismiss),
-        })),
+        Over::Palette(commands) => Some(palette(PaletteProps::new(
+            commands.clone(),
+            Callback::new(Msg::Run),
+            Callback::new(|()| Msg::Dismiss),
+        ))),
     }
 }
 
@@ -155,14 +155,15 @@ fn highlight(app: &App, draft: &Draft) -> Element<Msg> {
         .group(Group::list(Axis::Horizontal))
         .children(Tint::ALL.map(|tint| swatch(theme, draft, tint)));
     let format = select(SelectProps {
-        name: "highlight-format".into(),
-        options: Format::all().map(|format| Arc::from(format.title())).collect(),
-        selected: Some(draft.format.place()),
-        placeholder: "".into(),
         width: 280.0,
-        on_select: Callback::with(draft.clone(), |draft, place| {
-            Msg::Change(Draft { format: Format::at(place), ..draft.clone() })
-        }),
+        ..SelectProps::new(
+            "highlight-format",
+            Format::all().map(|format| Arc::from(format.title())).collect(),
+            Some(draft.format.place()),
+            Callback::with(draft.clone(), |draft, place| {
+                Msg::Change(Draft { format: Format::at(place), ..draft.clone() })
+            }),
+        )
     })
     .label("Show it as");
     let body = column()

@@ -16,6 +16,7 @@ use crate::theme::{Theme, theme};
 
 /// Around everything when it's all shown.
 const MARGIN: f32 = 40.0;
+const SMALLEST: f32 = 1.0e-4;
 /// How far an arrow goes, and how much a key zooms.
 const STEP: f32 = 60.0;
 const CLOSER: f32 = 1.25;
@@ -43,6 +44,12 @@ impl Default for View {
     }
 }
 
+/// Zooming is within these, and never all the way to nothing, from which there's no way back.
+fn limited(zoom: f32, (least, most): (f32, f32)) -> f32 {
+    let least = least.max(SMALLEST);
+    if zoom.is_nan() { least } else { zoom.clamp(least, most.max(least)) }
+}
+
 impl View {
     /// From a place on the plane to one on the element.
     pub fn shown(&self, at: Point) -> Point {
@@ -65,8 +72,8 @@ impl View {
     }
 
     /// Closer by a factor, within limits, with what's at `still` on the element staying there.
-    pub fn zoomed(self, by: f32, still: Point, (least, most): (f32, f32)) -> View {
-        let zoom = (self.zoom * by).clamp(least, most);
+    pub fn zoomed(self, by: f32, still: Point, limits: (f32, f32)) -> View {
+        let zoom = limited(self.zoom * by, limits);
         let place = self.place(still);
         View { corner: Point::new(still.x - place.x * zoom, still.y - place.y * zoom), zoom }
     }
@@ -78,10 +85,10 @@ impl View {
     }
 
     /// All of an area with a little room around it, though never larger than it is.
-    pub fn fitting(area: Rect, size: Size, (least, most): (f32, f32)) -> View {
+    pub fn fitting(area: Rect, size: Size, limits: (f32, f32)) -> View {
         let part = |room: f32, length: f32| (room - MARGIN * 2.0).max(room * 0.5) / length.max(1.0);
         let zoom = part(size.width, area.width).min(part(size.height, area.height));
-        View { corner: Point::ZERO, zoom: zoom.min(1.0).clamp(least, most) }.centred(area.center(), size)
+        View { corner: Point::ZERO, zoom: limited(zoom.min(1.0), limits) }.centred(area.center(), size)
     }
 }
 
@@ -102,7 +109,7 @@ pub struct PlaneProps<M> {
     /// What's shown, if the application says so. Otherwise the plane remembers it.
     pub view: Option<View>,
     /// What a plane that remembers it shows until it's moved, which is everything if this doesn't say.
-    pub starts: Option<View>,
+    pub starts_at: Option<View>,
     /// Told as it's moved or zoomed.
     pub on_view: Callback<View, M>,
     /// The least and the most it can be zoomed.
@@ -130,7 +137,7 @@ impl<M> PlaneProps<M> {
             under: None,
             over: None,
             view: None,
-            starts: None,
+            starts_at: None,
             on_view: Callback::Nothing,
             zooms: (0.05, 4.0),
             drags: true,
@@ -167,7 +174,7 @@ impl<M> PartialEq for PlaneProps<M> {
             && self.under == other.under
             && self.over == other.over
             && self.view == other.view
-            && self.starts == other.starts
+            && self.starts_at == other.starts_at
             && self.on_view == other.on_view
             && self.zooms == other.zooms
             && self.drags == other.drags
@@ -298,7 +305,8 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &PlaneProps<M>) 
     let (size, zooms) = (*sized.get(), props.zooms);
     let all = props.areas.iter().copied().reduce(|all, next| all.around(&next)).unwrap_or(Rect::ZERO);
     let whole = View::fitting(all, size, zooms);
-    let view = props.view.or(*kept.get()).or(props.starts).unwrap_or(whole);
+    let view = props.view.or(*kept.get()).or(props.starts_at).unwrap_or(whole);
+    let view = View { zoom: limited(view.zoom, (SMALLEST, 1.0 / SMALLEST)), ..view };
     now.set(view);
 
     let (keep, told, on_view) = (kept.setter(), now.clone(), props.on_view.clone());

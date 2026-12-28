@@ -55,6 +55,7 @@ impl Default for Extras {
     }
 }
 
+/// Begin with `CodeEditorProps::new`, and change what should be different.
 pub struct CodeEditorProps<M> {
     pub name: Arc<str>,
     pub label: Arc<str>,
@@ -64,8 +65,30 @@ pub struct CodeEditorProps<M> {
     pub extras: Extras,
     pub plugins: Vec<Plugin>,
     pub on_change: Callback<String, M>,
-    /// Given what's written, on Cmd+Enter or Ctrl+Enter. Without one those begin a new line below.
-    pub on_submit: Option<Callback<String, M>>,
+    /// Given what's written, on Cmd+Enter or Ctrl+Enter. With none to tell those begin a new line below.
+    pub on_submit: Callback<String, M>,
+}
+
+impl<M> CodeEditorProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        label: impl Into<Arc<str>>,
+        source: impl Into<Arc<str>>,
+        language: Language,
+        on_change: Callback<String, M>,
+    ) -> CodeEditorProps<M> {
+        CodeEditorProps {
+            name: name.into(),
+            label: label.into(),
+            source: source.into(),
+            language,
+            size: 14.0,
+            extras: Extras::default(),
+            plugins: Vec::new(),
+            on_change,
+            on_submit: Callback::Nothing,
+        }
+    }
 }
 
 impl<M> Clone for CodeEditorProps<M> {
@@ -119,9 +142,9 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &CodeEditorProps
         .paint(Paint { color: Some(theme.text), ..Paint::default() })
         .on_change(move |text| on_change.call(text.to_owned()));
     let field = plugins.into_iter().chain(own.into_iter().flatten()).fold(field, Element::plugin);
-    let field = match on_submit {
-        Some(submit) => field.on_submit(submit.call(source.to_string())),
-        None => field,
+    let field = match on_submit.is_nothing() {
+        false => field.on_submit(on_submit.call(source.to_string())),
+        true => field,
     };
     let numbers = column().pad_xy(14, 0).shrink(0).child(line_numbers(&theme, lines, size));
     scroll().key(format!("{name}-scroll")).expand(1).width(Length::Fill(1.0)).child(

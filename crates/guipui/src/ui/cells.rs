@@ -14,6 +14,13 @@ pub(super) struct Celled {
     pinned: [bool; 2],
 }
 
+impl Celled {
+    /// Whether it began in what doesn't scroll this way.
+    pub fn stays_put(&self, axis: Axis) -> bool {
+        self.pinned[usize::from(axis == Axis::Horizontal)]
+    }
+}
+
 struct Near {
     cell: (usize, usize),
     pinned: [bool; 2],
@@ -38,13 +45,20 @@ impl<M: Clone> Ui<M> {
             (apart(at.y, rect.y, rect.bottom()), apart(at.x, rect.x, rect.right()))
         };
         let cells = nodes[holder + 1..].iter().take_while(|node| node.parent.is_some_and(|parent| parent >= holder));
-        let cells = cells.filter(|node| node.parent == Some(holder) && node.is_visible() && node.cell.is_some());
+        let headings = self.tree.headings(nodes[holder].id);
+        let cells = cells.filter(|node| node.parent == Some(holder) && node.is_visible());
+        let cells = cells.filter(|node| node.cell.is_some_and(|(row, _)| row >= headings));
         let near = cells.filter(taken).map(|node| (away(node), node)).min_by(|(one, first), (other, second)| {
             let drawn_over = (second.pinned_x, second.pinned_y).cmp(&(first.pinned_x, first.pinned_y));
             one.0.total_cmp(&other.0).then(one.1.total_cmp(&other.1)).then(drawn_over)
         });
         near.and_then(|(away, node)| {
-            Some(Near { cell: node.cell?, pinned: [node.pinned_y, node.pinned_x], inside: away == (0.0, 0.0) })
+            let (row, column) = node.cell?;
+            Some(Near {
+                cell: (row - headings, column),
+                pinned: [node.pinned_y, node.pinned_x],
+                inside: away == (0.0, 0.0),
+            })
         })
     }
 
@@ -68,10 +82,16 @@ impl<M: Clone> Ui<M> {
     /// A button in a cell keeps its presses, as a field does.
     fn celled_at(&self, target: usize, position: Point) -> Option<Celled> {
         let hears = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.cells.is_some());
-        let holder = self.nearest(target, hears)?;
+        let holder = self.nearest_under(target, hears)?;
         let pressed = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.press.is_some());
         let button = self.nearest(target, pressed).filter(|index| self.layout.is_within(*index, holder));
         if button.is_some_and(|index| index != holder && self.layout.nodes[index].cell.is_none()) {
+            return None;
+        }
+        let headings = self.tree.headings(self.layout.nodes[holder].id);
+        let is_heading =
+            |node: &Node<M>| node.parent == Some(holder) && node.cell.is_some_and(|(row, _)| row < headings);
+        if self.nearest(target, is_heading).is_some() {
             return None;
         }
         let Near { cell, pinned, inside } = self.cell_near(holder, position, None)?;
@@ -98,8 +118,15 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn release_cells(&mut self, press: &Press, messages: &mut Vec<M>) {
-        if let Some(celled) = press.celled {
+        let Some(celled) = press.celled else { return };
+        let (row, column) = celled.cell;
+        if self.tree.has_cell(celled.holder, (row + self.tree.headings(celled.holder), column)) {
             self.tell_cells(celled, press, PointerPhase::Up, messages);
+            return;
+        }
+        let Some(holder) = self.layout.index.get(&celled.holder).copied() else { return };
+        if let Some(Near { cell, .. }) = self.cell_near(holder, press.last, Some(celled.pinned)) {
+            self.tell_cells(Celled { cell, inside: false, ..celled }, press, PointerPhase::Up, messages);
         }
     }
 

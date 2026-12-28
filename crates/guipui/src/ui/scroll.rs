@@ -33,14 +33,20 @@ impl<M: Clone> Ui<M> {
     pub(super) fn thumb_at(&self, position: Point) -> Option<(Track, f32)> {
         let style = self.scrollbars?;
         let top = self.hit(position, Node::is_there)?;
-        self.scroll_chain(top).into_iter().find_map(|(region, info)| {
+        let floats = successors(Some(top), |index| self.layout.nodes[*index].parent)
+            .find(|index| self.layout.nodes[*index].floating);
+        let reached = |region: usize| floats.is_none_or(|floats| region >= floats);
+        self.scroll_chain(top).into_iter().filter(|(region, _)| reached(*region)).find_map(|(region, info)| {
             if self.layout.nodes[region].bare {
                 return None;
             }
             let (bar, thumb) = scrollbar(&info, &Scrollbars { thickness: style.wide, ..style })?;
             // A pointer pushed to the side of a window that fills the screen is past the bar.
             let axis = info.axis;
-            let position = Point::new(position.x.min(bar.right() - 0.5), position.y.min(bar.bottom() - 0.5));
+            let pushed = Point::new(position.x.min(bar.right() - 0.5), position.y.min(bar.bottom() - 0.5));
+            let Rect { x, y, width, height } = info.edge;
+            let position =
+                if Rect::new(x, y, width + 1.0, height + 1.0).contains(position) { pushed } else { position };
             let held = if thumb.contains(position) {
                 axis.of(position) - axis.start(&thumb)
             } else {
@@ -130,6 +136,9 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn scroll_region(&mut self, track: Track, amount: f64) -> f64 {
+        if amount.is_nan() {
+            return 0.0;
+        }
         let (id, axis) = track;
         let Some(info) = self.layout.get(id).and_then(|node| node.track(axis)) else { return amount };
         let state = self.scrolls.entry(track).or_default();
@@ -311,7 +320,10 @@ impl<M: Clone> Ui<M> {
         for _ in 0..16 {
             self.refresh();
             let Some(node) = self.layout.find(key) else { return false };
-            let row = row + self.tree.headings(node.id);
+            let row = row.saturating_add(self.tree.headings(node.id));
+            if self.tree.is_pinned(node.id, row) {
+                return true;
+            }
             let Some((axis, start, extent)) = self.tree.row_span(node.id, row) else { return false };
             let Some(info) = node.track(axis) else { return false };
             let node_id = node.id;

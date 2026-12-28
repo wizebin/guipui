@@ -14,10 +14,10 @@ use guipui_widgets::controls::{Steps, slider, stepped_slider};
 use guipui_widgets::menu::MenuItem;
 use guipui_widgets::menu_button::{MenuButtonProps, menu_button};
 use guipui_widgets::progress::{level_meter, progress_bar};
-use guipui_widgets::reorder::{Moved, ReorderProps, reorder};
+use guipui_widgets::reorder::{Heights, Moved, ReorderProps, reorder};
 use guipui_widgets::theme::{Theme, Tint};
 use guipui_widgets::toast::{Toast, toasts};
-use guipui_widgets::tree::{Branch, Move, Spot, TreeProps, tree};
+use guipui_widgets::tree::{Branch, BranchMoved, Spot, TreeProps, tree};
 
 const THEME: Theme = Theme::DARK;
 
@@ -28,7 +28,7 @@ enum Msg {
     Chosen(usize),
     Gone(u64),
     Picked(Vec<usize>),
-    Moved(Move),
+    Moved(BranchMoved),
     Color(Color),
 }
 
@@ -124,7 +124,7 @@ fn props() -> TreeProps<Msg> {
         selected: Some(vec![0]),
         picks_all: true,
         aside: Some(Function::new(|path: Vec<usize>| (path == [1]).then(|| text("12")))),
-        on_move: Some(Callback::new(Msg::Moved)),
+        on_move: Callback::new(Msg::Moved),
         ..TreeProps::new("food", food(), Callback::new(Msg::Picked))
     }
 }
@@ -143,10 +143,11 @@ fn a_tree_can_pick_what_holds_others_and_open_by_its_arrow() {
 fn planted(cx: &mut Cx, _: &()) -> Element<Msg> {
     let branches = cx.state("branches", food);
     let change = branches.setter();
-    let on_move = Callback::new(move |moved: Move| change.update(move |branches| moved.apply(Arc::make_mut(branches))));
+    let on_move =
+        Callback::new(move |moved: BranchMoved| change.update(move |branches| moved.apply(Arc::make_mut(branches))));
     tree(TreeProps {
-        opened: vec![vec![0]],
-        on_move: Some(on_move),
+        starts_open: vec![vec![0]],
+        on_move,
         ..TreeProps::new("food", branches.get().clone(), Callback::new(Msg::Picked))
     })
 }
@@ -156,7 +157,7 @@ fn a_branch_is_dragged_elsewhere_and_what_was_open_stays_so() {
     let mut still = ui(tree(props()));
     let (nut, fruit) = (still.rect("food-Nut").center(), still.rect("food-Fruit").center());
     let told = still.drag_mouse(nut, fruit, 4).messages;
-    assert_eq!(told, [Msg::Moved(Move { from: vec![1], to: vec![0], spot: Spot::Inside })]);
+    assert_eq!(told, [Msg::Moved(BranchMoved { from: vec![1], to: vec![0], spot: Spot::Inside })]);
     assert_eq!(still.drag_mouse(nut, Point::new(nut.x, nut.y + 5.0), 1).messages, [], "not into itself");
     let mut ui = ui(component(planted, ()));
     let (fruit, seed) = (ui.rect("food-Fruit").center(), ui.rect("food-Seed"));
@@ -169,7 +170,7 @@ fn what_is_open_stays_so_as_others_come_before_it() {
     let shown = |branches: Vec<Branch>| {
         let opened = vec![vec![1]];
         let props = TreeProps::new("food", Arc::new(branches), Callback::new(Msg::Picked));
-        column().size(400, 300).child(tree(TreeProps { opened, ..props }))
+        column().size(400, 300).child(tree(TreeProps { starts_open: opened, ..props }))
     };
     let fruit = || Branch::holding("Fruit", vec![Branch::leaf("Apple")]);
     let bread = || Branch::holding("Bread", vec![Branch::leaf("Rye")]);
@@ -263,7 +264,7 @@ fn a_row_that_was_just_focused_moves_with_the_keys() {
 
 #[test]
 fn long_rows_that_differ_are_only_made_in_view() {
-    let props = ReorderProps { row_guess: Some(40.0), ..in_order(5000) };
+    let props = ReorderProps { heights: Heights::About(40.0), ..in_order(5000) };
     let mut ui = Ui::new(Size::new(300.0, 300.0), column().fill().child(reorder(props)));
     assert!(ui.find("row-0").is_some() && ui.find("row-100").is_none());
     ui.scroll_to_row("list", 4000);

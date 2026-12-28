@@ -18,12 +18,9 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let open = cx.state("open", || false);
     let edge = cx.state("edge", || Edge::Left);
     let props = DrawerProps {
-        name: "places".into(),
-        label: "Places".into(),
         edge: *edge.get(),
-        open: *open.get(),
         size: 180.0,
-        on_change: open.setter().into(),
+        ..DrawerProps::new("places", "Places", *open.get(), open.setter().into())
     };
     let places = ["Home", "Library", "Settings"]
         .map(|name| button(&theme, name, Tone::Plain).key(name).width(Length::Fill(1.0)).on_press(open.set(false)));

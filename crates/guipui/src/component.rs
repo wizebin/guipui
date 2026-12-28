@@ -68,6 +68,9 @@ pub enum Action<M> {
     Wish(Wish),
     Text(TextCommand),
     Restyle(Restyle),
+    /// Does nothing, though it was heard, so that what's around it isn't asked.
+    Heard,
+    /// Leaves it to what's around it.
     Nothing,
 }
 
@@ -115,6 +118,7 @@ impl<M: Clone> Clone for Action<M> {
             Action::Wish(wish) => Action::Wish(wish.clone()),
             Action::Text(command) => Action::Text(*command),
             Action::Restyle(change) => Action::Restyle(change.clone()),
+            Action::Heard => Action::Heard,
             Action::Nothing => Action::Nothing,
         }
     }
@@ -148,11 +152,6 @@ impl<M, N> Mapping<M, N> {
 }
 
 impl<M> Action<M> {
-    /// Does nothing, though it was heard, so that what's around it isn't asked.
-    pub fn heard() -> Action<M> {
-        Action::Batch(Vec::new())
-    }
-
     pub(crate) fn or_else(self, other: impl FnOnce() -> Action<M>) -> Action<M> {
         if matches!(self, Action::Nothing) { other() } else { self }
     }
@@ -177,6 +176,7 @@ impl<M: Send + Sync + 'static> Action<M> {
             Action::Wish(wish) => Action::Wish(wish),
             Action::Text(command) => Action::Text(command),
             Action::Restyle(change) => Action::Restyle(change),
+            Action::Heard => Action::Heard,
             Action::Nothing => Action::Nothing,
         }
     }
@@ -286,7 +286,10 @@ where
     Second: IntoAction<M, SecondMarker>,
 {
     fn into_action(self) -> Action<M> {
-        Action::Batch(vec![self.0.into_action(), self.1.into_action()])
+        match (self.0.into_action(), self.1.into_action()) {
+            (Action::Nothing, other) | (other, Action::Nothing) => other,
+            (first, second) => Action::Batch(vec![first, second]),
+        }
     }
 }
 
@@ -944,11 +947,19 @@ impl<In, Out> std::fmt::Debug for Function<In, Out> {
     }
 }
 
-/// What a component does with something it has to tell, equal to another as a `Function` is.
+/// What a component does with something it has to tell, equal to another as a `Function` is. A component may call it ahead
+/// of time to have the message ready, so let it only make one, and read a clock or change anything in `update`.
 pub enum Callback<T, M> {
     Nothing,
     Set(Setter<T>),
     Call(Function<T, Action<M>>),
+}
+
+impl<T, M> Callback<T, M> {
+    /// Whether there's no one to tell.
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Callback::Nothing)
+    }
 }
 
 impl<T, M> Clone for Callback<T, M> {

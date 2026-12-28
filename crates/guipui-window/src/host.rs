@@ -759,7 +759,10 @@ impl<M: Clone> Host<M> {
         }
         let seconds = pane.catch_up(now);
         let messages = pane.ui.tick(seconds);
-        pane.ui.display_list();
+        // What `update` shows for them has to be there first, for a handler that asked for the focus to go to it.
+        if messages.is_empty() {
+            pane.ui.display_list();
+        }
         self.deliver(messages);
     }
 

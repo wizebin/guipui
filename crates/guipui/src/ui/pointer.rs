@@ -59,6 +59,7 @@ impl<M: Clone> Ui<M> {
             | Event::Secondary { position }
             | Event::Button { position, .. }
             | Event::Scroll { position, .. }
+            | Event::Notch { position, .. }
             | Event::Fling { position, .. }
             | Event::Pinch { position, .. }
             | Event::FilesOver { position: Some(position) }
@@ -111,6 +112,13 @@ impl<M: Clone> Ui<M> {
             size: node.rect.size(),
             modifiers: self.modifiers,
         }
+    }
+
+    /// Up through what it's in, but not from what floats to what that came from.
+    pub(super) fn nearest_under(&self, index: usize, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
+        let nodes = &self.layout.nodes;
+        successors(Some(index), |index| nodes[*index].parent.filter(|_| !nodes[*index].floating))
+            .find(|index| accepts(&nodes[*index]))
     }
 
     pub(super) fn nearest(&self, index: usize, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
@@ -334,7 +342,7 @@ impl<M: Clone> Ui<M> {
         // A mouse doesn't scroll by dragging, so a list leaves its presses to what it's in.
         if let Some(index) = target.filter(|index| mouse && self.layout.nodes[*index].only_scrolls()) {
             let hears = |node: &Node<M>| node.claims_pointer() && !node.only_scrolls();
-            target = self.nearest(index, hears).or(target);
+            target = self.nearest_under(index, hears).or(target);
         }
         let mut messages = Vec::new();
         let mut captured = false;
@@ -373,6 +381,7 @@ impl<M: Clone> Ui<M> {
         }
         let stale = |press: &Press| press.idle >= STALE_PRESS_SECONDS && !press.captured && press.swiping.is_none();
         self.presses.retain(|press| press.pointer != pointer && !stale(press));
+        let lets_go = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.let_go.is_some());
         let mut press = Press {
             clicks: self.counted.count,
             celled: None,
@@ -381,6 +390,7 @@ impl<M: Clone> Ui<M> {
             last: position,
             kind,
             target: target.map(|index| self.layout.nodes[index].id),
+            lets_go: target.and_then(|index| self.nearest(index, lets_go)).map(|index| self.layout.nodes[index].id),
             captured,
             selecting,
             thumb,
@@ -691,7 +701,10 @@ impl<M: Clone> Ui<M> {
     }
 
     fn tell_let_go(&mut self, press: &Press, messages: &mut Vec<M>) {
-        if let Some(action) = press.target.filter(|_| press.captured).and_then(|target| self.on_let_go(target)) {
+        let Some(target) = press.target.filter(|_| press.captured) else { return };
+        // What was held may be gone, but not what listens around it.
+        let action = self.on_let_go(target).or_else(|| self.on_let_go(press.lets_go?));
+        if let Some(action) = action {
             self.act(action, messages);
         }
     }

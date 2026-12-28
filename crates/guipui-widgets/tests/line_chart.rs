@@ -83,7 +83,7 @@ fn steps_are_round_and_numbers_short() {
 fn the_lines_across_can_be_chosen() {
     let line = Line::new("Memory", vec![(0.0, 3.0), (10.0, 12.0)]);
     let marks = Some([0.0, 4.0, 8.0, 16.0].into());
-    let mut ui = ui(LineChartProps { marks, ..LineChartProps::new("load", "Load", vec![line]) });
+    let mut ui = ui(LineChartProps { up_marks: marks, ..LineChartProps::new("load", "Load", vec![line]) });
     ui.run(0.1);
     let texts = ui.visible_texts();
     assert!(["0", "4", "8", "16"].iter().all(|mark| texts.iter().any(|text| text == mark)), "{texts:?}");

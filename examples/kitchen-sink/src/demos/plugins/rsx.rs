@@ -40,15 +40,16 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let [numbers, matches, brackets, close_pairs, own] = *on.get();
     let chores = cx.memo("chores", theme, || chores(theme.danger.with_alpha(0.45)));
     let editor = code_editor(CodeEditorProps {
-        name: "editor".into(),
-        label: "Source".into(),
-        source: source.get().as_str().into(),
-        language: Language::rust(),
         size: 13.0,
         extras: Extras { numbers, matches, brackets, close_pairs },
         plugins: if own { vec![chores] } else { Vec::new() },
-        on_change: Callback::Set(source.setter()),
-        on_submit: None,
+        ..CodeEditorProps::new(
+            "editor",
+            "Source",
+            source.get().as_str(),
+            Language::rust(),
+            Callback::Set(source.setter()),
+        )
     });
     let switches = NAMES.into_iter().enumerate().map(|(place, name)| {
         let turned = turn.update(move |on| on[place] = !on[place]);

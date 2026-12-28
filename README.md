@@ -104,4 +104,4 @@ fn main() -> Result<(), RunError> {
 
 guipui is under the [MIT license](LICENSE), and [CONTRIBUTING.md](CONTRIBUTING.md) is for working on it. The fonts are
 under the SIL Open Font License, which is beside each: Inter in `guipui-window`, JetBrains Mono and Noto Sans Hebrew in
-the kitchen sink, and two that only tests use.
+the kitchen sink, JetBrains Mono in the byte explorer, and two that only tests use.

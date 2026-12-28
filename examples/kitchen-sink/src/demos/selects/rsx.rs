@@ -19,14 +19,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     rsx! {
         <column gap=10>
             <row>
-                {select(SelectProps {
-                    name: "planet".into(),
-                    options: PLANETS.map(Arc::from).to_vec(),
-                    selected: *planet.get(),
-                    placeholder: "Pick a planet".into(),
-                    width: 220.0,
-                    on_select: Callback::new(move |place| land.set(Some(place))),
-                })}
+                {select(SelectProps { placeholder: "Pick a planet".into(), width: 220.0, ..SelectProps::new("planet", PLANETS.map(Arc::from).to_vec(), *planet.get(), Callback::new(move |place| land.set(Some(place)))) })}
             </row>
             <text key="said" font_size={theme.text_size} color={theme.muted}>{said}</text>
         </column>

@@ -22,11 +22,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         fruit => format!("{fruit} is your own"),
     };
     let choice = combo(ComboProps {
-        name: "fruit".into(),
-        value: fruit.get().as_str().into(),
-        options: FRUIT.map(Arc::from).to_vec(),
         placeholder: "Any fruit".into(),
-        on_change: fruit.setter().into(),
+        ..ComboProps::new("fruit", fruit.get().as_str(), FRUIT.map(Arc::from).to_vec(), fruit.setter().into())
     });
     column()
         .gap(10)

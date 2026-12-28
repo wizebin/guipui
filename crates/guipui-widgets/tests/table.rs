@@ -7,15 +7,16 @@ use guipui::event::{Direction, Event, Key, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
 use guipui::platform::MemoryClipboard;
 use guipui::ui::Ui;
-use guipui_widgets::table::{Cells, Column, Order, Selection, Selects, TableProps, table};
+use guipui_widgets::reorder::Moved;
+use guipui_widgets::table::{Cell, Cells, Column, Order, Selection, Selects, TableProps, table};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Msg {
     Selected(Selection),
-    Picked((usize, usize)),
-    Opened((usize, usize)),
+    Picked(Cell),
+    Opened(Cell),
     Sorted((usize, Order)),
-    Moved((usize, usize)),
+    Moved(Moved),
 }
 
 const MOUSE: PointerId = PointerId::MOUSE;
@@ -49,7 +50,8 @@ fn drag(ui: &mut Ui<Msg>, from: (f32, f32), to: (f32, f32)) -> Vec<Msg> {
 }
 
 fn block(from: (usize, usize), to: (usize, usize)) -> Msg {
-    Msg::Selected(Selection { from, to })
+    let cell = |(row, column)| Cell::new(row, column);
+    Msg::Selected(Selection { from: cell(from), to: cell(to) })
 }
 
 #[test]
@@ -102,6 +104,10 @@ fn rows_are_selected_whole_and_the_application_may_say_which() {
     assert_eq!(ui.by_role(Role::Cell, "4:0").selected, Some(true), "it's the application's to change");
 }
 
+fn moved(key: &str, from: usize, to: usize) -> Msg {
+    Msg::Moved(Moved { key: key.into(), from_list: "files".into(), from, to })
+}
+
 #[test]
 fn headings_sort_and_move() {
     let all = || TableProps {
@@ -115,31 +121,31 @@ fn headings_sort_and_move() {
     assert_eq!(ui.click(Point::new(120.0, 10.0)).messages, [Msg::Sorted((1, Order::Descending))]);
     assert_eq!(ui.by_role(Role::ColumnHeader, "size").description.as_deref(), Some("Sorted upwards"));
     ui.tick(0.02);
-    assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Right).alt()).messages, [Msg::Moved((1, 2))]);
-    for (to, moved) in [(290.0, Some((0, 2))), (160.0, Some((0, 1))), (110.0, None), (50.0, None)] {
+    assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Right).alt()).messages, [moved("size", 1, 2)]);
+    for (to, to_place) in [(290.0, Some(2)), (160.0, Some(1)), (110.0, None), (50.0, None)] {
         let mut ui = made(all());
         let messages = drag(&mut ui, (20.0, 10.0), (to, 10.0));
-        let dropped: Vec<Msg> = moved.map(Msg::Moved).into_iter().collect();
+        let dropped: Vec<Msg> = to_place.map(|to| moved("name", 0, to)).into_iter().collect();
         assert_eq!(messages, dropped, "dropped at {to}");
     }
 }
 
 #[test]
 fn a_cell_shows_what_it_is_given_and_has_the_keys_while_it_is_edited() {
-    let field = |editing: Option<(usize, usize)>| {
-        let cell = Function::with(editing, |editing: &Option<(usize, usize)>, at: (usize, usize)| {
+    let field = |editing: Option<Cell>| {
+        let cell = Function::with(editing, |editing: &Option<Cell>, at: Cell| {
             (*editing == Some(at)).then(|| input("words").key("field").fill())
         });
-        page(TableProps { cell: Some(cell), editing, on_open: Callback::new(Msg::Opened), ..props(10) })
+        page(TableProps { own_cell: Some(cell), editing, on_open: Callback::new(Msg::Opened), ..props(10) })
     };
     let mut ui = Ui::new(Size::new(300.0, 200.0), field(None));
     ui.click(Point::new(110.0, 50.0));
     let twice = ui.click(Point::new(110.0, 50.0)).messages;
-    assert!(twice.contains(&Msg::Opened((1, 1))), "{twice:?}");
+    assert!(twice.contains(&Msg::Opened(Cell::new(1, 1))), "{twice:?}");
     ui.display_list();
     ui.tick(0.02);
-    assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Function(2))).messages, [Msg::Opened((1, 1))]);
-    ui.set_root(field(Some((1, 1))));
+    assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Function(2))).messages, [Msg::Opened(Cell::new(1, 1))]);
+    ui.set_root(field(Some(Cell::new(1, 1))));
     ui.focus_key("field");
     ui.display_list();
     ui.tick(0.02);
@@ -193,11 +199,12 @@ fn a_press_selects_its_row_though_the_application_says_what_is_selected() {
 
 #[test]
 fn a_button_in_a_cell_only_does_its_own() {
-    let button =
-        |(_, column)| (column == 1).then(|| row().child(row().size(20, 10).key("more").on_press(Msg::Picked((9, 9)))));
-    let own = TableProps { cell: Some(Function::new(button)), selects: Selects::Row, ..props(1) };
+    let button = |cell: Cell| {
+        (cell.column == 1).then(|| row().child(row().size(20, 10).key("more").on_press(Msg::Picked(Cell::new(9, 9)))))
+    };
+    let own = TableProps { own_cell: Some(Function::new(button)), selects: Selects::Row, ..props(1) };
     let mut ui = Ui::new(Size::new(300.0, 300.0), table(own));
-    assert_eq!(ui.click_key("more").messages, [Msg::Picked((9, 9))]);
+    assert_eq!(ui.click_key("more").messages, [Msg::Picked(Cell::new(9, 9))]);
     assert_eq!(ui.click_key("files-cell-0-name").messages, [Msg::Selected(Selection::cell(0, 0))]);
 }
 
@@ -213,7 +220,7 @@ fn a_row_asked_for_is_one_of_the_tables_own() {
 
 #[test]
 fn it_tells_which_row_the_pointer_is_on_and_leaves_the_space_under_them_alone() {
-    let hovered = |row: Option<usize>| Msg::Picked((row.unwrap_or(99), 0));
+    let hovered = |row: Option<usize>| Msg::Picked(Cell::new(row.unwrap_or(99), 0));
     let mut ui = Ui::new(Size::new(300.0, 200.0), table(TableProps { on_hover: Callback::new(hovered), ..props(3) }));
     assert_eq!(ui.hover(Point::new(20.0, 30.0)).messages, [hovered(Some(0))]);
     assert_eq!(ui.hover(Point::new(20.0, 50.0)).messages.last(), Some(&hovered(Some(1))));

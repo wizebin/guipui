@@ -13,11 +13,18 @@ use crate::controls::{Tone, button};
 use crate::theme::{Theme, theme};
 use crate::words::{Words, filled, words};
 
+/// Begin with `ShortcutsProps::new`, and change what should be different.
 pub struct ShortcutsProps<M> {
     pub commands: Vec<CommandInfo>,
     pub keymap: Keymap,
     /// Given the changed one to pass to `Ui::set_keymap`, and to save.
     pub on_change: Callback<Keymap, M>,
+}
+
+impl<M> ShortcutsProps<M> {
+    pub fn new(commands: Vec<CommandInfo>, keymap: Keymap, on_change: Callback<Keymap, M>) -> ShortcutsProps<M> {
+        ShortcutsProps { commands, keymap, on_change }
+    }
 }
 
 impl<M> Clone for ShortcutsProps<M> {

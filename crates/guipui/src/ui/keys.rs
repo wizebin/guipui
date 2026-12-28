@@ -1,3 +1,5 @@
+use std::iter::successors;
+
 use crate::command::{Command as Offer, Value};
 use crate::component::Action;
 use crate::event::{Direction, Event, Key, Modifiers, Response, Shortcut, steer};
@@ -161,8 +163,10 @@ impl<M: Clone> Ui<M> {
 
     /// What the focused element, or what it's in, does with an arrow.
     pub(super) fn steered(&self, direction: Direction) -> Option<Action<M>> {
-        let nodes = self.chain(self.focus).into_iter().filter_map(|id| self.layout.get(id));
-        nodes.filter(|node| !node.disabled).find_map(|node| self.steer(node, direction))
+        let nodes = &self.layout.nodes;
+        let up = |index: &usize| nodes[*index].parent.filter(|_| !nodes[*index].floating);
+        let chain = successors(self.focused_index(), up).map(|index| &nodes[index]);
+        chain.filter(|node| !node.disabled).find_map(|node| self.steer(node, direction))
     }
 
     fn page_key(&mut self, pressed: &Shortcut) -> bool {
@@ -180,7 +184,8 @@ impl<M: Clone> Ui<M> {
         let scrolls = |(_, info): &(usize, ScrollInfo)| info.axis == Axis::Vertical && info.max_offset() > 0.5;
         let around = |index| self.scroll_chain(index).into_iter().find(scrolls);
         let pointed = || around(self.hover.and_then(|id| self.layout.index.get(&id).copied())?);
-        let reachable = |index: usize| self.answering().is_none_or(|scope| self.layout.is_within(index, scope));
+        let answering = self.answering();
+        let reachable = |index: usize| answering.is_none_or(|scope| self.layout.is_within(index, scope));
         let any = || (0..self.layout.nodes.len()).filter(|index| reachable(*index)).find_map(around);
         let found = match self.focused_index() {
             Some(focused) => around(focused),
@@ -205,9 +210,10 @@ impl<M: Clone> Ui<M> {
     }
 
     fn bound_where(&self, pressed: &Shortcut, fixed: bool, wanted: impl Fn(&Offer<M>) -> bool) -> Option<Bound<M>> {
+        let answering = self.answering();
         self.layout.nodes.iter().enumerate().rev().filter(|(_, node)| !node.disabled).find_map(|(index, node)| {
             let handlers = node.handlers.as_ref()?;
-            if self.answering().is_some_and(|scope| !self.layout.is_within(index, scope)) {
+            if answering.is_some_and(|scope| !self.layout.is_within(index, scope)) {
                 return None;
             }
             let shortcut = handlers.shortcuts.iter().find(|(shortcut, _)| shortcut == pressed);

@@ -31,6 +31,8 @@ Demos are in `src/demos/<name>/rsx.rs` and `builders.rs`. Reusable components ar
 | show a great many rows? | `long_list` (all one height), `conversation` (any height), `many_tiles`, `table` |
 | show things inside things? | `tree` |
 | zoom with two fingers? | `zooming` |
+| place things on a board that's moved and zoomed? | `planes` |
+| open a menu from a button? | `menu_buttons` |
 | let people put things in order? | `reorder`, `boards` (between lists) |
 | draw a chart? | `line_chart`, `bar_chart`, `donut` |
 | show progress, a state or a person? | `progress`, `badges`, `avatars` |
@@ -46,7 +48,7 @@ Demos are in `src/demos/<name>/rsx.rs` and `builders.rs`. Reusable components ar
 
 - Cmd K (Ctrl K elsewhere) searches, and Enter opens the best match.
 - Tab and Shift Tab move between controls. The arrows move within lists, charts, calendars and sliders.
-- Enter presses. On a row to reorder it picks the row up, the arrows move it, and Enter puts it down.
+- Enter presses. Alt with the arrows, Home or End moves a row to reorder.
 - F12 shows how anything is laid out, in a debug build.
 
 ## Limits

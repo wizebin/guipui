@@ -567,6 +567,8 @@ impl Builder<'_> {
     fn text(&mut self, rect: &Rect, content: &TextContent, color: Color) -> Result<(), AtlasFull> {
         let Placing { clip, transform, opacity, .. } = self.placing();
         let seen = transform.is_identity().then(|| clip.rect());
+        let cut = clip.rect();
+        let near = Rect::new(cut.x - 2.0, cut.y - 2.0, cut.width + 4.0, cut.height + 4.0);
         let lettering = Lettering::new(&self.placing(), rect, content, self.scale);
         let detail = lettering.detail;
         let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen);
@@ -586,8 +588,12 @@ impl Builder<'_> {
                     [255, 255, 255, mask.data[at]]
                 }
             };
-            let entry = self.atlas.entry(&glyph.mask, mask.width, mask.height, texel).ok_or(AtlasFull)?;
             let local = lettering.letter(glyph.x, glyph.y, mask.width, mask.height);
+            // Out of view they would only fill the atlas, which has a size.
+            if seen.is_none() && transform.bounds(&local).is_some_and(|shown| !shown.intersects(&near)) {
+                continue;
+            }
+            let entry = self.atlas.entry(&glyph.mask, mask.width, mask.height, texel).ok_or(AtlasFull)?;
             let tint = if mask.color { [1.0, 1.0, 1.0, color.alpha * opacity] } else { linear_tint(color, opacity) };
             let (area, uv) = self.atlas_quad(local, entry, detail);
             self.textured(None, area, uv, tint);

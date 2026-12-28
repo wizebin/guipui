@@ -31,8 +31,7 @@ pub const SIDE_KEYS: [&str; 2] = ["side-0", "side-1"];
 pub fn page(app: &App) -> Element<Msg> {
     let theme = app.theme;
     let commands = commands(app);
-    let bar = (!NATIVE_MENUS)
-        .then(|| menu_bar(MenuBarProps { menus: menus(), commands: commands.clone(), keymap: Default::default() }));
+    let bar = (!NATIVE_MENUS).then(|| menu_bar(MenuBarProps::new(menus(), commands.clone(), Default::default())));
     let body = if app.document.is_some() { workspace(app) } else { welcome(app) };
     let page = column()
         .fill()

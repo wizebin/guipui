@@ -40,9 +40,14 @@ impl<M: Clone> Ui<M> {
             return Response::ignored();
         };
         self.lifted = Some(Lifted { id: node.id, pointer, item, start, at, over: None });
-        self.presses.retain(|press| press.pointer != pointer);
+        let mut messages = Vec::new();
+        if let Some(place) = self.presses.iter().position(|press| press.pointer == pointer) {
+            let press = self.presses.remove(place);
+            self.release_cells(&press, &mut messages);
+        }
         self.hover = None;
-        self.move_lifted(at)
+        messages.extend(self.move_lifted(at).messages);
+        Response { messages, consumed: true }
     }
 
     /// What would take an item there, and then what's around it that would.

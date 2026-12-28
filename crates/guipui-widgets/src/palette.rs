@@ -18,11 +18,22 @@ use crate::words::words;
 
 const LIST_HEIGHT: f32 = 320.0;
 
+/// Begin with `PaletteProps::new`, and change what should be different.
 pub struct PaletteProps<M> {
     pub commands: Vec<CommandInfo>,
     /// Given the name to run. Take the palette away first, as nothing behind it can be used while it's open.
     pub on_pick: Callback<Arc<str>, M>,
     pub on_close: Callback<(), M>,
+}
+
+impl<M> PaletteProps<M> {
+    pub fn new(
+        commands: Vec<CommandInfo>,
+        on_pick: Callback<Arc<str>, M>,
+        on_close: Callback<(), M>,
+    ) -> PaletteProps<M> {
+        PaletteProps { commands, on_pick, on_close }
+    }
 }
 
 impl<M> Clone for PaletteProps<M> {

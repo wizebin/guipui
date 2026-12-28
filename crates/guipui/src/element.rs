@@ -1804,7 +1804,7 @@ impl<M> Element<M> {
     }
 
     /// The first rows of a `grid` are headings: they stay put, and `scroll_to_row` and `scroll_to_cell` count from the one
-    /// after them. The function that makes cells, and `on_cells`, still count them.
+    /// after them, as `on_cells` does, which isn't told of these. The function that makes cells still counts them.
     pub fn headings(mut self, count: usize) -> Self {
         if let Kind::Grid { pinned_rows, headings, .. } = &mut self.kind {
             (*pinned_rows, *headings) = (count, count);

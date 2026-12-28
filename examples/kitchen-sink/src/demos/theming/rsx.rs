@@ -44,11 +44,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         <column gap=16>
             <row>{segmented(&theme, "preset", &Preset::NAMES, Preset::of(&theme) as usize, Callback::new(Msg::preset))}</row>
             <wrap gap=20>
-                {color_picker(ColorPickerProps {
-                    name: "swatch".into(),
-                    value: mine.of(&theme),
-                    on_change: Callback::new(move |color| Msg::Paint(mine, color)),
-                })}
+                {color_picker(ColorPickerProps::new("swatch", mine.of(&theme), Callback::new(move |color| Msg::Paint(mine, color))))}
                 <column width=300 gap=6>
                     <text font_size=13 color={theme.text}>"Corners, "{format!("{:.0}", theme.radius)}</text>
                     {slider(&theme, theme.radius / ROUNDEST, Callback::new(|along| Msg::Round(along * ROUNDEST)))

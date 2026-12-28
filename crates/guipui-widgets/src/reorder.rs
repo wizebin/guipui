@@ -17,11 +17,11 @@ const BETWEEN: char = '\u{1f}';
 const MARK: f32 = 2.0;
 const EMPTY: f32 = 32.0;
 
-/// A row that was moved.
+/// A row of a `reorder` or a column of a `table` that was moved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     pub key: Arc<str>,
-    /// The `name` of the list it was in, which is another one if they share a `group`.
+    /// The `name` of the list or table it was in, which is another list if they share a `group`.
     pub from_list: Arc<str>,
     pub from: usize,
     /// Where it goes once it has been taken out of where it was.
@@ -29,13 +29,27 @@ pub struct Moved {
 }
 
 impl Moved {
-    /// Moves it within one list. For two, take it out of the one at `from` and put it into the other at `to`.
+    /// Moves it within one list. For two, take it out of the one it was in and put it into the other at `to`. Find it there
+    /// by its `key` if rows can come or go while it's dragged, as `from` is where it was as that began.
     pub fn apply<T>(&self, items: &mut Vec<T>) {
         if self.from < items.len() && self.to < items.len() {
             let item = items.remove(self.from);
             items.insert(self.to, item);
         }
     }
+}
+
+/// How tall rows are. All but `Fitted` are for long lists: only the rows in view are made, and the list scrolls and fills
+/// what it's in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Heights {
+    /// Each as tall as what's in it, and all of them are made.
+    #[default]
+    Fitted,
+    /// Every row is this tall.
+    Each(f32),
+    /// Each as tall as what's in it, which is about this.
+    About(f32),
 }
 
 /// Begin with `ReorderProps::new`, and change what should be different.
@@ -50,12 +64,7 @@ pub struct ReorderProps<M> {
     /// Rows can be dragged between lists with the same one.
     pub group: Arc<str>,
     pub gap: f32,
-    /// How tall every row is, for long lists: only those in view are made, and the list scrolls and fills what it's in.
-    /// Without one each is as tall as what's in it, and all are made.
-    pub row_height: Option<f32>,
-    /// About how tall a row is, for long lists of rows that differ: the same as with `row_height`, but each is as tall as
-    /// what's in it.
-    pub row_guess: Option<f32>,
+    pub heights: Heights,
 }
 
 impl<M> ReorderProps<M> {
@@ -73,8 +82,7 @@ impl<M> ReorderProps<M> {
             row,
             on_move,
             gap: 6.0,
-            row_height: None,
-            row_guess: None,
+            heights: Heights::default(),
         }
     }
 }
@@ -88,8 +96,7 @@ impl<M> Clone for ReorderProps<M> {
             on_move: self.on_move.clone(),
             group: self.group.clone(),
             gap: self.gap,
-            row_height: self.row_height,
-            row_guess: self.row_guess,
+            heights: self.heights,
         }
     }
 }
@@ -102,8 +109,7 @@ impl<M> PartialEq for ReorderProps<M> {
             && self.on_move == other.on_move
             && self.group == other.group
             && self.gap == other.gap
-            && self.row_height == other.row_height
-            && self.row_guess == other.row_guess
+            && self.heights == other.heights
     }
 }
 
@@ -125,6 +131,7 @@ impl<M> ReorderProps<M> {
             return None;
         }
         let own = *list == *self.name;
+        let from = if own { self.keys.iter().position(|other| **other == *key)? } else { from };
         let to = if own && before > from { before - 1 } else { before };
         (!own || to != from).then(|| Moved { key: key.into(), from_list: list.into(), from, to })
     }
@@ -165,7 +172,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ReorderProps<M>
         let props = props.clone();
         move |over: &ItemOver, before: usize| {
             let moved = props.landing(&over.item, before);
-            props.holds(&over.item).then(|| moved.map_or(Action::heard(), |moved| props.on_move.call(moved)))
+            props.holds(&over.item).then(|| moved.map_or(Action::Heard, |moved| props.on_move.call(moved)))
         }
     };
 
@@ -212,11 +219,11 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ReorderProps<M>
         }
     };
 
-    let holder = match (props.row_height, props.row_guess) {
+    let holder = match props.heights {
         // The first has no gap above it, so it's a little taller.
-        (Some(height), _) => list(count, height + props.gap, build).fill(),
-        (None, Some(guess)) => uneven_list(count, guess + props.gap, build).fill(),
-        (None, None) => column().min_height(if count == 0 { EMPTY } else { 0.0 }).children((0..count).map(build)),
+        Heights::Each(height) => list(count, height + props.gap, build).fill(),
+        Heights::About(guess) => uneven_list(count, guess + props.gap, build).fill(),
+        Heights::Fitted => column().min_height(if count == 0 { EMPTY } else { 0.0 }).children((0..count).map(build)),
     };
     let holder = holder
         .key(&*props.name)
@@ -237,9 +244,9 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ReorderProps<M>
         let moved = to.map(|to| {
             let (key, from_list) = (props.keys[from].clone(), props.name.clone());
             let row = format!("{}-{key}", props.name);
-            let follow = match props.row_height.or(props.row_guess) {
-                Some(_) => scroll_to_row(&*props.name, to),
-                None => bring_into_view(row),
+            let follow = match props.heights {
+                Heights::Each(_) | Heights::About(_) => scroll_to_row(&*props.name, to),
+                Heights::Fitted => bring_into_view(row),
             };
             (props.on_move.call(Moved { key, from_list, from, to }), follow)
         });

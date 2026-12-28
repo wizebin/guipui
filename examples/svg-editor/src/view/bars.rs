@@ -15,7 +15,7 @@ use crate::app::commands::Command;
 use crate::app::{App, Msg, Tool};
 
 fn drawn_menus(app: &App) -> Option<Element<Msg>> {
-    let props = || MenuBarProps { menus: menus(), commands: offered(app), keymap: app.keymap.clone() };
+    let props = || MenuBarProps::new(menus(), offered(app), app.keymap.clone());
     (!app.native_menus).then(|| menu_bar(props()))
 }
 

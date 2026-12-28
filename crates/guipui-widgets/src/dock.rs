@@ -244,11 +244,23 @@ impl<M> PartialEq for Panel<M> {
     }
 }
 
+/// Begin with `DockProps::new`, and change what should be different.
 pub struct DockProps<M> {
     pub name: Arc<str>,
     pub layout: Dock,
     pub panels: Vec<Panel<M>>,
     pub on_change: Callback<Dock, M>,
+}
+
+impl<M> DockProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        layout: Dock,
+        panels: Vec<Panel<M>>,
+        on_change: Callback<Dock, M>,
+    ) -> DockProps<M> {
+        DockProps { name: name.into(), layout, panels, on_change }
+    }
 }
 
 impl<M> Clone for DockProps<M> {

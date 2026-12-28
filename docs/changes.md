@@ -12,9 +12,12 @@ Any version may break the last. This says what to change for each, then what's n
   `ScrollInfo`, `Ui::scroll_to`, `Tracks` and `Ui::scroll_offset`.
 - **`table`** is new throughout. Begin with `TableProps::new(name, columns, rows, cells)`, and `Column::new(title, width)`.
 - **`tree`** knows its lines by their names and not their places: `files-src-main.rs`, not `files-0-2`. Give a branch a `.key(..)` where two
-  beside each other have one name.
+  beside each other have one name. `opened` is now `starts_open`, `Move` is `BranchMoved`, and `on_move` is a plain `Callback`, without `Some(..)`.
+- **`CodeEditorProps::on_submit`** is a plain `Callback` too, and `Callback::Nothing` is for none.
+- **Props** of every widget have a `new` with what they need. Write `SelectProps { width: 120.0, ..SelectProps::new(..) }`, and later versions can
+  add to them without breaking yours.
 - **Structs with new fields**: `Options`, `Words` and `TextContent`, for whoever fills in every field. End with
-  `..Options::default()`, and so on.
+  `..Options::default()`, and so on. `Branch` has a `key` and `TreeProps` has more: use `Branch::leaf`, `Branch::holding` and `TreeProps::new`.
 - **For a renderer of your own**: there's a new `DrawCommand::Strokes`, and `PushTransform` says whether it's `still`.
 - **For a host of your own**: send `Event::Notch` in place of `Event::Scroll` for a wheel that turns by notches, and fill in the new `Hooks`.
 
@@ -22,6 +25,8 @@ Any version may break the last. This says what to change for each, then what's n
 
 - `.on_scroll(..)` that returns `None` leaves the wheel to what it's in, and one around a list hears what the list doesn't use.
 - A wheel turned with Shift held goes sideways. Take out any code of your own that turned it.
+- A handler that returns a pair of `None`s is as one that returns `None`. `Action::Heard` does nothing and says it was heard.
+- Arrows pressed in a menu or a dialog aren't told to an `.on_nav(..)` around what opened it.
 - `.absolute()` without a size is as big as what's in it, and no longer as big as its parent.
 - What you put on a component joins what it does itself, where it used to take its place. The guide has which.
 - An `on_item_drop` or `on_item_over` that returns `None` leaves the item to what's around it.
@@ -37,6 +42,8 @@ Any version may break the last. This says what to change for each, then what's n
   stay sharp under a `transform` that makes them bigger. Faded and rounded parts take half the time.
 - **Tables and lists**: selecting, sorting, moving and editing in `table`, `.on_cells(..)`, `.on_scrolled(..)`, `scrollbar`, `reorder` for rows to put in order,
   trees of any length, and scrolling that speeds up the longer something is held at an edge.
+- **Grids**: `.headings(1)`, `Tracks::led(..)` for first rows of other sizes, and `ui.scroll_of_axis(..)` and `scroll_to_axis(..)` for sideways.
+- **Trees** can be opened and closed from outside with `open` and `on_open`.
 - **Controls**: `date_picker`, `menu_button`, `text_area`, more icons, and `.on_let_go(..)` for one step of undo from a drag of a slider.
 - **Text**: `.no_wrap()`, `.even_digits()`, `.font_feature(..)`, `.selection_column(..)`, and exact widths from `ui.measure().width(..)`.
 - **Handlers** can do `focus_key`, `scroll_to_row`, `scroll_to_cell`, `bring_into_view` and `copy_with`, and `update` has `ui.clipboard()`.

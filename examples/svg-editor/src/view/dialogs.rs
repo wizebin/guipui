@@ -59,7 +59,7 @@ pub fn dialogs(theme: &Theme, app: &App) -> Option<Element<Msg>> {
         Dialog::Shortcuts => {
             let commands = changeable(app);
             let on_change = Callback::new(Msg::Remap);
-            let list = shortcuts(ShortcutsProps { commands, keymap: app.keymap.clone(), on_change });
+            let list = shortcuts(ShortcutsProps::new(commands, app.keymap.clone(), on_change));
             let list =
                 scroll().key("shortcuts").width(Length::Fill(1.0)).height(420).child(list.width(Length::Fill(1.0)));
             let buttons = row()

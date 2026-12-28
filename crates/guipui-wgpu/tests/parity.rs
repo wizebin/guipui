@@ -446,3 +446,26 @@ fn layers_before_and_after_glass_match() {
     let root = row().pad(10).gap(10).background(Color::BLACK).child(glassy.clone().opacity(0.8)).child(glassy);
     compare("layers-and-glass", root, Size::new(340.0, 130.0), 1.0);
 }
+
+#[test]
+fn the_end_of_a_board_that_is_zoomed_far_keeps_its_letters() {
+    let (Some((device, queue)), fonts) = (headless(), fonts()) else { return };
+    let words = "The quick brown fox jumps over the lazy dog, 0123456789 PACK MY BOX WITH FIVE DOZEN LIQUOR JUGS";
+    let note = |note: usize| text(format!("{note}: {words}")).font_size([14, 16, 20, 26][note % 4]).width(400);
+    let notes = || column().key("board").gap(4).children((0..40).map(|place| note(place).color(Color::WHITE)));
+    let whole: Element<()> = column().align(guipui::style::Align::Start).child(notes());
+    let tall = Ui::new(Size::new(800.0, 6000.0), whole).with_measure(fonts.clone()).rect("board").height;
+    let turned = Transform {
+        scale: Point::new(8.0, 8.0),
+        origin: Point::ZERO,
+        translate: Point::new(0.0, 600.0 - tall * 8.0),
+        ..Transform::default()
+    };
+    let board: Element<()> = stack().fill().background(PLUM).child(notes().size(400, tall).shrink(0).transform(turned));
+    let mut ui = Ui::new(Size::new(800.0, 600.0), board).with_measure(fonts.clone());
+    let commands = ui.display_list();
+    let reference = ui.render(2.0, &fonts, &Textures::new());
+    let mut renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let drawn = renderer.draw_to_pixmap(&commands, &fonts, reference.width, reference.height, 2.0);
+    assert_eq!(drawn.difference(&reference, 8).differing, 0);
+}

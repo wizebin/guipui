@@ -38,11 +38,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         .and(" has the keyboard next. Last followed: ")
         .styled(followed.get(), TextStyle::new().bold());
     let editor = RichEditorProps {
-        name: "draft".into(),
-        label: "Draft".into(),
-        words: words.get().clone(),
         min_height: 96.0,
-        on_change: Callback::Set(words.setter()),
+        ..RichEditorProps::new("draft", "Draft", words.get().clone(), Callback::Set(words.setter()))
     };
     rsx! {
         <column gap=16 max_width=460>

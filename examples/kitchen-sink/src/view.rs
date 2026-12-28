@@ -3,7 +3,7 @@ use guipui::command::Command;
 use guipui::component::{Callback, Cx, component as rendered};
 use guipui::element::{Element, column, row, scroll, spacer, stack, text, tiles};
 use guipui::event::{Key, Shortcut};
-use guipui::geometry::{Axis, Edge, Insets};
+use guipui::geometry::{Axis, Insets};
 use guipui::group::Group as FocusGroup;
 use guipui::menu::Menu;
 use guipui::paint::{Border, Color, Paint, Sides};
@@ -271,14 +271,8 @@ fn top_bar(app: &App) -> Element<Msg> {
 }
 
 fn in_drawer(app: &App, page: Element<Msg>) -> Element<Msg> {
-    let props = DrawerProps {
-        name: "drawer".into(),
-        label: "Menu".into(),
-        edge: Edge::Left,
-        open: app.drawer,
-        size: SIDEBAR,
-        on_change: Callback::new(Msg::Drawer),
-    };
+    let props =
+        DrawerProps { size: SIDEBAR, ..DrawerProps::new("drawer", "Menu", app.drawer, Callback::new(Msg::Drawer)) };
     drawer(props, sidebar(app), page)
 }
 

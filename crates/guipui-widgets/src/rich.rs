@@ -15,12 +15,24 @@ use crate::words::words;
 
 const TOOL_SIZE: f32 = 30.0;
 
+/// Begin with `RichEditorProps::new`, and change what should be different.
 pub struct RichEditorProps<M> {
     pub name: Arc<str>,
     pub label: Arc<str>,
     pub words: RichText,
     pub min_height: f32,
     pub on_change: Callback<RichText, M>,
+}
+
+impl<M> RichEditorProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        label: impl Into<Arc<str>>,
+        words: RichText,
+        on_change: Callback<RichText, M>,
+    ) -> RichEditorProps<M> {
+        RichEditorProps { name: name.into(), label: label.into(), words, min_height: 120.0, on_change }
+    }
 }
 
 impl<M> Clone for RichEditorProps<M> {

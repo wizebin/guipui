@@ -224,12 +224,9 @@ fn rate(app: &App) -> Element<Msg> {
     let options = rates.iter().map(|rate| format!("{rate} fps").into()).collect();
     let selected = rates.iter().position(|rate| *rate == current);
     select(SelectProps {
-        name: "rate".into(),
-        options,
-        selected,
         placeholder: "Frame rate".into(),
         width: 92.0,
-        on_select: Callback::new(move |place: usize| Msg::Rate(rates[place])),
+        ..SelectProps::new("rate", options, selected, Callback::new(move |place: usize| Msg::Rate(rates[place])))
     })
 }
 

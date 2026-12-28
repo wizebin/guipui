@@ -14,10 +14,17 @@ use crate::menu::{MenuItem, menu, popup};
 use crate::theme::{Theme, theme};
 use crate::words::words;
 
+/// Begin with `MenuBarProps::new`, and change what should be different.
 pub struct MenuBarProps<M> {
     pub menus: Vec<Menu>,
     pub commands: Vec<Command<M>>,
     pub keymap: Keymap,
+}
+
+impl<M> MenuBarProps<M> {
+    pub fn new(menus: Vec<Menu>, commands: Vec<Command<M>>, keymap: Keymap) -> MenuBarProps<M> {
+        MenuBarProps { menus, commands, keymap }
+    }
 }
 
 impl<M: Clone> Clone for MenuBarProps<M> {

@@ -25,12 +25,24 @@ struct Suggesting {
     lit: Option<usize>,
 }
 
+/// Begin with `ComboProps::new`, and change what should be different.
 pub struct ComboProps<M> {
     pub name: Arc<str>,
     pub value: Arc<str>,
     pub options: Vec<Arc<str>>,
     pub placeholder: Arc<str>,
     pub on_change: Callback<String, M>,
+}
+
+impl<M> ComboProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        value: impl Into<Arc<str>>,
+        options: Vec<Arc<str>>,
+        on_change: Callback<String, M>,
+    ) -> ComboProps<M> {
+        ComboProps { name: name.into(), value: value.into(), options, placeholder: "".into(), on_change }
+    }
 }
 
 impl<M> Clone for ComboProps<M> {

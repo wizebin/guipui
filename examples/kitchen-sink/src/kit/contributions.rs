@@ -95,12 +95,12 @@ fn month_labels(first: Date, days: usize) -> Vec<(usize, &'static str)> {
     let mut known = None;
     for week in 0..(lead + days).div_ceil(7) {
         let date = first.plus_days((week * 7).saturating_sub(lead) as i64);
-        if known != Some(date.month) {
-            known = Some(date.month);
+        if known != Some(date.month()) {
+            known = Some(date.month());
             if labels.last().is_some_and(|(before, _)| week - before < 2) {
                 labels.pop();
             }
-            labels.push((week, &MONTHS[date.month as usize - 1][..3]));
+            labels.push((week, &MONTHS[date.month() as usize - 1][..3]));
         }
     }
     labels
@@ -115,7 +115,7 @@ fn counted(count: u32) -> String {
 }
 
 fn words(day: &Contribution) -> String {
-    format!("{} on {} {}", counted(day.count), MONTHS[day.date.month as usize - 1], day.date.day)
+    format!("{} on {} {}", counted(day.count), MONTHS[day.date.month() as usize - 1], day.date.day())
 }
 
 fn swatch<M>(look: &ContributionLook, level: usize) -> Element<M> {
@@ -281,15 +281,15 @@ mod tests {
 
     #[test]
     fn a_month_that_has_only_just_started_makes_way() {
-        let labels = month_labels(Date::new(2024, 12, 29), 60);
+        let labels = month_labels(Date::new(2024, 12, 29).unwrap(), 60);
         assert_eq!(labels, [(1, "Jan"), (5, "Feb")]);
     }
 
     #[test]
     fn made_up_days_run_up_to_the_last_with_none_missing() {
-        let days = made_up_days(Date::new(2024, 12, 20), 366, 7);
-        assert_eq!(days.last().unwrap().date, Date::new(2024, 12, 20));
+        let days = made_up_days(Date::new(2024, 12, 20).unwrap(), 366, 7);
+        assert_eq!(days.last().unwrap().date, Date::new(2024, 12, 20).unwrap());
         assert!(days.windows(2).all(|pair| pair[0].date.plus_days(1) == pair[1].date));
-        assert_eq!(days, made_up_days(Date::new(2024, 12, 20), 366, 7));
+        assert_eq!(days, made_up_days(Date::new(2024, 12, 20).unwrap(), 366, 7));
     }
 }

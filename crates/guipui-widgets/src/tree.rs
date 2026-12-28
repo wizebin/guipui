@@ -42,15 +42,25 @@ impl Branch {
     }
 }
 
-/// What each is known by, with a number for the second of a name and those after it.
+/// What each is known by, with a number for the second of a name and those after it that no other is called.
 fn names(branches: &[Branch]) -> Vec<Arc<str>> {
-    let mut seen: HashMap<&Arc<str>, usize> = HashMap::new();
+    let own = |branch: &'_ Branch| branch.key.as_ref().unwrap_or(&branch.label).clone();
+    let taken: HashSet<Arc<str>> = branches.iter().map(own).collect();
+    let mut seen: HashMap<Arc<str>, usize> = HashMap::new();
     let mut all = Vec::with_capacity(branches.len());
     for branch in branches {
-        let name = branch.key.as_ref().unwrap_or(&branch.label);
-        let count = seen.entry(name).or_default();
+        let name = own(branch);
+        let count = seen.entry(name.clone()).or_default();
         *count += 1;
-        all.push(if *count == 1 { name.clone() } else { format!("{name} ({count})").into() });
+        let mut known = name.clone();
+        while *count > 1 {
+            known = format!("{name} ({count})").into();
+            if !taken.contains(&known) {
+                break;
+            }
+            *count += 1;
+        }
+        all.push(known);
     }
     all
 }
@@ -65,6 +75,17 @@ fn named(branches: &[Branch], path: &[usize]) -> Option<String> {
     Some(way.join(APART))
 }
 
+/// Where the branch with these names on the way to it is.
+fn found(branches: &[Branch], way: &str) -> Option<Vec<usize>> {
+    let (mut all, mut path) = (branches, Vec::new());
+    for name in way.split(APART) {
+        let place = names(all).iter().position(|known| **known == *name)?;
+        path.push(place);
+        all = &all[place].inside;
+    }
+    Some(path)
+}
+
 /// Where a branch was let go of, beside or in another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -75,7 +96,7 @@ pub enum Spot {
 
 /// Both are places among the branches as they were before the move.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Move {
+pub struct BranchMoved {
     pub from: Vec<usize>,
     pub to: Vec<usize>,
     pub spot: Spot,
@@ -98,7 +119,7 @@ fn without(path: &[usize], gone: &[usize]) -> Vec<usize> {
     path
 }
 
-impl Move {
+impl BranchMoved {
     /// Where the branch is afterwards. One that's moved inside another goes last there.
     pub fn lands(&self, branches: &[Branch]) -> Vec<usize> {
         let mut to = without(&self.to, &self.from);
@@ -159,7 +180,7 @@ pub struct TreeProps<M> {
     pub branches: Arc<Vec<Branch>>,
     /// Those that are open to begin with, by their places. What's open after that is remembered by the names of the
     /// branches, so it stays so as others come and go around them. Those that come later are closed.
-    pub opened: Vec<Vec<usize>>,
+    pub starts_open: Vec<Vec<usize>>,
     /// All that's open, if the application says so, as for opening what a search found. Otherwise the tree remembers it.
     pub open: Option<Arc<Vec<Vec<usize>>>>,
     /// A branch that was opened, or closed.
@@ -173,7 +194,7 @@ pub struct TreeProps<M> {
     /// Goes at the end of a branch's line: a count, or a button.
     pub aside: Option<Function<Vec<usize>, Option<Element<M>>>>,
     /// Lets branches be dragged about. The application moves them.
-    pub on_move: Option<Callback<Move, M>>,
+    pub on_move: Callback<BranchMoved, M>,
     /// Makes only the lines in view, for a tree with hundreds of them, and scrolls them in the room it's given. Without this
     /// it's as tall as they are.
     pub scrolls: bool,
@@ -188,22 +209,22 @@ impl<M> TreeProps<M> {
         TreeProps {
             name: name.into(),
             branches,
-            opened: Vec::new(),
+            starts_open: Vec::new(),
             open: None,
             on_open: Callback::Nothing,
             on_pick,
             selected: None,
             picks_all: false,
             aside: None,
-            on_move: None,
+            on_move: Callback::Nothing,
             scrolls: false,
         }
     }
 
-    /// Which line a branch is on, for `Ui::scroll_to_row` in a tree that `scrolls`. It goes by what `open` or else `opened`
+    /// Which line a branch is on, for `Ui::scroll_to_row` in a tree that `scrolls`. It goes by what `open` or else `starts_open`
     /// says, and there's none for a branch in one that's closed.
     pub fn line_of(&self, path: &[usize]) -> Option<usize> {
-        let open = ways(&self.branches, self.open.as_deref().unwrap_or(&self.opened));
+        let open = ways(&self.branches, self.open.as_deref().unwrap_or(&self.starts_open));
         lines(&self.branches, &open).iter().position(|line| line.path == path)
     }
 }
@@ -213,7 +234,7 @@ impl<M> Clone for TreeProps<M> {
         TreeProps {
             name: self.name.clone(),
             branches: self.branches.clone(),
-            opened: self.opened.clone(),
+            starts_open: self.starts_open.clone(),
             open: self.open.clone(),
             on_open: self.on_open.clone(),
             on_pick: self.on_pick.clone(),
@@ -230,7 +251,7 @@ impl<M> PartialEq for TreeProps<M> {
     fn eq(&self, other: &TreeProps<M>) -> bool {
         self.name == other.name
             && Arc::ptr_eq(&self.branches, &other.branches)
-            && self.opened == other.opened
+            && self.starts_open == other.starts_open
             && self.open == other.open
             && self.on_open == other.on_open
             && self.on_pick == other.on_pick
@@ -242,24 +263,20 @@ impl<M> PartialEq for TreeProps<M> {
     }
 }
 
-fn written(path: &[usize]) -> String {
-    path.iter().map(usize::to_string).collect::<Vec<_>>().join("-")
+fn is_of(name: &str, over: &ItemOver) -> bool {
+    over.item.split_once(APART).is_some_and(|(tree, _)| tree == name)
 }
 
 /// Where an item dragged over the line at `to` would go. None if it isn't of this tree, or would go into itself.
-fn is_of(name: &str, over: &ItemOver) -> bool {
-    over.item.strip_prefix(name).is_some_and(|path| path.starts_with('-'))
-}
-
-fn landing(name: &str, over: &ItemOver, to: &[usize]) -> Option<Move> {
-    let path = over.item.strip_prefix(name)?.strip_prefix('-')?;
-    let from: Vec<usize> = path.split('-').map(|place| place.parse().ok()).collect::<Option<_>>()?;
+fn landing(name: &str, branches: &[Branch], over: &ItemOver, to: &[usize]) -> Option<BranchMoved> {
+    let (_, way) = over.item.split_once(APART).filter(|_| is_of(name, over))?;
+    let from = found(branches, way)?;
     let spot = match over.along(Axis::Vertical) {
         along if along < 0.3 => Spot::Before,
         along if along > 0.7 => Spot::After,
         _ => Spot::Inside,
     };
-    (!to.starts_with(&from)).then(|| Move { from, to: to.to_vec(), spot })
+    (!to.starts_with(&from)).then(|| BranchMoved { from, to: to.to_vec(), spot })
 }
 
 struct Line {
@@ -304,7 +321,7 @@ fn lines_in(branches: &[Branch], above: &[usize], way: &str, opened: &HashSet<St
 }
 
 /// What's open once a branch has moved, which it and all that's in it go with.
-fn follow(opened: &mut HashSet<String>, branches: &[Branch], moved: &Move) {
+fn follow(opened: &mut HashSet<String>, branches: &[Branch], moved: &BranchMoved) {
     let Some(from) = named(branches, &moved.from) else { return };
     let mut after = branches.to_vec();
     moved.apply(&mut after);
@@ -404,21 +421,24 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
             true => line.on_press(toggle),
             false => line.on_press(props.on_pick.call(path.clone())),
         };
-        let Some(on_move) = &props.on_move else { return line };
+        if props.on_move.is_nothing() {
+            return line;
+        }
         let spot = self.landing.as_ref().filter(|(at, _)| at == path).map(|(_, spot)| *spot);
-        let (branches, on_move) = (props.branches.clone(), on_move.clone());
-        let moved = Callback::new(move |moved: Move| {
+        let (branches, on_move) = (props.branches.clone(), props.on_move.clone());
+        let moved = Callback::new(move |moved: BranchMoved| {
             let (kept, following) = (branches.clone(), moved.clone());
             let stays_open = set.update(move |opened| follow(opened, &kept, &following));
             (stays_open, on_move.call(moved))
         });
-        moved_about(line, props.name.clone(), path, self.land, moved).child(spot.map(|spot| mark(&theme, spot)))
+        let line = line.drag_item(format!("{}{APART}{way}", props.name));
+        moved_about(line, props, path, self.land, moved).child(spot.map(|spot| mark(&theme, spot)))
     }
 }
 
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TreeProps<M>) -> Element<M> {
     let theme = theme(cx);
-    let opened = cx.state("opened", || ways(&props.branches, &props.opened));
+    let opened = cx.state("opened", || ways(&props.branches, &props.starts_open));
     let given = props.open.as_ref().map(|open| ways(&props.branches, open));
     let landing = cx.state("landing on", || None::<(Vec<usize>, Spot)>);
     let shown = Shown {
@@ -442,22 +462,23 @@ type Landing = Setter<Option<(Vec<usize>, Spot)>>;
 
 fn moved_about<M: Clone + Send + Sync + 'static>(
     line: Element<M>,
-    tree: Arc<str>,
+    props: &TreeProps<M>,
     path: &[usize],
     landing_on: Landing,
-    on_move: Callback<Move, M>,
+    on_move: Callback<BranchMoved, M>,
 ) -> Element<M> {
-    let (over, to, within) = (path.to_vec(), path.to_vec(), tree.clone());
-    line.drag_item(format!("{tree}-{}", written(path)))
-        .on_item_over(move |item: Option<&ItemOver>| {
-            let landed = item.and_then(|item| landing(&within, item, &over));
-            let landed = landed.map(|landed| (landed.to, landed.spot));
-            item.is_none_or(|item| is_of(&within, item)).then(|| landing_on.set(landed))
-        })
-        .on_item_drop(move |item| {
-            let landed = landing(&tree, item, &to).map_or(Action::heard(), |landed| on_move.call(landed));
-            is_of(&tree, item).then_some(landed)
-        })
+    let (over, to) = (path.to_vec(), path.to_vec());
+    let (tree, within) = (props.name.clone(), props.name.clone());
+    let (branches, all) = (props.branches.clone(), props.branches.clone());
+    line.on_item_over(move |item: Option<&ItemOver>| {
+        let landed = item.and_then(|item| landing(&within, &all, item, &over));
+        let landed = landed.map(|landed| (landed.to, landed.spot));
+        item.is_none_or(|item| is_of(&within, item)).then(|| landing_on.set(landed))
+    })
+    .on_item_drop(move |item| {
+        let landed = landing(&tree, &branches, item, &to).map_or(Action::Heard, |landed| on_move.call(landed));
+        is_of(&tree, item).then_some(landed)
+    })
 }
 
 /// Shows where a branch would land.
@@ -477,7 +498,7 @@ pub fn tree<M: Clone + Send + Sync + 'static>(props: TreeProps<M>) -> Element<M>
 
 #[cfg(test)]
 mod tests {
-    use super::{Branch, Move, Spot};
+    use super::{Branch, BranchMoved, Spot};
 
     /// Letters, with what's inside each in brackets.
     fn read(words: &str) -> Vec<Branch> {
@@ -517,7 +538,7 @@ mod tests {
     fn a_branch_goes_before_inside_or_after_another() {
         let moved = |from: &[usize], to: &[usize], spot: Spot| {
             let mut branches = read("a(bc)d(e)f");
-            Move { from: from.to_vec(), to: to.to_vec(), spot }.apply(&mut branches);
+            BranchMoved { from: from.to_vec(), to: to.to_vec(), spot }.apply(&mut branches);
             write(&branches)
         };
         assert_eq!(moved(&[2], &[0, 0], Spot::Before), "a(fbc)d(e)");
@@ -536,7 +557,7 @@ mod tests {
                 continue;
             }
             for spot in [Spot::Before, Spot::Inside, Spot::After] {
-                let moved = Move { from: from.clone(), to: to.clone(), spot };
+                let moved = BranchMoved { from: from.clone(), to: to.clone(), spot };
                 let mut after = before.clone();
                 moved.apply(&mut after);
                 let mut expected = paths(&after, &[]);

@@ -18,6 +18,7 @@ use crate::theme::theme;
 const REACH: f32 = 24.0;
 const SHADE: f32 = 0.45;
 
+/// Begin with `DrawerProps::new`, and change what should be different.
 pub struct DrawerProps<M> {
     pub name: Arc<str>,
     pub label: Arc<str>,
@@ -27,6 +28,17 @@ pub struct DrawerProps<M> {
     pub size: f32,
     /// `true` when it should open and `false` when it should close.
     pub on_change: Callback<bool, M>,
+}
+
+impl<M> DrawerProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        label: impl Into<Arc<str>>,
+        open: bool,
+        on_change: Callback<bool, M>,
+    ) -> DrawerProps<M> {
+        DrawerProps { name: name.into(), label: label.into(), edge: Edge::Left, open, size: 280.0, on_change }
+    }
 }
 
 struct Whole<M> {

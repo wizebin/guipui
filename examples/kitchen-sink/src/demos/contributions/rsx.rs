@@ -14,7 +14,7 @@ use crate::app::Msg;
 use crate::kit::contributions::{ContributionLook, ContributionsProps, contributions, made_up_days};
 use guipui_widgets::icons::{Icon, icon};
 
-const LAST: Date = Date::new(2024, 12, 20);
+const LAST: Date = Date::new(2024, 12, 20).unwrap();
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {

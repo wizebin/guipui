@@ -38,8 +38,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         Menu::new("File").command("publish").separator().command("archive"),
         Menu::new("View").command("show_grid"),
     ];
-    let bar = MenuBarProps { menus, commands: commands.clone(), keymap: keymap.get().clone() };
-    let changing = ShortcutsProps { commands: infos, keymap: keymap.get().clone(), on_change: keymap.setter().into() };
+    let bar = MenuBarProps::new(menus, commands.clone(), keymap.get().clone());
+    let changing = ShortcutsProps::new(infos, keymap.get().clone(), keymap.setter().into());
     let page = rsx! {
         <column gap=16 width=420>
             {menu_bar(bar)}

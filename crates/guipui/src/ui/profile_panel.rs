@@ -107,6 +107,7 @@ impl<M: Clone> Ui<M> {
             Event::PointerDown { position, .. }
             | Event::PointerMove { position, .. }
             | Event::Scroll { position, .. }
+            | Event::Notch { position, .. }
             | Event::Secondary { position } => *position,
             _ => return None,
         };

@@ -15,7 +15,7 @@ fn page(offset: f64, content: f64) -> Element<f64> {
         offset,
         view: 20.0,
         content,
-        on_scroll: Callback::new(|offset: f64| offset),
+        on_scrolled: Callback::new(|offset: f64| offset),
     });
     row().size(100, 200).child(spacer()).child(bar)
 }

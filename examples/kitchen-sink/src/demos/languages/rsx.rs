@@ -1,7 +1,7 @@
 use guipui::component::{Callback, Cx};
 use guipui::element::{Element, column};
 use guipui_macros::{component, rsx};
-use guipui_widgets::code::{CodeEditorProps, Extras, code_editor};
+use guipui_widgets::code::{CodeEditorProps, code_editor};
 use guipui_widgets::controls::field;
 use guipui_widgets::language::Language;
 use guipui_widgets::theme::theme;
@@ -36,15 +36,14 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         field(&theme, keywords.get()).key("keywords").label("Keywords").on_change(move |text| name.set(text.to_owned()))
     });
     let editor = code_editor(CodeEditorProps {
-        name: "editor".into(),
-        label: "Source".into(),
-        source: sources.get()[place].as_str().into(),
-        language,
         size: 13.0,
-        extras: Extras::default(),
-        plugins: Vec::new(),
-        on_change: Callback::new(move |text: String| write.update(move |sources| sources[place] = text.clone())),
-        on_submit: None,
+        ..CodeEditorProps::new(
+            "editor",
+            "Source",
+            sources.get()[place].as_str(),
+            language,
+            Callback::new(move |text: String| write.update(move |sources| sources[place] = text.clone())),
+        )
     });
     let tabs = segmented(&theme, "language", &NAMES, place, chosen.setter());
     let frame = column().height(210).paint(theme.boxed(theme.background, theme.line)).clip();

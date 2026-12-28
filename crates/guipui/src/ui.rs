@@ -181,6 +181,8 @@ struct Press {
     last: Point,
     kind: PointerKind,
     target: Option<NodeId>,
+    /// What listens for it being let go of.
+    lets_go: Option<NodeId>,
     captured: bool,
     dragging: Option<Track>,
     swiping: Option<Swiping>,
@@ -449,7 +451,7 @@ impl<M: Clone> Ui<M> {
                 self.grant(&wish);
             }
         }
-        self.grant_asked();
+        self.grant_shown();
     }
 
     /// In logical pixels.
@@ -665,7 +667,7 @@ impl<M: Clone> Ui<M> {
             }
             Action::Text(command) => self.text_command(command, messages),
             Action::Restyle(change) => messages.extend(self.restyle_picked(&change).messages),
-            Action::Nothing => {}
+            Action::Heard | Action::Nothing => {}
         }
     }
 

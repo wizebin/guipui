@@ -38,11 +38,11 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
             .child(words)
     };
     let presets = segmented(&theme, "preset", &Preset::NAMES, Preset::of(&theme) as usize, Callback::new(Msg::preset));
-    let picker = color_picker(ColorPickerProps {
-        name: "swatch".into(),
-        value: mine.of(&theme),
-        on_change: Callback::new(move |color| Msg::Paint(mine, color)),
-    });
+    let picker = color_picker(ColorPickerProps::new(
+        "swatch",
+        mine.of(&theme),
+        Callback::new(move |color| Msg::Paint(mine, color)),
+    ));
     let round = Callback::new(|along| Msg::Round(along * ROUNDEST));
     let grow = Callback::new(|along| Msg::TextSize(11.0 + along * 7.0));
     let words = |name: &str, value: f32| text(format!("{name}, {value:.0}")).font_size(13).color(theme.text);

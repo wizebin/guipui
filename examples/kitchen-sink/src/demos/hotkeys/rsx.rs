@@ -27,7 +27,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     };
     let mut commands = TextCommand::infos();
     commands.retain(|info| info.title.to_lowercase().contains(&wanted.get().to_lowercase()));
-    let changing = ShortcutsProps { commands, keymap, on_change: Callback::new(Msg::Remap) };
+    let changing = ShortcutsProps::new(commands, keymap, Callback::new(Msg::Remap));
     let typing = field(&theme, words.get())
         .key("typing")
         .label("Type here")

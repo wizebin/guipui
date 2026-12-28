@@ -14,6 +14,7 @@ use crate::theme::theme;
 
 const MOST_SHOWN: f32 = 10.5;
 
+/// Begin with `SelectProps::new`, and change what should be different.
 pub struct SelectProps<M> {
     pub name: Arc<str>,
     pub options: Vec<Arc<str>>,
@@ -21,6 +22,17 @@ pub struct SelectProps<M> {
     pub placeholder: Arc<str>,
     pub width: f32,
     pub on_select: Callback<usize, M>,
+}
+
+impl<M> SelectProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        options: Vec<Arc<str>>,
+        selected: Option<usize>,
+        on_select: Callback<usize, M>,
+    ) -> SelectProps<M> {
+        SelectProps { name: name.into(), options, selected, placeholder: "".into(), width: 200.0, on_select }
+    }
 }
 
 impl<M> Clone for SelectProps<M> {

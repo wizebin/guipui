@@ -49,7 +49,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         Panel::new("terminal", "Terminal", listed(&["$ cargo run", "Finished in 2.1 s"], &theme)).closes(),
     ];
     let change = Callback::Set(layout.setter());
-    let shown = dock(DockProps { name: "dock".into(), layout: layout.get().clone(), panels, on_change: change });
+    let shown = dock(DockProps::new("dock", layout.get().clone(), panels, change));
     column()
         .gap(12)
         .child(column().height(400).paint(theme.boxed(theme.surface, theme.line)).clip().child(shown))

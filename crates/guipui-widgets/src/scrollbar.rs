@@ -16,6 +16,7 @@ const THICKNESS: f32 = 12.0;
 const INSET: f32 = 3.0;
 const SHORTEST: f32 = 24.0;
 
+/// Begin with `ScrollbarProps::new`, and change what should be different.
 /// Lengths are in whatever the application counts by: pixels, rows or bytes.
 pub struct ScrollbarProps<M> {
     pub name: Arc<str>,
@@ -27,12 +28,25 @@ pub struct ScrollbarProps<M> {
     /// How much there is in all.
     pub content: f64,
     /// Told the offset it's dragged to, which the application then gives back as `offset`.
-    pub on_scroll: Callback<f64, M>,
+    pub on_scrolled: Callback<f64, M>,
+}
+
+impl<M> ScrollbarProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        axis: Axis,
+        offset: f64,
+        view: f64,
+        content: f64,
+        on_scrolled: Callback<f64, M>,
+    ) -> ScrollbarProps<M> {
+        ScrollbarProps { name: name.into(), axis, offset, view, content, on_scrolled }
+    }
 }
 
 impl<M> Clone for ScrollbarProps<M> {
     fn clone(&self) -> ScrollbarProps<M> {
-        ScrollbarProps { name: self.name.clone(), on_scroll: self.on_scroll.clone(), ..*self }
+        ScrollbarProps { name: self.name.clone(), on_scrolled: self.on_scrolled.clone(), ..*self }
     }
 }
 
@@ -43,7 +57,7 @@ impl<M> PartialEq for ScrollbarProps<M> {
             && self.offset == other.offset
             && self.view == other.view
             && self.content == other.content
-            && self.on_scroll == other.on_scroll
+            && self.on_scrolled == other.on_scrolled
     }
 }
 
@@ -93,7 +107,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ScrollbarProps<
     let ScrollbarProps { axis, offset, view, content, .. } = *props;
     let scrolled = Scrolled { axis, offset, view, content };
     let (hold, holding, warm) = (held.setter(), *held.get(), over.setter());
-    let on_scroll = props.on_scroll.clone();
+    let on_scrolled = props.on_scrolled.clone();
     let follow = move |event: &PointerEvent| {
         let (at, track) = (axis.of(event.local), axis.main(event.size));
         let (start, length) = scrolled.thumb(track);
@@ -102,11 +116,11 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ScrollbarProps<
                 // A press beside the thumb brings the middle of it there.
                 let on_thumb = (start..start + length).contains(&at);
                 let grip = if on_thumb { at - start } else { length * 0.5 };
-                let to = (!on_thumb).then(|| on_scroll.call(scrolled.offset_at(at - grip, track)));
+                let to = (!on_thumb).then(|| on_scrolled.call(scrolled.offset_at(at - grip, track)));
                 Some((hold.set(Some(grip)), to))
             }
             (PointerPhase::Move, Some(grip)) => {
-                Some((hold.set(Some(grip)), Some(on_scroll.call(scrolled.offset_at(at - grip, track)))))
+                Some((hold.set(Some(grip)), Some(on_scrolled.call(scrolled.offset_at(at - grip, track)))))
             }
             (PointerPhase::Up, _) => Some((hold.set(None), None)),
             _ => None,

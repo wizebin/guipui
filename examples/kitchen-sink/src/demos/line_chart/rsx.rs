@@ -29,9 +29,9 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let as_table = cx.state("as table", || false);
     let lines = vec![line("Walked", WALKED), line("Cycled", CYCLED), line("Swam", SWAM)];
     let distance = line_chart(LineChartProps {
-        value: Function::new(|far| format!("{far} km")),
-        along: Function::new(month),
-        stops: Some([0.0, 2.0, 4.0, 6.0, 8.0, 10.0].into()),
+        up_words: Function::new(|far| format!("{far} km")),
+        across_words: Function::new(month),
+        across_marks: Some([0.0, 2.0, 4.0, 6.0, 8.0, 10.0].into()),
         filled: *filled.get(),
         as_table: *as_table.get(),
         ..LineChartProps::new("distance", "Kilometres a month", lines)

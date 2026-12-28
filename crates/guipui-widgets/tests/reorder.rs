@@ -6,7 +6,7 @@ use guipui::element::{Element, column, row, text};
 use guipui::event::{Event, Key, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
 use guipui::ui::Ui;
-use guipui_widgets::reorder::{Moved, ReorderProps, reorder};
+use guipui_widgets::reorder::{Heights, Moved, ReorderProps, reorder};
 
 type Lists = [Vec<Arc<str>>; 2];
 
@@ -14,22 +14,22 @@ fn keys(names: &[&str]) -> Vec<Arc<str>> {
     names.iter().map(|name| Arc::from(*name)).collect()
 }
 
-fn part(name: &str, items: &[Arc<str>], row_height: Option<f32>) -> Element<Moved> {
+fn part(name: &str, items: &[Arc<str>], heights: Heights) -> Element<Moved> {
     let label = |items: &Vec<Arc<str>>, place: usize| {
         row().height(20).focusable(true).key("face").child(text(items[place].to_string()))
     };
     reorder(ReorderProps {
         group: "chores".into(),
         gap: 10.0,
-        row_height,
+        heights,
         ..ReorderProps::new(name, items, Function::with(items.to_vec(), label), Callback::new(|moved: Moved| moved))
     })
 }
 
 fn page(lists: &Lists) -> Element<Moved> {
     row().size(400, 300).children([
-        column().width(200).child(part("today", &lists[0], None)),
-        column().width(200).child(part("later", &lists[1], None)),
+        column().width(200).child(part("today", &lists[0], Heights::Fitted)),
+        column().width(200).child(part("later", &lists[1], Heights::Fitted)),
     ])
 }
 
@@ -105,7 +105,7 @@ fn keys_move_it_and_the_focus_goes_with_it() {
 #[test]
 fn a_long_list_only_makes_what_is_in_view_and_follows_what_moves() {
     let mut items: Vec<Arc<str>> = (0..5000).map(|place| Arc::from(format!("row {place}"))).collect();
-    let page = |items: &[Arc<str>]| column().size(400, 300).child(part("today", items, Some(20.0)));
+    let page = |items: &[Arc<str>]| column().size(400, 300).child(part("today", items, Heights::Each(20.0)));
     let mut ui: Ui<Moved> = Ui::new(Size::new(400.0, 300.0), page(&items));
     ui.click(Point::new(20.0, 10.0));
     for _ in 0..40 {

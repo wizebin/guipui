@@ -7,10 +7,10 @@ use guipui_widgets::code::{CodeEditorProps, Extras, code_editor};
 use guipui_widgets::language::Language;
 
 fn editor(source: &str) -> Element<String> {
-    submitting(source, None)
+    submitting(source, Callback::Nothing)
 }
 
-fn submitting(source: &str, on_submit: Option<Callback<String, String>>) -> Element<String> {
+fn submitting(source: &str, on_submit: Callback<String, String>) -> Element<String> {
     column().size(400, 300).child(code_editor(CodeEditorProps {
         name: "editor".into(),
         label: "Source".into(),
@@ -45,7 +45,7 @@ fn it_submits_only_when_asked_to() {
     assert_eq!(ui.press_shortcut(&held).messages, ["one\n"]);
 
     let sent = Callback::new(|text| format!("sent {text}"));
-    let mut ui = Ui::new(Size::new(400.0, 300.0), submitting("one", Some(sent)));
+    let mut ui = Ui::new(Size::new(400.0, 300.0), submitting("one", sent));
     ui.focus_key("editor");
     assert_eq!(ui.press_shortcut(&held).messages, ["sent one"]);
     assert_eq!(ui.press(Key::Enter).messages, ["one\n"]);

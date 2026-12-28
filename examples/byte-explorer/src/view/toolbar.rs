@@ -35,34 +35,37 @@ pub fn toolbar(app: &App) -> Element<Msg> {
         .child(column().width(8))
         .child(
             select(SelectProps {
-                name: "left".into(),
-                options: formats().collect(),
-                selected: Some(app.format(0).place()),
-                placeholder: "".into(),
                 width: 230.0,
-                on_select: Callback::new(|place| Msg::SetFormat(0, place)),
+                ..SelectProps::new(
+                    "left",
+                    formats().collect(),
+                    Some(app.format(0).place()),
+                    Callback::new(|place| Msg::SetFormat(0, place)),
+                )
             })
             .label("Format on the left"),
         )
         .child(
             select(SelectProps {
-                name: "right".into(),
-                options: right,
-                selected: Some(app.formats[1].map_or(0, |format| format.place() + 1)),
-                placeholder: "".into(),
                 width: 230.0,
-                on_select: Callback::new(|place| Msg::SetFormat(1, place)),
+                ..SelectProps::new(
+                    "right",
+                    right,
+                    Some(app.formats[1].map_or(0, |format| format.place() + 1)),
+                    Callback::new(|place| Msg::SetFormat(1, place)),
+                )
             })
             .label("Format on the right"),
         )
         .child(
             select(SelectProps {
-                name: "width".into(),
-                options: widths.collect(),
-                selected: Some(chosen.map_or(0, |place| place + 1)),
-                placeholder: "".into(),
                 width: 150.0,
-                on_select: Callback::new(Msg::SetPerRow),
+                ..SelectProps::new(
+                    "width",
+                    widths.collect(),
+                    Some(chosen.map_or(0, |place| place + 1)),
+                    Callback::new(Msg::SetPerRow),
+                )
             })
             .label("Bytes on each row"),
         )

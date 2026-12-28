@@ -33,6 +33,13 @@ impl<M: Clone> Ui<M> {
         }
     }
 
+    /// One press can give several messages, each shown by itself, and only the last may show what's wished for.
+    pub(super) fn grant_shown(&mut self) {
+        let mut asked = std::mem::take(&mut self.asked);
+        asked.retain(|wish| !self.grant(wish));
+        self.asked = asked;
+    }
+
     fn show_now(&mut self, key: &str) -> bool {
         let id = self.layout().find(key).map(|node| node.id);
         if let Some(id) = id {

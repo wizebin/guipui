@@ -72,7 +72,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let places = cx.memo("places", (), places);
     let rumour = PlaneProps {
         under: Some(Function::with((places.clone(), *picked.get(), theme), wires)),
-        starts: Some(View { corner: Point::new(24.0, 24.0), zoom: 0.8 }),
+        starts_at: Some(View { corner: Point::new(24.0, 24.0), zoom: 0.8 }),
         overview: true,
         ..PlaneProps::new("rumour", places, Function::with((*picked.get(), picked.setter(), theme), person))
     };

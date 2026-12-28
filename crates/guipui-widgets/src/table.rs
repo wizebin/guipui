@@ -1,7 +1,7 @@
 //! Headings over any number of rows, to read, select from, sort and edit.
 
 use std::ops::RangeInclusive;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use guipui::access::Role;
 use guipui::component::{
@@ -17,6 +17,7 @@ use guipui::tracks::Tracks;
 use guipui::ui::layout::Place;
 
 use crate::icons::{Icon, icon};
+use crate::reorder::Moved;
 use crate::theme::{Theme, theme};
 use crate::words::{Words, words};
 
@@ -115,31 +116,52 @@ impl Selects {
     }
 }
 
-/// Everything between two cells, each by its row and column.
+/// Where a cell is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Cell {
+    pub row: usize,
+    pub column: usize,
+}
+
+impl Cell {
+    pub const fn new(row: usize, column: usize) -> Cell {
+        Cell { row, column }
+    }
+}
+
+/// Everything between two cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     /// Where it began, which stays as it's made bigger.
-    pub from: (usize, usize),
+    pub from: Cell,
     /// Where it got to, which has the focus.
-    pub to: (usize, usize),
+    pub to: Cell,
 }
 
 impl Selection {
     pub fn cell(row: usize, column: usize) -> Selection {
-        Selection { from: (row, column), to: (row, column) }
+        let cell = Cell::new(row, column);
+        Selection { from: cell, to: cell }
     }
 
     pub fn rows(&self) -> RangeInclusive<usize> {
-        self.from.0.min(self.to.0)..=self.from.0.max(self.to.0)
+        self.from.row.min(self.to.row)..=self.from.row.max(self.to.row)
     }
 
     pub fn columns(&self) -> RangeInclusive<usize> {
-        self.from.1.min(self.to.1)..=self.from.1.max(self.to.1)
+        self.from.column.min(self.to.column)..=self.from.column.max(self.to.column)
+    }
+
+    /// What's left of it where there are only so many rows and columns.
+    fn within(self, rows: usize, columns: usize) -> Option<Selection> {
+        let hold = |cell: Cell| Cell::new(cell.row.min(rows - 1), cell.column.min(columns - 1));
+        let any = *self.rows().start() < rows && *self.columns().start() < columns;
+        any.then(|| Selection { from: hold(self.from), to: hold(self.to) })
     }
 }
 
-/// What a cell shows instead of its words, by row and column.
-pub type OwnCell<M> = Function<(usize, usize), Option<Element<M>>>;
+/// What a cell shows instead of its words.
+pub type OwnCell<M> = Function<Cell, Option<Element<M>>>;
 
 /// Begin with `TableProps::new`, and change what should be different.
 pub struct TableProps<M> {
@@ -152,33 +174,34 @@ pub struct TableProps<M> {
     pub row_height: f32,
     /// How many of the first columns stay put as the rest scroll sideways.
     pub pinned: usize,
-    /// What a row is known by, so that the focus goes with it as rows are sorted or put in between. It's its place
-    /// otherwise.
+    /// What a row is known by, so that the focus and what the table remembers as selected go with it as rows are sorted or put
+    /// in between. It's its place otherwise.
     pub row_key: Option<Function<usize, Arc<str>>>,
     /// Shown in a cell instead of its words, where it gives something: a picture, a button, words further in, or a field
     /// while it's edited. It has the whole of the cell.
-    pub cell: Option<OwnCell<M>>,
-    /// The cell that has a field in it, which then has the keys to itself.
-    pub editing: Option<(usize, usize)>,
+    pub own_cell: Option<OwnCell<M>>,
+    /// The cell that has a field in it, which then has the keys to itself. Give the cell the focus back as that ends, with
+    /// `focus_key` and `cell_key`.
+    pub editing: Option<Cell>,
     pub selects: Selects,
     /// What's selected, if the application says so, and otherwise the table remembers it.
     pub selected: Option<Option<Selection>>,
     /// What's selected, each time that changes.
     pub on_select: Callback<Selection, M>,
     /// A cell that's pressed, or chosen with Enter.
-    pub on_pick: Callback<(usize, usize), M>,
+    pub on_pick: Callback<Cell, M>,
     /// A cell that's pressed twice, or F2 on it, as for editing it.
-    pub on_open: Callback<(usize, usize), M>,
+    pub on_open: Callback<Cell, M>,
     /// A right click on a cell, and where a menu would go.
-    pub on_menu: Callback<(Point, usize, usize), M>,
+    pub on_menu: Callback<(Point, Cell), M>,
     /// The column with an arrow by its title.
     pub sorted: Option<(usize, Order)>,
     /// Makes headings buttons. Told which way to sort by one, which is the other way for the one it's sorted by already.
     pub on_sort: Callback<(usize, Order), M>,
-    /// Lets headings be dragged, or moved with Alt and the arrows. Told where a column was, and where it goes once it has
-    /// been taken out from there.
-    pub on_move_column: Callback<(usize, usize), M>,
-    /// A column that was dragged wider or narrower. The table remembers that itself, by the column's key.
+    /// Lets headings be dragged, or moved with Alt and the arrows. `Moved::apply` on the columns does it.
+    pub on_move_column: Callback<Moved, M>,
+    /// A column that was dragged wider or narrower. The table remembers that itself, by the column's key, until the column is
+    /// given another `width`.
     pub on_resize: Callback<(usize, f32), M>,
     /// A right click on a heading, as for hiding its column.
     pub on_heading_menu: Callback<(Point, usize), M>,
@@ -196,7 +219,7 @@ impl<M> TableProps<M> {
             row_height: 30.0,
             pinned: 0,
             row_key: None,
-            cell: None,
+            own_cell: None,
             editing: None,
             selects: Selects::default(),
             selected: None,
@@ -212,6 +235,12 @@ impl<M> TableProps<M> {
             on_hover: Callback::Nothing,
         }
     }
+
+    /// The key a cell has, for `focus_key` and for tests.
+    pub fn cell_key(&self, cell: Cell) -> String {
+        let row = self.row_key.as_ref().map_or_else(|| cell.row.to_string().into(), |key| key.call(cell.row));
+        format!("{}-cell-{row}-{}", self.name, self.columns[cell.column].key)
+    }
 }
 
 impl<M> Clone for TableProps<M> {
@@ -224,7 +253,7 @@ impl<M> Clone for TableProps<M> {
             row_height: self.row_height,
             pinned: self.pinned,
             row_key: self.row_key.clone(),
-            cell: self.cell.clone(),
+            own_cell: self.own_cell.clone(),
             editing: self.editing,
             selects: self.selects,
             selected: self.selected,
@@ -251,7 +280,7 @@ impl<M> PartialEq for TableProps<M> {
             && self.row_height == other.row_height
             && self.pinned == other.pinned
             && self.row_key == other.row_key
-            && self.cell == other.cell
+            && self.own_cell == other.own_cell
             && self.editing == other.editing
             && self.selects == other.selects
             && self.selected == other.selected
@@ -266,10 +295,6 @@ impl<M> PartialEq for TableProps<M> {
             && self.on_heading_menu == other.on_heading_menu
             && self.on_hover == other.on_hover
     }
-}
-
-fn hears<T, M>(callback: &Callback<T, M>) -> bool {
-    !matches!(callback, Callback::Nothing)
 }
 
 /// A line below, and the other sides as what's inside them.
@@ -289,6 +314,50 @@ enum Focused {
     Heading(usize),
 }
 
+/// Shared, so that what the application has overruled can be let go of while the table is made.
+#[derive(Clone, Default)]
+struct Widths(Arc<Mutex<Vec<Dragged>>>);
+
+impl Widths {
+    fn all(&self) -> MutexGuard<'_, Vec<Dragged>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A column that was dragged to a width.
+#[derive(Clone, PartialEq)]
+struct Dragged {
+    column: Arc<str>,
+    width: f32,
+    /// What the application had given it.
+    given: f32,
+}
+
+/// What the table itself remembers as selected.
+#[derive(Clone, PartialEq)]
+struct Chosen {
+    selection: Selection,
+    /// What its first and last rows are known by.
+    rows: Option<[Arc<str>; 2]>,
+}
+
+impl Chosen {
+    /// Where it is among the rows there are now. One that no longer has the same rows is only the last of them.
+    fn found<M>(&self, props: &TableProps<M>) -> Option<Selection> {
+        let (Some([from, to]), Some(key)) = (&self.rows, &props.row_key) else { return Some(self.selection) };
+        let Selection { from: began, to: got } = self.selection;
+        let find = |wanted: &Arc<str>, was: usize| {
+            let is_it = |row: &usize| *row < props.rows && key.call(*row) == *wanted;
+            Some(was).filter(is_it).or_else(|| (0..props.rows).find(is_it))
+        };
+        let row = find(to, got.row)?;
+        let to = Cell { row, ..got };
+        let from = find(from, began.row).filter(|from| from.abs_diff(row) == began.row.abs_diff(got.row));
+        let from = from.filter(|from| (*from < row) == (began.row < got.row));
+        Some(Selection { from: from.map_or(to, |row| Cell { row, ..began }), to })
+    }
+}
+
 /// Everything a table was made with, and what it knows by now.
 struct Made<M> {
     props: TableProps<M>,
@@ -299,37 +368,33 @@ struct Made<M> {
     lit: Option<usize>,
     held: Option<Dragging>,
     landing: Option<usize>,
-    choose: Setter<Option<Selection>>,
+    choose: Setter<Option<Chosen>>,
     warm: Setter<Option<usize>>,
-    resize: Setter<Vec<(Arc<str>, f32)>>,
+    resize: Setter<Widths>,
     drag: Setter<Option<Dragging>>,
     land: Setter<Option<usize>>,
     focus: Setter<Option<Focused>>,
 }
 
 impl<M: Clone + Send + Sync + 'static> Made<M> {
-    fn cell_key(&self, (row, column): (usize, usize)) -> String {
-        let TableProps { name, row_key, columns, .. } = &self.props;
-        let row = row_key.as_ref().map_or_else(|| row.to_string().into(), |key| key.call(row));
-        format!("{name}-cell-{row}-{}", columns[column].key)
-    }
-
     fn select(&self, selection: Selection) -> Action<M> {
         let told = match self.props.selects {
             Selects::Nothing => Action::Nothing,
             _ => self.props.on_select.call(selection),
         };
-        (self.choose.set(Some(selection)), told).into_action()
+        let known = |key: &Function<usize, Arc<str>>| [selection.from, selection.to].map(|cell| key.call(cell.row));
+        let rows = self.props.row_key.as_ref().map(known);
+        (self.choose.set(Some(Chosen { selection, rows })), told).into_action()
     }
 
     /// Selects as far as there, from where it is or from where it began, and takes the focus and the view along.
-    fn go(&self, to: (usize, usize), extends: bool) -> Action<M> {
+    fn go(&self, to: Cell, extends: bool) -> Action<M> {
         let from = self.selection.filter(|_| extends && self.props.selects.many()).map_or(to, |held| held.from);
-        let follow = (scroll_to_cell(&*self.props.name, to.0, to.1), focus_key(self.cell_key(to)));
+        let follow = (scroll_to_cell(&*self.props.name, to.row, to.column), focus_key(self.props.cell_key(to)));
         (self.select(Selection { from, to }), follow).into_action()
     }
 
-    fn covers(&self, row: usize, column: usize) -> bool {
+    fn covers(&self, Cell { row, column }: Cell) -> bool {
         let selects = self.props.selects;
         self.selection.filter(|_| selects != Selects::Nothing).is_some_and(|selection| {
             selection.rows().contains(&row) && (selects.whole_rows() || selection.columns().contains(&column))
@@ -338,10 +403,10 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
 
     fn follow(&self, event: &CellEvent) -> Option<Action<M>> {
         let many = self.props.selects.many();
-        if event.phase == PointerPhase::Down && (event.row == 0 || !event.inside) {
+        if event.phase == PointerPhase::Down && !event.inside {
             return None;
         }
-        let to = (event.row.max(1) - 1, event.column);
+        let to = Cell::new(event.row, event.column);
         if self.props.editing == Some(to) {
             return None;
         }
@@ -354,13 +419,13 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
                 let held = self.selection.filter(|_| many)?;
                 Some(self.select(Selection { to, ..held }))
             }
-            PointerPhase::Up => Some(focus_key(self.cell_key(to))),
+            PointerPhase::Up => Some(focus_key(self.props.cell_key(to))),
         }
     }
 
     fn grip(&self, place: usize) -> Element<M> {
-        let (resize, drag, title, width) =
-            (self.resize, self.drag, self.props.columns[place].key.clone(), self.sizes[place]);
+        let Column { key, width: given, .. } = self.props.columns[place].clone();
+        let (resize, drag, width) = (self.resize, self.drag, self.sizes[place]);
         let held = self.held.filter(|held| held.column == place);
         let resized = self.props.on_resize.call((place, width));
         let follow = move |event: &PointerEvent| match (event.phase, held) {
@@ -369,14 +434,14 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             }
             (PointerPhase::Move, Some(Dragging { held, .. })) => {
                 let moved = event.local.x - held;
-                let title = title.clone();
+                let key = key.clone();
                 let wider = resize.update(move |widths| {
-                    let known = widths.iter().position(|(known, _)| *known == title);
-                    let known = known.unwrap_or_else(|| {
-                        widths.push((title.clone(), width));
-                        widths.len() - 1
-                    });
-                    widths[known].1 = (widths[known].1 + moved).max(NARROWEST_COLUMN);
+                    let mut widths = widths.all();
+                    let known = widths.iter().find(|known| known.column == key);
+                    let from = known.map_or(width, |known| known.width);
+                    widths.retain(|known| known.column != key);
+                    let width = (from + moved).max(NARROWEST_COLUMN.min(given));
+                    widths.push(Dragged { column: key.clone(), width, given });
                 });
                 Some((wider, Action::Nothing))
             }
@@ -394,22 +459,26 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             .decorative()
     }
 
-    /// Where a heading dragged over this one would go.
     fn is_heading(&self, over: &ItemOver) -> bool {
         over.item.split_once(BETWEEN).is_some_and(|(name, _)| name == &*self.props.name)
     }
 
-    fn landing(&self, over: &ItemOver, place: usize) -> Option<(usize, usize, usize)> {
-        let (name, from) = over.item.split_once(BETWEEN)?;
-        let from: usize = from.parse().ok().filter(|_| name == &*self.props.name)?;
+    /// What would come of dropping a heading on this one, and the one it would go before.
+    fn landing(&self, over: &ItemOver, place: usize) -> Option<(Moved, usize)> {
+        let (_, key) = over.item.split_once(BETWEEN).filter(|_| self.is_heading(over))?;
+        let from = self.props.columns.iter().position(|column| *column.key == *key)?;
         let before = if over.along(Axis::Horizontal) < 0.5 { place } else { place + 1 };
         let to = if before > from { before - 1 } else { before };
-        (to != from).then_some((from, to, before))
+        (to != from).then(|| (self.moved(from, to), before))
+    }
+
+    fn moved(&self, from: usize, to: usize) -> Moved {
+        Moved { key: self.props.columns[from].key.clone(), from_list: self.props.name.clone(), from, to }
     }
 
     fn heading(self: &Arc<Self>, place: usize) -> Element<M> {
         let (theme, props) = (self.theme, &self.props);
-        let Column { title, numeric, .. } = &props.columns[place];
+        let Column { title, numeric, key, .. } = &props.columns[place];
         let order = props.sorted.filter(|(column, _)| *column == place).map(|(_, order)| order);
         let words = text(title.to_string()).font_size(theme.text_size - 1.0).color(theme.muted).truncate().expand(1);
         let (arrow, said) = match order {
@@ -437,7 +506,7 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             Some(said) => heading.description(&**said),
             None => heading,
         };
-        let heading = if hears(&props.on_sort) {
+        let heading = if !props.on_sort.is_nothing() {
             let next = if order == Some(Order::Ascending) { Order::Descending } else { Order::Ascending };
             let lit = theme.raised.mix(theme.text, 0.06);
             heading
@@ -448,28 +517,28 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         } else {
             heading
         };
-        let heading = if hears(&props.on_heading_menu) {
+        let heading = if !props.on_heading_menu.is_nothing() {
             let ask = props.on_heading_menu.clone();
             heading.on_context(move |at| ask.call((at, place)))
         } else {
             heading
         };
-        let heading = if hears(&props.on_move_column) {
+        let heading = if !props.on_move_column.is_nothing() {
             let (over, dropped, land) = (self.clone(), self.clone(), self.land);
             let last = place + 1 == props.columns.len();
             let mark = || row().absolute().width(MARK).height(Length::Fill(1.0)).background(theme.focus).decorative();
             heading
                 .focusable(true)
                 .focused(move |paint| theme.focused(paint))
-                .drag_item(format!("{}{BETWEEN}{place}", props.name))
+                .drag_item(format!("{}{BETWEEN}{key}", props.name))
                 .on_item_over(move |item: Option<&ItemOver>| {
-                    let before = item.and_then(|item| over.landing(item, place)).map(|(.., before)| before);
+                    let before = item.and_then(|item| over.landing(item, place)).map(|(_, before)| before);
                     item.is_none_or(|item| over.is_heading(item)).then(|| land.set(before))
                 })
                 .on_item_drop(move |item| {
                     let landed = dropped.landing(item, place);
-                    let moved = landed.map(|(from, to, _)| dropped.props.on_move_column.call((from, to)));
-                    dropped.is_heading(item).then(|| moved.unwrap_or(Action::heard()))
+                    let moved = landed.map(|(moved, _)| dropped.props.on_move_column.call(moved));
+                    dropped.is_heading(item).then(|| moved.unwrap_or(Action::Heard))
                 })
                 .child((self.landing == Some(place)).then(mark))
                 .child((last && self.landing == Some(place + 1)).then(|| mark().align_x(Align::End)))
@@ -479,9 +548,9 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         heading.child(self.grip(place))
     }
 
-    fn square(self: &Arc<Self>, at: (usize, usize)) -> Element<M> {
-        let (theme, props, (place, across)) = (self.theme, &self.props, at);
-        let (covered, whole) = (self.covers(place, across), props.selects.whole_rows());
+    fn square(self: &Arc<Self>, at: Cell) -> Element<M> {
+        let (theme, props, Cell { row: place, column: across }) = (self.theme, &self.props, at);
+        let (covered, whole) = (self.covers(at), props.selects.whole_rows());
         let shows_place = !whole && props.selects != Selects::Nothing;
         let here = shows_place && self.selection.is_some_and(|selection| selection.to == at);
         let lit = self.lit == Some(place);
@@ -495,7 +564,7 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         // A border of four colors is cut across at its corners, which would break the line under a row between columns.
         let line =
             || row().absolute().align_y(Align::End).size(Length::Fill(1.0), 1).background(theme.line).decorative();
-        let own = props.cell.as_ref().and_then(|cell| cell.call(at));
+        let own = props.own_cell.as_ref().and_then(|own| own.call(at));
         let bare = own.is_some();
         let words = || {
             let shown = text(props.cells.at(place, across)).font_size(theme.text_size - 1.0).color(theme.text);
@@ -504,12 +573,21 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         };
         let (warm, focus, hovered) = (self.warm, self.focus, props.on_hover.clone());
         let square = row()
-            .key(self.cell_key(at))
+            .key(props.cell_key(at))
             .align(Align::Center)
             .paint(Paint { background: Some(face), border: edge, ..Paint::default() })
             .role(Role::Cell)
             .selected(covered)
-            .on_hover(move |over| (over.then(|| warm.set(Some(place))), hovered.call(over.then_some(place))))
+            .on_hover(move |over| {
+                let lit = warm.update(move |lit| {
+                    if over {
+                        *lit = Some(place);
+                    } else if *lit == Some(place) {
+                        *lit = None;
+                    }
+                });
+                (lit, hovered.call(over.then_some(place)))
+            })
             .child(own.unwrap_or_else(words))
             .child((!here).then(line));
         if props.editing == Some(at) {
@@ -527,47 +605,46 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             })
             .on_press(props.on_pick.call(at))
             .on_double_press(props.on_open.call(at))
-            .when(hears(&props.on_menu), |cell| {
+            .when(!props.on_menu.is_nothing(), |cell| {
                 cell.on_context(move |point| {
-                    let outside = (!asked.covers(place, across)).then(|| asked.select(Selection::cell(place, across)));
-                    (outside, asked.props.on_menu.call((point, place, across)))
+                    let outside = (!asked.covers(at)).then(|| asked.select(Selection::cell(place, across)));
+                    (outside, asked.props.on_menu.call((point, at)))
                 })
             })
     }
 
     /// Where a key goes from a cell.
-    fn steps(&self, at: (usize, usize), page: usize) -> [(Shortcut, (usize, usize)); 10] {
-        let ((row, column), last) = (at, (self.props.rows - 1, self.props.columns.len() - 1));
+    fn steps(&self, at: Cell, page: usize) -> [(Shortcut, Cell); 10] {
+        let (Cell { row, column }, last) = (at, Cell::new(self.props.rows - 1, self.props.columns.len() - 1));
         let main = |key: Key| Shortcut::main(key);
         [
-            (Shortcut::new(Key::Home), (row, 0)),
-            (Shortcut::new(Key::End), (row, last.1)),
-            (Shortcut::new(Key::PageUp), (row.saturating_sub(page), column)),
-            (Shortcut::new(Key::PageDown), ((row + page).min(last.0), column)),
-            (main(Key::Up), (0, column)),
-            (main(Key::Down), (last.0, column)),
-            (main(Key::Left), (row, 0)),
-            (main(Key::Right), (row, last.1)),
-            (main(Key::Home), (0, 0)),
+            (Shortcut::new(Key::Home), Cell { column: 0, ..at }),
+            (Shortcut::new(Key::End), Cell { column: last.column, ..at }),
+            (Shortcut::new(Key::PageUp), Cell::new(row.saturating_sub(page), column)),
+            (Shortcut::new(Key::PageDown), Cell::new((row + page).min(last.row), column)),
+            (main(Key::Up), Cell { row: 0, ..at }),
+            (main(Key::Down), Cell { row: last.row, ..at }),
+            (main(Key::Left), Cell { column: 0, ..at }),
+            (main(Key::Right), Cell { column: last.column, ..at }),
+            (main(Key::Home), Cell::new(0, 0)),
             (main(Key::End), last),
         ]
     }
 
-    fn beside(&self, (row, column): (usize, usize), direction: Direction) -> Option<(usize, usize)> {
-        let (rows, columns) = (self.props.rows, self.props.columns.len());
-        match direction {
-            Direction::Up => row.checked_sub(1).map(|row| (row, column)),
-            Direction::Down => Some((row + 1, column)).filter(|(row, _)| *row < rows),
-            Direction::Left => column.checked_sub(1).map(|column| (row, column)),
-            Direction::Right => Some((row, column + 1)).filter(|(_, column)| *column < columns),
-        }
+    fn beside(&self, at: Cell, direction: Direction) -> Option<Cell> {
+        let (row, column) = match direction {
+            Direction::Up => (at.row.checked_sub(1)?, at.column),
+            Direction::Down => (at.row + 1, at.column),
+            Direction::Left => (at.row, at.column.checked_sub(1)?),
+            Direction::Right => (at.row, at.column + 1),
+        };
+        (row < self.props.rows && column < self.props.columns.len()).then_some(Cell { row, column })
     }
 
     /// The keys that work while a cell has the focus.
     fn keyed(self: &Arc<Self>, table: Element<M>, page: usize) -> Element<M> {
         let props = &self.props;
-        let there = |(row, column): &(usize, usize)| *row < props.rows && *column < props.columns.len();
-        let Some(at) = self.selection.map(|selection| selection.to).filter(there) else { return table };
+        let Some(at) = self.selection.map(|selection| selection.to) else { return table };
         let mut table = table;
         for (shortcut, to) in self.steps(at, page) {
             table = table.shortcut(shortcut, self.go(to, false)).shortcut(shortcut.shift(), self.go(to, true));
@@ -583,9 +660,9 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             table = table.shortcut(Shortcut::new(key).shift(), self.go(to, true));
         }
         if props.selects.many() {
-            let last = (props.rows - 1, props.columns.len() - 1);
-            let all = self.select(Selection { from: last, to: (0, 0) });
-            table = table.shortcut(Shortcut::main(Key::Character('a')), (all, focus_key(self.cell_key((0, 0)))));
+            let (first, last) = (Cell::new(0, 0), Cell::new(props.rows - 1, props.columns.len() - 1));
+            let all = self.select(Selection { from: last, to: first });
+            table = table.shortcut(Shortcut::main(Key::Character('a')), (all, focus_key(props.cell_key(first))));
         }
         if props.selects != Selects::Nothing {
             let copied = self.clone();
@@ -607,22 +684,29 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) -> Element<M> {
     let theme = theme(cx);
     let words = words(cx);
-    let widths = cx.state("widths", Vec::<(Arc<str>, f32)>::new);
+    let widths = cx.state("widths", Widths::default);
     let dragging = cx.state("dragging", || None::<Dragging>);
-    let chosen = cx.state("chosen", || None::<Selection>);
+    let chosen = cx.state("chosen", || None::<Chosen>);
     let hot = cx.state("hot", || None::<usize>);
     let landing = cx.state("landing", || None::<usize>);
     let focused = cx.state("focused", || None::<Focused>);
     let place = cx.memo("place", (), Place::default);
-    let dragged = |key: &str| widths.get().iter().find(|(known, _)| **known == *key).map(|(_, width)| *width);
+    let overruled =
+        |known: &Dragged| props.columns.iter().any(|column| column.key == known.column && column.width != known.given);
+    widths.get().all().retain(|known| !overruled(known));
+    let dragged = |key: &str| widths.get().all().iter().find(|known| *known.column == *key).map(|known| known.width);
     let sizes: Vec<f32> = props.columns.iter().map(|column| dragged(&column.key).unwrap_or(column.width)).collect();
     let tracks = Tracks::sized(sizes.iter().copied());
+    let remembered = cx.memo("found", (chosen.get().clone(), props.row_key.clone(), props.rows), || {
+        chosen.get().as_ref().and_then(|chosen| chosen.found(props))
+    });
+    let selection = props.selected.unwrap_or(remembered);
     let made = Arc::new(Made {
         props: props.clone(),
         theme,
         words,
         sizes,
-        selection: props.selected.unwrap_or(*chosen.get()),
+        selection: selection.and_then(|selection| selection.within(props.rows, props.columns.len())),
         lit: *hot.get(),
         held: *dragging.get(),
         landing: *landing.get(),
@@ -636,7 +720,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) 
 
     let (build, follow, steer) = (made.clone(), made.clone(), made.clone());
     let square = move |row_place: usize, across: usize| match row_place.checked_sub(1) {
-        Some(row_place) => build.square((row_place, across)),
+        Some(row) => build.square(Cell::new(row, across)),
         None => build.heading(across),
     };
     let on_cell = *focused.get() == Some(Focused::Cell) && props.editing.is_none();
@@ -659,10 +743,12 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) 
             let seen = (place.get().height / props.row_height).floor() as usize;
             made.keyed(table, seen.saturating_sub(2).max(1))
         }
-        Some(Focused::Heading(from)) if hears(&props.on_move_column) => {
+        Some(Focused::Heading(from)) if !props.on_move_column.is_nothing() => {
             let step = |to: Option<usize>| {
                 let to = to.filter(|to| *to < props.columns.len());
-                to.map(|to| (props.on_move_column.call((from, to)), focus_key(format!("{}-heading-{to}", props.name))))
+                to.map(|to| {
+                    (props.on_move_column.call(made.moved(from, to)), focus_key(format!("{}-heading-{to}", props.name)))
+                })
             };
             table
                 .shortcut(Shortcut::new(Key::Left).alt(), step(from.checked_sub(1)))

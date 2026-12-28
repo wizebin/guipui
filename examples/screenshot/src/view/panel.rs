@@ -64,7 +64,7 @@ pub fn panel(app: &App, theme: &Theme) -> Element<Msg> {
 
 fn keys(app: &App, theme: &Theme) -> Element<Msg> {
     let commands = Quick::ALL.map(Quick::info).to_vec();
-    let props = ShortcutsProps { commands, keymap: app.keymap.clone(), on_change: Callback::new(Msg::Remap) };
+    let props = ShortcutsProps::new(commands, app.keymap.clone(), Callback::new(Msg::Remap));
     let trouble = app.unheard.iter().map(|(quick, why)| {
         let said = format!("{} has no working shortcut: {why}.", quick.title());
         text(said).key(format!("unheard-{}", quick.name())).font_size(13).color(theme.danger)

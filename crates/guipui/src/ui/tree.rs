@@ -762,6 +762,21 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    /// Whether a row of a grid stays put, so that it's always in view.
+    pub(crate) fn is_pinned(&self, id: NodeId, row: usize) -> bool {
+        let kind = self.index.get(&id).map(|index| &self.at(*index).kind);
+        matches!(kind, Some(Kind::Grid { pinned_rows, .. }) if row < *pinned_rows)
+    }
+
+    /// Whether a grid or a list has as many as this, by the row and column.
+    pub(crate) fn has_cell(&self, id: NodeId, (row, column): (usize, usize)) -> bool {
+        match self.index.get(&id).map(|index| &self.at(*index).kind) {
+            Some(Kind::Grid { rows, columns, .. }) => row < rows.count() && column < columns.count(),
+            Some(Kind::List { count, .. }) => row < *count,
+            _ => false,
+        }
+    }
+
     pub(crate) fn headings(&self, id: NodeId) -> usize {
         match self.index.get(&id).map(|index| &self.at(*index).kind) {
             Some(Kind::Grid { headings, .. }) => *headings,

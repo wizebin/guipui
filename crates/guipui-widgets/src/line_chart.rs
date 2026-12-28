@@ -31,12 +31,24 @@ const LETTER: f32 = 0.6;
 pub type Points = Arc<[(f64, f64)]>;
 
 /// One line. A point with a value that isn't a number is a gap.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Line {
     pub name: Arc<str>,
     pub points: Points,
     /// One of the theme's for lines, by its place, unless there's one it always has.
     pub color: Option<Color>,
+}
+
+/// By their bits, as a gap is never equal to itself.
+fn same(one: &Points, other: &Points) -> bool {
+    let bits = |(at, value): &(f64, f64)| (at.to_bits(), value.to_bits());
+    Arc::ptr_eq(one, other) || one.iter().map(bits).eq(other.iter().map(bits))
+}
+
+impl PartialEq for Line {
+    fn eq(&self, other: &Line) -> bool {
+        self.name == other.name && self.color == other.color && same(&self.points, &other.points)
+    }
 }
 
 impl Line {
@@ -79,13 +91,13 @@ pub struct LineChartProps {
     /// that's less than nothing.
     pub up: Option<(f64, f64)>,
     /// Which values have a line across, named at the side. Round ones otherwise, about 46 pixels apart.
-    pub marks: Option<Arc<[f64]>>,
+    pub up_marks: Option<Arc<[f64]>>,
     /// A value in words, as in "12 MB".
-    pub value: Function<f64, String>,
+    pub up_words: Function<f64, String>,
+    /// Where along the bottom has words. At round numbers otherwise, which for times are seldom the ones people would choose.
+    pub across_marks: Option<Arc<[f64]>>,
     /// Somewhere along the bottom in words, as in "3 May".
-    pub along: Function<f64, String>,
-    /// Where to say so. At round numbers otherwise, which for times are seldom the ones people would choose.
-    pub stops: Option<Arc<[f64]>>,
+    pub across_words: Function<f64, String>,
     /// With what's written along the bottom.
     pub height: f32,
     /// Without them it's only the lines, to go in a row or a card.
@@ -104,10 +116,10 @@ impl LineChartProps {
             lines,
             across: None,
             up: None,
-            marks: None,
-            value: Function::new(short),
-            along: Function::new(short),
-            stops: None,
+            up_marks: None,
+            up_words: Function::new(short),
+            across_marks: None,
+            across_words: Function::new(short),
             height: 220.0,
             axes: true,
             filled: false,
@@ -116,22 +128,27 @@ impl LineChartProps {
     }
 }
 
-/// A number in few letters: 940, 1,284, 12.9K, 4.2M.
+/// A number in few letters: 940, 1,284, 12.94K, 4.2M.
 pub fn short(value: f64) -> String {
+    let small = value.abs();
+    if small > 0.0 && small < 1.0e-6 {
+        return format!("{value:.2e}");
+    }
     let trimmed = |value: f64, places: usize, unit: &str| {
         let words = format!("{value:.places$}");
         let words = if words.contains('.') { words.trim_end_matches('0').trim_end_matches('.') } else { &words };
         format!("{}{unit}", if words == "-0" { "0" } else { words })
     };
     match value.abs() {
-        size if size >= 9.995e8 => trimmed(value / 1.0e9, 1, "B"),
-        size if size >= 9.995e5 => trimmed(value / 1.0e6, 1, "M"),
-        size if size >= 1.0e4 => trimmed(value / 1.0e3, 1, "K"),
+        size if size >= 9.99995e8 => trimmed(value / 1.0e9, 2, "B"),
+        size if size >= 9.99995e5 => trimmed(value / 1.0e6, 2, "M"),
+        size if size >= 1.0e4 => trimmed(value / 1.0e3, 2, "K"),
         size if size >= 999.5 => {
             let whole = value.round() as i64;
             format!("{},{:03}", whole / 1000, (whole % 1000).abs())
         }
         size if size >= 10.0 => trimmed(value, 1, ""),
+        size if size > 0.0 && size < 0.1 => trimmed(value, (2.0 - size.log10().floor()) as usize, ""),
         _ => trimmed(value, 3, ""),
     }
 }
@@ -146,12 +163,15 @@ pub fn round_steps((least, most): (f64, f64), count: f64) -> Vec<f64> {
     let power = 10f64.powf(rough.log10().floor());
     let step = [1.0, 2.0, 2.5, 5.0].map(|step| step * power).into_iter().find(|step| *step >= rough * 0.999);
     let step = step.unwrap_or(10.0 * power);
+    if !step.is_normal() {
+        return vec![least, least + 1.0];
+    }
     let first = (least / step + 1.0e-6).floor() as i64;
     let last = (most / step - 1.0e-6).ceil() as i64;
     (first..=last).map(|place| place as f64 * step).collect()
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Plot {
     lines: Vec<(Points, Color)>,
     across: (f64, f64),
@@ -164,6 +184,21 @@ struct Plot {
 
 fn share((from, to): (f64, f64), at: f64) -> f64 {
     if to > from { (at - from) / (to - from) } else { 0.5 }
+}
+
+impl PartialEq for Plot {
+    fn eq(&self, other: &Plot) -> bool {
+        let alike =
+            |((one, color), (other, second)): (&(Points, Color), &(Points, Color))| color == second && same(one, other);
+        self.lines.len() == other.lines.len()
+            && self.lines.iter().zip(&other.lines).all(alike)
+            && self.across == other.across
+            && self.up == other.up
+            && self.marks == other.marks
+            && self.grid == other.grid
+            && self.axis == other.axis
+            && self.filled == other.filled
+    }
 }
 
 impl Plot {
@@ -219,7 +254,11 @@ fn paint(painter: &mut Painter, plot: &Plot) {
     for (runs, color) in &runs {
         for run in runs {
             match run[..] {
-                [only] => painter.circle(only, DOT * 0.75, *color),
+                [only] => {
+                    let radius = DOT * 0.75;
+                    let x = only.x.min(size.width - radius).max(radius);
+                    painter.circle(Point::new(x, only.y), radius, *color)
+                }
                 _ => painter.stroke(&Path::through(run), WIDTH, *color),
             }
         }
@@ -246,9 +285,9 @@ impl Chart<'_> {
     }
 
     fn reading(&self, across: f64) -> String {
-        let read = |line: &Line| Some(format!("{} {}", line.name, self.props.value.call(line.at(across)?)));
+        let read = |line: &Line| Some(format!("{} {}", line.name, self.props.up_words.call(line.at(across)?)));
         let values: Vec<String> = self.props.lines.iter().filter_map(read).collect();
-        format!("{}: {}", self.props.along.call(across), values.join(", "))
+        format!("{}: {}", self.props.across_words.call(across), values.join(", "))
     }
 
     /// What's over the lines, so that they aren't painted again as the pointer moves.
@@ -263,7 +302,7 @@ impl Chart<'_> {
                 .gap(8)
                 .align(Align::Center)
                 .child(key_mark(*color))
-                .child(text(self.props.value.call(*value)).font_size(theme.text_size).weight(600).color(theme.text))
+                .child(text(self.props.up_words.call(*value)).font_size(theme.text_size).weight(600).color(theme.text))
                 .child(small(theme, line.name.to_string()))
         });
         let tip = column()
@@ -273,7 +312,7 @@ impl Chart<'_> {
             .paint(theme.boxed(theme.raised, theme.line))
             .soft_shadow(Color::BLACK.with_alpha(if theme.is_dark() { 0.5 } else { 0.18 }), Point::new(0.0, 6.0), 18.0)
             .decorative()
-            .child(small(theme, self.props.along.call(across)))
+            .child(small(theme, self.props.across_words.call(across)))
             .children(values)
             .float(Float::right().align(Align::Center).gap(8));
         let line = column()
@@ -316,12 +355,13 @@ fn numbers<M: Clone + Send + Sync + 'static>(props: &LineChartProps) -> Element<
     places.sort_by(f64::total_cmp);
     places.dedup();
     let count = places.len();
-    let columns = props.lines.iter().map(|line| Column::new(line.name.clone(), 120.0).numeric());
+    let columns = props.lines.iter().enumerate();
+    let columns = columns.map(|(place, line)| Column::new(line.name.clone(), 120.0).numeric().key(place.to_string()));
     let columns = [Column::new("", 140.0)].into_iter().chain(columns).collect();
     let source = (props.clone(), Arc::<[f64]>::from(places));
     let cells = Cells::of(source, |(props, places), row, column| match column.checked_sub(1) {
-        None => props.along.call(places[row]),
-        Some(line) => props.lines[line].at(places[row]).map_or_else(String::new, |value| props.value.call(value)),
+        None => props.across_words.call(places[row]),
+        Some(line) => props.lines[line].at(places[row]).map_or_else(String::new, |value| props.up_words.call(value)),
     });
     let shown =
         TableProps { selects: Selects::Block, pinned: 1, ..TableProps::new(props.name.clone(), columns, count, cells) };
@@ -340,7 +380,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
     let across = across.unwrap_or((0.0, 1.0));
     let steps = (f64::from(props.height) / APART).max(1.0);
     let (least, most) = extent(lines.iter().flat_map(Line::values)).unwrap_or((0.0, 1.0));
-    let own = props.marks.as_ref().filter(|marks| !marks.is_empty()).map(|marks| marks.to_vec());
+    let own = props.up_marks.as_ref().filter(|marks| !marks.is_empty()).map(|marks| marks.to_vec());
     let up = props.up.unwrap_or_else(|| match &own {
         Some(own) => extent(own.iter().copied().chain([least, most])).unwrap_or((least, most)),
         None => {
@@ -377,7 +417,8 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
         let part = f64::from(event.local.x / event.size.width.max(1.0));
         point.set(nearest(&near, across.0 + part * (across.1 - across.0)))
     };
-    let at = *pointed.get();
+    let there = |at: &f64| (across.0..=across.1).contains(at) && lines.iter().any(|line| line.at(*at).is_some());
+    let at = pointed.get().filter(there);
     let step = move |direction: Direction| {
         let places = steer.iter().flat_map(|line| line.points.iter());
         let places = places.filter(|(at, value)| value.is_finite() && (across.0..=across.1).contains(at));
@@ -415,7 +456,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
         return figure;
     }
 
-    let names: Vec<String> = marks.iter().map(|mark| props.value.call(*mark)).collect();
+    let names: Vec<String> = marks.iter().map(|mark| props.up_words.call(*mark)).collect();
     let letters = names.iter().map(|name| name.chars().count()).max().unwrap_or(0);
     let gutter = letters as f32 * (theme.text_size - 2.0) * LETTER + 10.0;
     let line = theme.text_size + 2.0;
@@ -426,7 +467,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
     });
     let beside = stack().width(gutter).shrink(0).height(props.height).decorative().children(beside);
     let count = if size.width > 0.0 { f64::from((size.width / ROOM).floor().clamp(1.0, 12.0)) } else { NAMES };
-    let below = props.stops.as_ref().map_or_else(|| round_steps(across, count), |stops| stops.to_vec());
+    let below = props.across_marks.as_ref().map_or_else(|| round_steps(across, count), |stops| stops.to_vec());
     let below = below.into_iter().filter(|at| (across.0..=across.1).contains(at));
     let mut before = 0.0;
     let mut named = row().expand(1).height(line + 2.0);
@@ -436,7 +477,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
             part if part > 0.97 => (-ROOM, TextAlign::End),
             _ => (-ROOM * 0.5, TextAlign::Center),
         };
-        let name = small(&theme, props.along.call(at)).no_wrap().text_align(align).width(ROOM);
+        let name = small(&theme, props.across_words.call(at)).no_wrap().text_align(align).width(ROOM);
         let name = stack().width(0).child(name.absolute().margin(Insets { left, ..Insets::ZERO }));
         named = named.child(column().expand(part - before)).child(name);
         before = part;

@@ -23,13 +23,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     };
     rsx! {
         <column gap=10 max_width=300>
-            {combo(ComboProps {
-                name: "fruit".into(),
-                value: fruit.get().as_str().into(),
-                options: FRUIT.map(Arc::from).to_vec(),
-                placeholder: "Any fruit".into(),
-                on_change: fruit.setter().into(),
-            })}
+            {combo(ComboProps { placeholder: "Any fruit".into(), ..ComboProps::new("fruit", fruit.get().as_str(), FRUIT.map(Arc::from).to_vec(), fruit.setter().into()) })}
             <text key="said" font_size={theme.text_size} color={theme.muted}>{said}</text>
         </column>
     }
