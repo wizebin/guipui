@@ -8,5 +8,7 @@ pub(crate) mod pen;
 #[cfg(target_os = "linux")]
 pub(crate) mod portal;
 pub(crate) mod preferences;
+#[cfg(target_os = "macos")]
+pub(crate) mod reopen;
 #[cfg(target_os = "linux")]
 pub(crate) mod wayland;

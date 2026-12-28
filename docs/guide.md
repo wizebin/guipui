@@ -737,6 +737,23 @@ The second copy hands over what it was started with and returns from `run`, and 
 goes to `link`. Each user of the computer has a copy of their own. On Linux it needs `XDG_RUNTIME_DIR`, which a desktop sets, and
 without it another copy opens, with a warning in the log.
 
+### Hidden, covered or left
+
+An application whose window can't be seen can stop what's only worth doing for someone to see, and one with secrets can lock
+itself when it's left:
+
+```rust
+fn showing(&mut self, showing: Showing, _ui: &mut Ui<Msg>) {
+    self.paused = !showing.seen;
+}
+```
+
+It's told as that changes, for all of its windows together. `Showing::AT_FIRST` is how it's taken to start. Windows never says
+that a window is covered by others, only that it's minimised or hidden, and Wayland says neither.
+
+On a Mac, pressing the icon in the Dock brings back the main window if every window is hidden or minimised. Elsewhere a hidden
+window has nothing to press, so give it a tray icon, or `only_copy` so that starting it again brings it back.
+
 ### Several windows
 
 `App::windows` is called whenever something may have changed, to open other windows, change what they show and close them:

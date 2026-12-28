@@ -87,6 +87,8 @@ pub struct Pane<M: Clone> {
     #[cfg(target_arch = "wasm32")]
     pub keep_typing_in_view: bool,
     pub focused: bool,
+    /// Nothing of it can be seen, as the system has it.
+    pub covered: bool,
     pub modifiers: Modifiers,
     pub last_frame: Instant,
     /// When a frame was asked for that hasn't come.
@@ -156,6 +158,7 @@ impl<M: Clone> Pane<M> {
             #[cfg(target_arch = "wasm32")]
             keep_typing_in_view: false,
             focused: false,
+            covered: false,
             modifiers: Modifiers::NONE,
             last_frame: Instant::now(),
             asked_at: None,
@@ -176,6 +179,13 @@ impl<M: Clone> Pane<M> {
 
     pub fn is(&self, id: WindowId) -> bool {
         self.open.as_ref().is_some_and(|open| open.window.id() == id)
+    }
+
+    /// Whether it's there to be seen, though others may be over it.
+    pub fn is_out(&self) -> bool {
+        self.open.as_ref().is_some_and(|Open { window, .. }| {
+            window.is_visible() != Some(false) && window.is_minimized() != Some(true)
+        })
     }
 
     pub fn redraw(&self) {

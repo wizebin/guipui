@@ -22,9 +22,9 @@ use web_sys::{
 };
 use winit::event_loop::EventLoopProxy;
 
-use crate::Wake;
 use crate::screen::{Graphics, Shared, first};
 use crate::system::carry::{Carried, takes};
+use crate::{Showing, Wake};
 
 /// The latin, greek and cyrillic of Inter, which a page gets when `Window::fonts` is empty: it can't read the
 /// system's. Give it along with others to keep it as the usual font.
@@ -102,6 +102,11 @@ fn reach(page: &Element, canvas: &HtmlCanvasElement) {
         let style = format!("display: block; outline: none; width: {width}px; height: {height}px;");
         canvas.set_attribute("style", &style).ok();
     }
+}
+
+pub(crate) fn page_showing() -> Showing {
+    document()
+        .map_or(Showing::AT_FIRST, |page| Showing { seen: !page.hidden(), focused: page.has_focus().unwrap_or(false) })
 }
 
 fn page_resized() {
@@ -308,6 +313,8 @@ pub(crate) fn prepare(proxy: EventLoopProxy<Wake>, hash_links: bool) {
     });
     hear(web_sys::window(), "resize", false, |_: Event| page_resized());
     hear(web_sys::window(), "blur", false, |_: Event| wake(Wake::LetGo));
+    hear(web_sys::window(), "focus", false, |_: Event| wake(Wake::Look));
+    hear(document(), "visibilitychange", false, |_: Event| wake(Wake::Look));
     // On a Mac, keys let go of while Command is held are never told of.
     hear(document(), "keyup", true, |event: KeyboardEvent| {
         if event.key() == "Meta" {

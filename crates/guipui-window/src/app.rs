@@ -25,7 +25,7 @@ use crate::tray::TrayEvent;
 use crate::web;
 #[cfg(target_arch = "wasm32")]
 use crate::web::address::Address;
-use crate::{Closing, Hooks, Parts, RawInput, Request, RunError, Viewport, Waker, Window, start};
+use crate::{Closing, Hooks, Parts, RawInput, Request, RunError, Showing, Viewport, Waker, Window, start};
 
 /// An application: what it knows, what it shows of that, and what it does about each message. Only `view` and `update`
 /// are needed, and the rest say when something else happens.
@@ -86,6 +86,9 @@ pub trait App: 'static {
     /// Another copy was started while this one is the `Window::only_copy`, perhaps with files to open. One started by a
     /// link of your own scheme is told to `link` instead.
     fn started_again(&mut self, _started: &Started, _ui: &mut Ui<Self::Message>) {}
+
+    /// It was hidden, minimised, covered or left, or came back, so what's costly can wait until someone sees it.
+    fn showing(&mut self, _showing: Showing, _ui: &mut Ui<Self::Message>) {}
 
     /// Where it is now, as `link` would be told to come back here. A browser shows it as the page's address, and what
     /// changes the path is a step to go back over. Asked after anything happens.
@@ -242,9 +245,9 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
     #[cfg(feature = "tray")]
     let tray = own();
-    let (linked, again, ticking) = (own(), own(), own());
+    let (linked, again, ticking, seeing) = (own(), own(), own(), own());
     let opened = Rc::new(Cell::new(false));
-    let (idled, reopened) = (opened.clone(), opened.clone());
+    let (idled, reopened, shown) = (opened.clone(), opened.clone(), opened.clone());
     let mut address = Address::default();
     let hooks = Hooks {
         each_frame: None,
@@ -311,6 +314,14 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
                 app.opened(ui);
             }
             app.started_again(started, ui);
+            app.show(ui);
+        })),
+        showing: Some(Box::new(move |ui, showing| {
+            let mut app = seeing.borrow_mut();
+            if !shown.replace(true) {
+                app.opened(ui);
+            }
+            app.showing(showing, ui);
             app.show(ui);
         })),
         viewports,

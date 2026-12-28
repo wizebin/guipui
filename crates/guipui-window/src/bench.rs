@@ -21,7 +21,7 @@ use crate::app::{App, Handle, parts};
 use crate::dialog::DialogAsked;
 use crate::link::Link;
 use crate::started::Started;
-use crate::{Asked, Closing, Parts, Request, Waker, Wakes, Window};
+use crate::{Asked, Closing, Parts, Request, Showing, Waker, Wakes, Window};
 
 const FRAME: f32 = 1.0 / 60.0;
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -212,6 +212,14 @@ impl<Own: App> Bench<Own> {
         self.settle();
     }
 
+    /// As when its window is hidden, covered or left, or comes back.
+    pub fn showing(&mut self, showing: Showing) {
+        if let Some(told) = &mut self.parts.hooks.showing {
+            told(&mut self.ui, showing);
+        }
+        self.settle();
+    }
+
     /// As when a file is let go of where nothing in the interface takes one.
     pub fn drop_file(&mut self, file: File) {
         if let Some(told) = &mut self.parts.hooks.dropped {
@@ -238,7 +246,7 @@ mod tests {
     use crate::dialog::{Dialog, Wants};
     use crate::link::Link;
     use crate::started::Started;
-    use crate::{Closing, Request, Window};
+    use crate::{Closing, Request, Showing, Window};
 
     #[derive(Clone)]
     enum Msg {
@@ -290,6 +298,10 @@ mod tests {
             self.did.extend(link.segments().map(str::to_owned));
         }
 
+        fn showing(&mut self, showing: Showing, _ui: &mut Ui<Msg>) {
+            self.did.push(if showing.seen { "seen" } else { "unseen" }.to_owned());
+        }
+
         fn started_again(&mut self, started: &Started, _ui: &mut Ui<Msg>) {
             self.did.push(format!("{}", started.folder.display()));
         }
@@ -309,7 +321,9 @@ mod tests {
         bench.wait_until(|notes| !notes.unsaved);
         bench.follow(&Link::new("page"));
         bench.start_again(&Started { arguments: Vec::new(), folder: PathBuf::from("there") });
-        assert_eq!(bench.ui.visible_texts(), ["opened asked saved page there"]);
+        bench.showing(Showing { seen: false, focused: false });
+        bench.showing(Showing::AT_FIRST);
+        assert_eq!(bench.ui.visible_texts(), ["opened asked saved page there unseen seen"]);
         assert!(bench.close(Closing::Quit));
         assert_eq!(bench.app().did.last().map(String::as_str), Some("closed"));
     }

@@ -319,6 +319,8 @@ enum Wake {
     TrayPressed(Option<Rect>),
     #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
     Carried(Carried),
+    #[cfg(target_os = "macos")]
+    Reopened,
 }
 
 impl From<AccessEvent> for Wake {
@@ -402,6 +404,7 @@ pub struct Hooks<M: Clone> {
     pub link: Option<OnLink<M>>,
     /// Another copy was started, and this is the only one that may be open.
     pub started_again: Option<OnStarted<M>>,
+    pub showing: Option<OnShowing<M>>,
     pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
 }
 
@@ -423,12 +426,30 @@ impl<M: Clone> Default for Hooks<M> {
             preferences: None,
             link: None,
             started_again: None,
+            showing: None,
             viewports: Vec::new(),
         }
     }
 }
 
 pub type OnLink<M> = Box<dyn FnMut(&mut Ui<M>, &Link)>;
+
+/// Whether the user can see any of the application, and is using it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Showing {
+    /// False once every window is hidden or minimised, or on a Mac entirely behind others. In a browser it's while another
+    /// tab is shown. Wayland never says.
+    pub seen: bool,
+    /// Whether one of its windows has the keyboard.
+    pub focused: bool,
+}
+
+impl Showing {
+    /// As it is until told otherwise.
+    pub const AT_FIRST: Showing = Showing { seen: true, focused: false };
+}
+
+pub type OnShowing<M> = Box<dyn FnMut(&mut Ui<M>, Showing)>;
 
 pub type OnStarted<M> = Box<dyn FnMut(&mut Ui<M>, &Started)>;
 

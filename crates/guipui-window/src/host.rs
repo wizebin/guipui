@@ -20,6 +20,8 @@ use guipui_host::clipboard::leave_clipboard;
 #[cfg(target_os = "linux")]
 use guipui_host::clipboard::provide_clipboard;
 use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, leaning};
+#[cfg(target_os = "macos")]
+use objc2::rc::Retained;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -57,6 +59,8 @@ use crate::system::pen::pen_pressure;
 #[cfg(target_os = "linux")]
 use crate::system::portal;
 use crate::system::preferences::preferences;
+#[cfg(target_os = "macos")]
+use crate::system::reopen::Reopened;
 #[cfg(target_os = "linux")]
 use crate::system::wayland::Wayland;
 #[cfg(feature = "tray")]
@@ -66,10 +70,12 @@ use crate::tray::{OnTray, Tray, TrayEvent};
 use crate::viewport::Shown;
 use crate::visit::{show_file, visit};
 #[cfg(target_arch = "wasm32")]
+use crate::web::page_showing;
+#[cfg(target_arch = "wasm32")]
 use crate::web::typing::{Typed, follow, typed};
 use crate::{
     Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
-    OnWindows, Raw, RawInput, Request, RunError, Tick, Wake, Window,
+    OnShowing, OnWindows, Raw, RawInput, Request, RunError, Showing, Tick, Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
@@ -119,6 +125,12 @@ pub struct Host<M: Clone> {
     #[cfg(not(target_arch = "wasm32"))]
     on_started: Option<OnStarted<M>>,
     preferences: Option<Preferences>,
+    on_showing: Option<OnShowing<M>>,
+    showing: Showing,
+    /// Whether that may have changed.
+    seeing: bool,
+    #[cfg(target_os = "macos")]
+    reopened: Option<Retained<Reopened>>,
     pads_kept: bool,
     #[cfg(target_os = "linux")]
     wayland: Option<Wayland>,
@@ -181,6 +193,11 @@ impl<M: Clone> Host<M> {
             #[cfg(not(target_arch = "wasm32"))]
             on_started: hooks.started_again,
             preferences: None,
+            on_showing: hooks.showing,
+            showing: Showing::AT_FIRST,
+            seeing: true,
+            #[cfg(target_os = "macos")]
+            reopened: None,
             pads_kept: false,
             #[cfg(target_os = "linux")]
             wayland: None,
@@ -209,6 +226,30 @@ impl<M: Clone> Host<M> {
 
     fn in_front(&self) -> bool {
         cfg!(target_arch = "wasm32") || self.main.focused || self.windows.panes.iter().any(|pane| pane.focused)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn showing(&self) -> Showing {
+        let mut panes = std::iter::once(&self.main).chain(&self.windows.panes);
+        Showing { seen: panes.any(|pane| !pane.covered && pane.is_out()), focused: self.in_front() }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn showing(&self) -> Showing {
+        page_showing()
+    }
+
+    fn tell_showing(&mut self) {
+        if self.main.open.is_none() || !(std::mem::take(&mut self.seeing) || cfg!(target_arch = "wasm32")) {
+            return;
+        }
+        let showing = self.showing();
+        if showing != std::mem::replace(&mut self.showing, showing)
+            && let Some(told) = &mut self.on_showing
+        {
+            told(&mut self.main.ui, showing);
+            self.main.redraw();
+        }
     }
 
     fn focused(&self) -> usize {
@@ -733,6 +774,7 @@ impl<M: Clone> Host<M> {
         let pane = if at == MAIN { &self.main } else { &self.windows.panes[at - 1] };
         let Some(open) = &pane.open else { return };
         let window = &open.window;
+        self.seeing = true;
         match request {
             Request::Title(title) => window.set_title(&title),
             Request::Visible(visible) => window.set_visible(visible),
@@ -800,6 +842,10 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 self.main.open.as_ref().map(|open| Bar::show(&menus, &self.main.settings.menu_words, &open.window));
         }
         self.started = Instant::now();
+        #[cfg(target_os = "macos")]
+        {
+            self.reopened = Reopened::hear(self.proxy.clone());
+        }
         #[cfg(feature = "tray")]
         {
             let look = self.main.settings.tray.take();
@@ -862,6 +908,13 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                     self.main.redraw();
                 }
             }
+            #[cfg(target_os = "macos")]
+            Wake::Reopened => {
+                if !std::iter::once(&self.main).chain(&self.windows.panes).any(Pane::is_out) {
+                    self.change(MAIN, Request::Visible(true));
+                    self.change(MAIN, Request::Focus);
+                }
+            }
             Wake::Do(Request::Close) => event_loop.exit(),
             #[cfg(any(target_os = "macos", windows))]
             Wake::Do(Request::Menus(menus)) => {
@@ -878,6 +931,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(at) = self.find(id) else { return };
+        self.seeing |= matches!(event, WindowEvent::Focused(_) | WindowEvent::Occluded(_) | WindowEvent::Resized(_));
         let pane = self.pane(at);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(Open { window, access: Some(access), .. }) = &mut pane.open {
@@ -911,6 +965,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 }
                 pane.dropped.push(File::at(path));
             }
+            WindowEvent::Occluded(covered) => pane.covered = covered,
             WindowEvent::ThemeChanged(_) => self.see_preferences(at),
             WindowEvent::Focused(focused) => {
                 pane.focused = focused;
@@ -1070,6 +1125,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
         waits.extend(panes.filter_map(|pane| pane.due_in(now)));
         self.follow_files();
+        self.tell_showing();
         let carrying = (0..=self.windows.panes.len()).any(|at| self.pane(at).carrying.is_some());
         waits.extend(carrying.then_some(CARRY_POLL));
         if let Some(idle) = &mut self.idle {
