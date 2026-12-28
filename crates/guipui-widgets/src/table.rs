@@ -491,10 +491,10 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
             (false, true) => theme.raised.mix(theme.text, 0.03),
             (false, false) => theme.surface,
         };
-        let edge = match here {
-            true => Border { width: 1.0, colors: Sides::all(theme.accent) },
-            false => ruled(theme.line, face),
-        };
+        let edge = here.then_some(Border { width: 1.0, colors: Sides::all(theme.accent) });
+        // A border of four colors is cut across at its corners, which would break the line under a row between columns.
+        let line =
+            || row().absolute().align_y(Align::End).size(Length::Fill(1.0), 1).background(theme.line).decorative();
         let own = props.cell.as_ref().and_then(|cell| cell.call(at));
         let bare = own.is_some();
         let words = || {
@@ -506,11 +506,12 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         let square = row()
             .key(self.cell_key(at))
             .align(Align::Center)
-            .paint(Paint { background: Some(face), border: Some(edge), ..Paint::default() })
+            .paint(Paint { background: Some(face), border: edge, ..Paint::default() })
             .role(Role::Cell)
             .selected(covered)
             .on_hover(move |over| (over.then(|| warm.set(Some(place))), hovered.call(over.then_some(place))))
-            .child(own.unwrap_or_else(words));
+            .child(own.unwrap_or_else(words))
+            .child((!here).then(line));
         if props.editing == Some(at) {
             return square;
         }
