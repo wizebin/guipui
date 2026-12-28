@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 use guipui::event::Response;
 use guipui::file::File;
 use guipui::geometry::Size;
+use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 
 use crate::app::{App, Handle, parts};
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 use crate::dialog::DialogAsked;
 use crate::link::Link;
+use crate::multi_window::Windows;
 use crate::started::Started;
 use crate::{Asked, Closing, Parts, Request, Showing, Waker, Wakes, Window};
 
@@ -64,19 +66,36 @@ pub struct Bench<Own: App> {
     parts: Parts<Own::Message>,
     asked: Receiver<Asked>,
     requests: Vec<Request>,
+    windows: Windows<Own::Message>,
+    fonts: Option<Fonts>,
+    told_size: Option<Size>,
     #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
     dialogs: VecDeque<DialogAsked>,
 }
 
 impl<Own: App> Bench<Own> {
-    /// `make` is as for `run_app`.
+    /// `make` is as for `run_app`. Every letter is taken to be as wide as any other, so that a test is the same on every
+    /// computer.
     pub fn new(size: Size, make: impl FnOnce(Handle<Own::Message>, &mut Window) -> Own) -> Bench<Own> {
+        Bench::made(size, make, false)
+    }
+
+    /// With the fonts its window would have, which `fonts` gives, as for pictures.
+    pub fn with_fonts(size: Size, make: impl FnOnce(Handle<Own::Message>, &mut Window) -> Own) -> Bench<Own> {
+        Bench::made(size, make, true)
+    }
+
+    fn made(size: Size, make: impl FnOnce(Handle<Own::Message>, &mut Window) -> Own, own_fonts: bool) -> Bench<Own> {
         let (ask, asked) = channel();
         let (handle, sent) = Handle::new(Some(Waker(Wakes::Bench(ask))));
         let mut window = Window::default();
         let app = Rc::new(RefCell::new(make(handle, &mut window)));
         let parts = parts(app.clone(), sent);
-        let ui = Ui::new(size, parts.root.clone());
+        let mut ui = Ui::new(size, parts.root.clone());
+        let fonts = own_fonts.then(|| window.load_fonts());
+        if let Some(fonts) = &fonts {
+            ui = ui.with_measure(fonts.clone());
+        }
         let mut bench = Bench {
             ui,
             window,
@@ -84,11 +103,44 @@ impl<Own: App> Bench<Own> {
             parts,
             asked,
             requests: Vec::new(),
+            windows: Windows::apart(fonts.clone().unwrap_or_default()),
+            fonts,
+            told_size: None,
             #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
             dialogs: VecDeque::new(),
         };
         bench.settle();
         bench
+    }
+
+    /// Those of its window, if it was made `with_fonts`.
+    pub fn fonts(&self) -> Option<&Fonts> {
+        self.fonts.as_ref()
+    }
+
+    /// The windows it has opened beside its main one, each with a `ui` of its own.
+    pub fn windows(&mut self) -> &mut Windows<Own::Message> {
+        &mut self.windows
+    }
+
+    /// As `act`, in the window of this name. Panics if it isn't open.
+    #[track_caller]
+    pub fn act_in(&mut self, window: &str, act: impl FnOnce(&mut Ui<Own::Message>) -> Response<Own::Message>) {
+        let ui = self.windows.ui(window).unwrap_or_else(|| panic!("no window {window:?} is open"));
+        let messages = act(ui).messages;
+        self.send(messages);
+    }
+
+    /// As when the user closes one of the windows beside the main one.
+    pub fn close_window(&mut self, window: &str) {
+        let told = self.windows.panes.iter().find(|pane| pane.name == window).and_then(|pane| pane.on_close.clone());
+        match told {
+            Some(message) => self.send([message]),
+            None => {
+                self.windows.close(window);
+                self.settle();
+            }
+        }
     }
 
     pub fn app(&self) -> Ref<'_, Own> {
@@ -119,9 +171,22 @@ impl<Own: App> Bench<Own> {
             if let Some(idle) = &mut self.parts.hooks.idle {
                 idle(&mut self.ui);
             }
+            let size = self.ui.size();
+            if self.told_size.replace(size) != Some(size)
+                && let Some(resized) = &mut self.parts.hooks.resized
+            {
+                resized(&mut self.ui, size);
+            }
             let arrived = self.parts.hooks.incoming.as_mut().map(|incoming| incoming(&mut self.ui));
             let mut arrived = arrived.unwrap_or_default();
             arrived.extend(self.ui.arrivals());
+            if let Some(windows) = &mut self.parts.hooks.windows {
+                windows(&mut self.windows);
+                self.windows.closed.clear();
+            }
+            for pane in &mut self.windows.panes {
+                arrived.extend(pane.ui.arrivals());
+            }
             if arrived.is_empty() {
                 return;
             }
@@ -245,6 +310,7 @@ mod tests {
     #[cfg(feature = "dialogs")]
     use crate::dialog::{Dialog, Wants};
     use crate::link::Link;
+    use crate::multi_window::Windows;
     use crate::started::Started;
     use crate::{Closing, Request, Showing, Window};
 
@@ -391,5 +457,81 @@ mod tests {
         bench.choose::<PathBuf>([]);
         assert_eq!(bench.app().chosen, None);
         assert!(bench.dialog().is_none());
+    }
+
+    /// Says how wide it is, and has a second window with a button.
+    struct Pair {
+        wide: Option<f32>,
+        pressed: u32,
+        open: bool,
+    }
+
+    #[derive(Clone)]
+    enum Second {
+        Pressed,
+        Closed,
+    }
+
+    impl App for Pair {
+        type Message = Second;
+
+        fn view(&self) -> Element<Second> {
+            column().child(text(if self.wide.is_some_and(|wide| wide < 300.0) { "narrow" } else { "wide" }))
+        }
+
+        fn update(&mut self, message: Second, _ui: &mut Ui<Second>) {
+            match message {
+                Second::Pressed => self.pressed += 1,
+                Second::Closed => self.open = false,
+            }
+        }
+
+        fn resized(&mut self, size: Size, _ui: &mut Ui<Second>) -> bool {
+            self.wide = Some(size.width);
+            true
+        }
+
+        fn windows(&mut self, windows: &mut Windows<Second>) {
+            if self.open {
+                let button = text(format!("{}", self.pressed)).key("press").on_press(Second::Pressed);
+                windows.open("second", Window::default(), column().child(button));
+                windows.on_close("second", Second::Closed);
+            } else {
+                windows.close("second");
+            }
+        }
+    }
+
+    fn pair(size: Size) -> Bench<Pair> {
+        Bench::new(size, |_, _| Pair { wide: None, pressed: 0, open: true })
+    }
+
+    #[test]
+    fn it_knows_its_size_before_anything_is_drawn() {
+        let mut bench = pair(Size::new(200.0, 100.0));
+        assert_eq!(bench.ui.visible_texts(), ["narrow"]);
+        bench.ui.resize(Size::new(400.0, 100.0));
+        bench.settle();
+        assert_eq!(bench.ui.visible_texts(), ["wide"]);
+    }
+
+    #[test]
+    fn its_other_windows_open_hear_and_close() {
+        let mut bench = pair(Size::new(400.0, 200.0));
+        bench.act_in("second", |ui| ui.click_key("press"));
+        assert_eq!(bench.windows().ui("second").unwrap().visible_texts(), ["1"]);
+        bench.close_window("second");
+        assert!(!bench.windows().is_open("second"));
+    }
+
+    #[test]
+    fn it_can_have_the_fonts_of_its_window() {
+        let made = |_, window: &mut Window| {
+            window.fonts = vec![include_bytes!("../../guipui/tests/fonts/ComicNeue-Bold.ttf").to_vec()];
+            window.system_fonts = false;
+            Pair { wide: None, pressed: 0, open: false }
+        };
+        let bench = Bench::with_fonts(Size::new(200.0, 100.0), made);
+        assert!(bench.fonts().is_some());
     }
 }

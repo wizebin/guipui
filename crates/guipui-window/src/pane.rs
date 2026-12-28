@@ -59,6 +59,19 @@ pub struct Open {
     pub access: Option<Access>,
 }
 
+impl Open {
+    /// How many it's drawn with, or none while it's minimised.
+    fn pixels(&self) -> Option<(u32, u32)> {
+        let physical = self.window.inner_size();
+        let longest = match &self.screen {
+            Screen::Gpu { renderer, .. } => renderer.device().limits().max_texture_dimension_2d,
+            _ => u32::MAX,
+        };
+        let some = physical.width > 0 && physical.height > 0;
+        some.then_some((physical.width.min(longest), physical.height.min(longest)))
+    }
+}
+
 pub struct Access {
     pub adapter: Adapter,
     pub bridge: Bridge,
@@ -78,6 +91,7 @@ pub struct Pane<M: Clone> {
     pub open: Option<Open>,
     pub refused: bool,
     pub inner: (u32, u32),
+    fitted: Option<Size>,
     pub pointer: Point,
     pub carrying: Option<Option<Point>>,
     pub dropped: Vec<File>,
@@ -140,6 +154,10 @@ impl<M: Clone> Pane<M> {
         ui.set_hints(settings.hints);
         ui.set_scrollbars(settings.scrollbars.then(Scrollbars::default));
         ui.set_platform(SystemClipboard);
+        Pane::showing(name, settings, ui)
+    }
+
+    pub fn showing(name: &str, settings: Window, ui: Ui<M>) -> Pane<M> {
         Pane {
             name: name.to_owned(),
             settings,
@@ -149,6 +167,7 @@ impl<M: Clone> Pane<M> {
             viewports: Vec::new(),
             open: None,
             inner: (0, 0),
+            fitted: None,
             pointer: Point::ZERO,
             carrying: None,
             dropped: Vec::new(),
@@ -378,6 +397,15 @@ impl<M: Clone> Pane<M> {
         seconds
     }
 
+    /// How large the interface is to be drawn, if that isn't how large it is or was first drawn.
+    pub fn fit(&mut self) -> Option<Size> {
+        let (width, height) = self.open.as_ref()?.pixels()?;
+        let scale = self.scale();
+        self.ui.resize(shown_size(width as f32 / scale, height as f32 / scale));
+        let size = self.ui.size();
+        (self.fitted.replace(size) != Some(size)).then_some(size)
+    }
+
     pub fn draw(&mut self, fonts: &Fonts, now: Instant, seconds: f32, always: bool) {
         #[cfg(target_arch = "wasm32")]
         if !self.open.as_mut().is_some_and(|open| open.screen.settle(&open.window, self.settings.transparent)) {
@@ -386,16 +414,11 @@ impl<M: Clone> Pane<M> {
         let scale = self.scale();
         let Some(open) = &self.open else { return };
         let physical = open.window.inner_size();
-        if physical.width == 0 || physical.height == 0 {
+        let Some((width, height)) = open.pixels() else {
             // Minimized. Its layout is left as it was, or everything would move to fit nothing.
             self.ui.display_list();
             return;
-        }
-        let longest = match &open.screen {
-            Screen::Gpu { renderer, .. } => renderer.device().limits().max_texture_dimension_2d,
-            _ => u32::MAX,
         };
-        let (width, height) = (physical.width.min(longest), physical.height.min(longest));
         self.inner = (physical.width, physical.height);
         self.ui.resize(shown_size(width as f32 / scale, height as f32 / scale));
         self.ui.set_pixel_snap(Some(scale));

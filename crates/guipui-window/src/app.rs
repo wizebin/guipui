@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use guipui::element::Element;
 use guipui::file::File;
+use guipui::geometry::Size;
 use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
@@ -86,6 +87,12 @@ pub trait App: 'static {
     /// Another copy was started while this one is the `Window::only_copy`, perhaps with files to open. One started by a
     /// link of your own scheme is told to `link` instead.
     fn started_again(&mut self, _started: &Started, _ui: &mut Ui<Self::Message>) {}
+
+    /// How large the main window's interface is, before it's first drawn and before it's drawn at another size. Returns
+    /// whether to `show` what's new, as when one that's narrow is laid out in another way.
+    fn resized(&mut self, _size: Size, _ui: &mut Ui<Self::Message>) -> bool {
+        false
+    }
 
     /// It was hidden, minimised, covered or left, or came back, so what's costly can wait until someone sees it.
     fn showing(&mut self, _showing: Showing, _ui: &mut Ui<Self::Message>) {}
@@ -245,9 +252,9 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
     #[cfg(feature = "tray")]
     let tray = own();
-    let (linked, again, ticking, seeing) = (own(), own(), own(), own());
+    let (linked, again, ticking, seeing, fitted) = (own(), own(), own(), own(), own());
     let opened = Rc::new(Cell::new(false));
-    let (idled, reopened, shown) = (opened.clone(), opened.clone(), opened.clone());
+    let (idled, reopened, shown, sized) = (opened.clone(), opened.clone(), opened.clone(), opened.clone());
     let mut address = Address::default();
     let hooks = Hooks {
         each_frame: None,
@@ -315,6 +322,18 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
             }
             app.started_again(started, ui);
             app.show(ui);
+        })),
+        resized: Some(Box::new(move |ui, size| {
+            let mut app = fitted.borrow_mut();
+            let first = !sized.replace(true);
+            if first {
+                app.opened(ui);
+            }
+            let shows = app.resized(size, ui) || first;
+            if shows {
+                app.show(ui);
+            }
+            shows
         })),
         showing: Some(Box::new(move |ui, showing| {
             let mut app = seeing.borrow_mut();

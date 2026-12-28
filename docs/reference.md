@@ -64,7 +64,8 @@ A pair does both, `on_press((open.set(false), Msg::Picked(index)))`, and an `Opt
 Beyond `on_press`: `on_hover(|over| ..)` and `on_focus(|focused| ..)` hear the pointer or focus come to the element
 or anything inside it and leave again; `on_pointer(|event| ..)` follows a pointer from its press on the element to
 its release wherever it strays, with its position in the element's own space, how hard it presses and how many
-clicks it makes, for anything dragged; `drag_item(name)` and `on_item_drop(|over| ..)` are for dragging one element to another;
+clicks it makes, for anything dragged; `on_let_go(action)` hears that end, or a key or assistive tool change a control at once, for one step
+of undo; `drag_item(name)` and `on_item_drop(|over| ..)` are for dragging one element to another;
 `on_pinch(|pinch| ..)` hears two fingers spread; `on_swipe(SwipeWay::Sideways, |swipe| ..)` hears a drag one way, and shares it
 with what scrolls; `on_button(PointerButton::Middle, |event| ..)` does the same for another
 button; `on_double_press(action)` hears the second press of two; and

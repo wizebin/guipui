@@ -71,11 +71,35 @@ pub struct Windows<M: Clone> {
     pub(crate) closed: Vec<Pane<M>>,
     pub(crate) displays: Vec<Display>,
     fonts: Fonts,
+    /// With no screen, and none of the system's clipboard.
+    #[cfg(feature = "testing")]
+    apart: bool,
 }
 
 impl<M: Clone> Windows<M> {
     pub(crate) fn new(fonts: Fonts) -> Windows<M> {
-        Windows { panes: Vec::new(), closed: Vec::new(), displays: Vec::new(), fonts }
+        Windows {
+            panes: Vec::new(),
+            closed: Vec::new(),
+            displays: Vec::new(),
+            fonts,
+            #[cfg(feature = "testing")]
+            apart: false,
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn apart(fonts: Fonts) -> Windows<M> {
+        Windows { apart: true, ..Windows::new(fonts) }
+    }
+
+    fn make(&self, name: &str, window: Window, root: Element<M>) -> Pane<M> {
+        #[cfg(feature = "testing")]
+        if self.apart {
+            let ui = Ui::new(size_of(&window), root).with_measure(self.fonts.clone());
+            return Pane::showing(name, window, ui);
+        }
+        Pane::new(name, window, root, &self.fonts)
     }
 
     fn pane(&mut self, name: &str) -> Option<&mut Pane<M>> {
@@ -89,7 +113,7 @@ impl<M: Clone> Windows<M> {
         if let Some(pane) = self.panes.get_mut(place) {
             pane.ui.set_root(root);
         } else {
-            self.panes.push(Pane::new(name, window, root, &self.fonts));
+            self.panes.push(self.make(name, window, root));
         }
         &mut self.panes[place].ui
     }

@@ -75,7 +75,7 @@ use crate::web::typing::{Typed, follow, typed};
 use crate::web::{name_page, page_showing};
 use crate::{
     Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
-    OnShowing, OnWindows, Raw, RawInput, Request, RunError, Showing, Tick, Wake, Window,
+    OnResized, OnShowing, OnWindows, Raw, RawInput, Request, RunError, Showing, Tick, Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
@@ -126,6 +126,7 @@ pub struct Host<M: Clone> {
     on_started: Option<OnStarted<M>>,
     preferences: Option<Preferences>,
     on_showing: Option<OnShowing<M>>,
+    on_resized: Option<OnResized<M>>,
     showing: Showing,
     /// Whether that may have changed.
     seeing: bool,
@@ -194,6 +195,7 @@ impl<M: Clone> Host<M> {
             on_started: hooks.started_again,
             preferences: None,
             on_showing: hooks.showing,
+            on_resized: hooks.resized,
             showing: Showing::AT_FIRST,
             seeing: true,
             #[cfg(target_os = "macos")]
@@ -730,6 +732,12 @@ impl<M: Clone> Host<M> {
         {
             event_loop.exit();
             return;
+        }
+        if at == MAIN
+            && let Some(size) = self.main.fit()
+            && let Some(resized) = &mut self.on_resized
+        {
+            resized(&mut self.main.ui, size);
         }
         let messages = self.pane(at).ui.tick(seconds);
         self.deliver(messages);

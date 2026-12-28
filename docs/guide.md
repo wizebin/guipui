@@ -198,8 +198,8 @@ feature. To look at a screen, have a test save a picture of it, which
 needs no window either (`GUIPUI_SHOT=<png>` saves what a real window shows, once it has drawn for a moment). Add this to the tests and run `TODO_SHOT=shot.png cargo test it_draws`:
 
 ```rust
-use guipui::text::fonts::Fonts;
 use guipui::paint::image::Textures;
+use guipui_window::Window;
 
 #[test]
 fn it_draws() {
@@ -207,8 +207,7 @@ fn it_draws() {
     let mut app = App::default();
     app.update(Msg::Typed("Water the plants".to_owned()));
     app.update(Msg::Add);
-    let fonts = Fonts::new();
-    fonts.load_system_fonts();
+    let fonts = Window::default().load_fonts();
     let mut ui = Ui::new(Size::new(480.0, 640.0), view(&app)).with_measure(fonts.clone());
     ui.run(0.5);
     ui.render(2.0, &fonts, &Textures::new()).save_png(path).expect("the picture saves");
@@ -313,6 +312,14 @@ assert!(bench.close(Closing::Window));
 
 `act` gives the application the messages that come of what's done. `bench.requests()` is what it has asked of its window, such as a new
 title. Work on other threads may be done before the next line or not, so wait for it, and don't check what shows meanwhile.
+
+- **A dialog for files** doesn't open in a test. `bench.dialog()` is what was asked, and `bench.choose(["notes.txt"])` answers it.
+- **Its size:** `bench.ui.resize(size)`, then `bench.settle()`.
+- **Other windows** are in `bench.windows()`. `bench.act_in("settings", |ui| ..)` does something in one, and `bench.close_window(..)`
+  is the user closing it.
+- **Letters** are all taken to be as wide as each other, so that a test comes out the same on every computer. `Bench::with_fonts` has the
+  window's own instead, for pictures: `bench.ui.render(2.0, bench.fonts().unwrap(), &Textures::new())`. Without a `Bench`,
+  `Window::load_fonts` gives them.
 
 `Handle::apart()` is less: a `Handle` with no window, and what's sent through it.
 
@@ -736,6 +743,20 @@ fn started_again(&mut self, started: &Started, _ui: &mut Ui<Msg>) {
 The second copy hands over what it was started with and returns from `run`, and the first comes to the front. A link still
 goes to `link`. Each user of the computer has a copy of their own. On Linux it needs `XDG_RUNTIME_DIR`, which a desktop sets, and
 without it another copy opens, with a warning in the log.
+
+### Narrow or wide
+
+An application that's laid out in another way when there's little room keeps its size:
+
+```rust
+fn resized(&mut self, size: Size, _ui: &mut Ui<Msg>) -> bool {
+    let narrow = size.width < 600.0;
+    std::mem::replace(&mut self.narrow, narrow) != narrow
+}
+```
+
+It's told before the first frame and before each at another size, and returns whether to call `view` again. A component has
+`cx.screen()`, and `.on_layout(|rect| ..)` tells how large any one element came out, once it has been laid out.
 
 ### Hidden, covered or left
 

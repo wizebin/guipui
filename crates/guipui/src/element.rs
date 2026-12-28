@@ -1980,7 +1980,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             };
             Box::new(Handlers {
                 press: press.map(|action| action.mapped(map)),
-                let_go: let_go.map(|action| action.mapped(&map)),
+                let_go: let_go.map(|action| action.mapped(map)),
                 nav: nav.map(|nav| {
                     carrying!(map, Steered<N>, move |direction| nav(direction).map(|action| action.mapped(&map)))
                 }),

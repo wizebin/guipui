@@ -201,6 +201,30 @@ impl From<Arc<Pixmap>> for Icon {
     }
 }
 
+impl Window {
+    /// The fonts this window shows its words in, for pictures and tests to have the same.
+    pub fn load_fonts(&self) -> Fonts {
+        let fonts = Fonts::new();
+        fonts.set_hinting(self.hinting);
+        let own = !self.fonts.is_empty();
+        for font in &self.fonts {
+            fonts.load(font.clone());
+        }
+        #[cfg(target_arch = "wasm32")]
+        if !own {
+            fonts.load(INTER.to_vec());
+        }
+        if self.system_fonts && !cfg!(target_arch = "wasm32") {
+            fonts.load_system_fonts();
+            if !own {
+                let families: Vec<&str> = self.families.iter().map(String::as_str).collect();
+                fonts.prefer(&families);
+            }
+        }
+        fonts
+    }
+}
+
 impl Default for Window {
     fn default() -> Window {
         Window {
@@ -405,6 +429,7 @@ pub struct Hooks<M: Clone> {
     /// Another copy was started, and this is the only one that may be open.
     pub started_again: Option<OnStarted<M>>,
     pub showing: Option<OnShowing<M>>,
+    pub resized: Option<OnResized<M>>,
     pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
 }
 
@@ -427,6 +452,7 @@ impl<M: Clone> Default for Hooks<M> {
             link: None,
             started_again: None,
             showing: None,
+            resized: None,
             viewports: Vec::new(),
         }
     }
@@ -448,6 +474,9 @@ impl Showing {
     /// As it is until told otherwise.
     pub const AT_FIRST: Showing = Showing { seen: true, focused: false };
 }
+
+/// Returns whether to `show` what's new.
+pub type OnResized<M> = Box<dyn FnMut(&mut Ui<M>, Size) -> bool>;
 
 pub type OnShowing<M> = Box<dyn FnMut(&mut Ui<M>, Showing)>;
 
@@ -658,23 +687,7 @@ fn start<M: Clone + 'static>(
     }
     let waker = Waker(Wakes::Window(event_loop.create_proxy()));
     let Parts { root, on_message, hooks } = parts(waker, &mut window);
-    let fonts = Fonts::new();
-    fonts.set_hinting(window.hinting);
-    let own = !window.fonts.is_empty();
-    for font in &window.fonts {
-        fonts.load(font.clone());
-    }
-    #[cfg(target_arch = "wasm32")]
-    if !own {
-        fonts.load(INTER.to_vec());
-    }
-    if window.system_fonts && !cfg!(target_arch = "wasm32") {
-        fonts.load_system_fonts();
-        if !own {
-            let families: Vec<&str> = window.families.iter().map(String::as_str).collect();
-            fonts.prefer(&families);
-        }
-    }
+    let fonts = window.load_fonts();
     #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
     let mut host = Host::new(window, root, fonts, on_message, hooks, event_loop.create_proxy());
     #[cfg(target_arch = "wasm32")]
