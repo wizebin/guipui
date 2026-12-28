@@ -355,12 +355,21 @@ fn said(text: &str) -> String {
     text.replace(HOLE, "")
 }
 
+/// All but what floats from it, as an open menu isn't the name of its button.
 fn text_within<M>(layout: &Layout<M>, index: usize) -> (String, bool) {
     let mut words: Vec<String> = Vec::new();
     let mut private = false;
+    let mut afloat = None;
     for (at, node) in layout.nodes.iter().enumerate().skip(index + 1) {
         if !layout.is_within(at, index) {
             break;
+        }
+        if afloat.is_some_and(|float| layout.is_within(at, float)) {
+            continue;
+        }
+        if node.floating {
+            afloat = Some(at);
+            continue;
         }
         private |= node.semantics.as_ref().is_some_and(|semantics| semantics.private);
         if let Content::Text(content) = &node.content {

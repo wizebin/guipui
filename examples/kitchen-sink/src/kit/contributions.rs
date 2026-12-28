@@ -9,13 +9,28 @@ use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::style::{Align, Float};
 use guipui_macros::component;
 
-use crate::kit::dates::Date;
+use guipui_widgets::dates::Date;
 
 const CELL: f32 = 10.0;
 const PITCH: f32 = 13.0;
 const LABELS: f32 = 34.0;
 const MONTH_ROW: f32 = 18.0;
 const SMALL: f32 = 12.0;
+
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contribution {
@@ -85,7 +100,7 @@ fn month_labels(first: Date, days: usize) -> Vec<(usize, &'static str)> {
             if labels.last().is_some_and(|(before, _)| week - before < 2) {
                 labels.pop();
             }
-            labels.push((week, &date.month_name()[..3]));
+            labels.push((week, &MONTHS[date.month as usize - 1][..3]));
         }
     }
     labels
@@ -100,7 +115,7 @@ fn counted(count: u32) -> String {
 }
 
 fn words(day: &Contribution) -> String {
-    format!("{} on {} {}", counted(day.count), day.date.month_name(), day.date.day)
+    format!("{} on {} {}", counted(day.count), MONTHS[day.date.month as usize - 1], day.date.day)
 }
 
 fn swatch<M>(look: &ContributionLook, level: usize) -> Element<M> {
@@ -256,7 +271,7 @@ pub fn made_up_days(last: Date, count: usize, seed: u32) -> Vec<Contribution> {
 #[cfg(test)]
 mod tests {
     use super::{level, made_up_days, month_labels};
-    use crate::kit::dates::Date;
+    use guipui_widgets::dates::Date;
 
     #[test]
     fn every_level_is_reached_and_nothing_stays_at_the_bottom() {

@@ -265,3 +265,10 @@ fn space_presses_and_letters_are_shortcuts_unless_something_takes_text() {
     assert_eq!(ui.type_text("f").messages, [Msg::Sent], "what has the focus comes first");
     assert!(!ui.focus_key("off"), "it can't have the focus");
 }
+
+#[test]
+fn a_button_is_not_called_by_what_floats_from_it() {
+    let menu = column().float(Float::below()).child(row().child(text("Rename"))).child(text("Delete"));
+    let mut ui = ui(column().child(button("More").child(menu).child(text("than ever"))));
+    assert_eq!(node(&mut ui, "More").name, "More than ever");
+}

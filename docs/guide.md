@@ -270,7 +270,13 @@ let (people, found) = (app.people.clone(), app.found());
 list(found.len(), ROW, move |place| person(found[place], &people[found[place]])).key("people").expand(1)
 ```
 
-`people` is an `Arc`, so giving it to the closure copies nothing. `ui.scroll_to_row("people", place)` brings one into view.
+`people` is an `Arc`, so giving it to the closure copies nothing. `ui.scroll_to_row("people", place)` brings one into view. A handler
+can do the same without a message, with `scroll_to_row`, `bring_into_view` and `focus_key` from `guipui::component`. In `update` or
+in a handler, they find what's only about to be shown too:
+
+```rust
+button(&theme, "Rename", Tone::Plain).on_press((naming.set(true), focus_key("name")))
+```
 
 **Text to copy from several places.** Labels aren't selectable until they're marked so, and `.selection_group()` on what holds
 them has a chat, a log or a table selected and copied as one:
@@ -337,7 +343,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `menu`, `popup` | `guipui_widgets::menu` |
-| `select`, `combo`, `table`, `tree`, `dock`, `palette` | `guipui_widgets::select` and so on, each with its own name |
+| `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
 | `Point`, `Size`, `Rect`, `Insets` | `guipui::geometry` |
 | `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
@@ -442,10 +448,26 @@ row()
 - The nearest element around the pointer that takes items has it. So a card can say where among the others, and the column
   behind them, which takes items too, is for the space under the last.
 - A mouse picks one up at once, and a finger after resting on it. Near the end of something that scrolls, that scrolls.
-- A keyboard can't drag. Give another way to do the same, such as a menu.
+- What's dragged follows the pointer as a faint copy, and stays in its place, fainter still, until it's dropped. Escape puts it back.
+- Going from one element to another, the first hears `None` and then the next hears where it is. So one "where it would land" in the
+  application is always right.
+- The same element can be pressed, and can have others in it that are dragged by themselves. Its list may scroll it out of view
+  meanwhile. Near the edge of something that scrolls, that scrolls, faster further out and the longer it's held. Where lists are side by
+  side in something that scrolls too, both do. `Options::fastest_pull` says how fast it gets.
+- A keyboard can't drag. Give another way to do the same, such as a menu, or keys that move what has the focus.
 
 `tree` in `guipui-widgets` has this built in: with `on_move` its branches are dragged into and between each other, and gives a `Move`
-that `apply` does to your branches. For one list, the kitchen sink's Drag to reorder can be done with keys as well.
+that `apply` does to your branches.
+
+For rows to put in order, `reorder` does all of this, with a line where the row would land, and Alt with the arrows, Home and End:
+
+```rust
+let row = Function::with(chores.clone(), |chores, place| chore(&chores[place]));
+reorder(ReorderProps::new("today", keys, row, Callback::new(Msg::Moved)))
+```
+
+`Msg::Moved` gets a `Moved`, and `moved.apply(&mut chores)` moves it. Lists with the same `group` take each other's rows: then
+`from_list` says which one it came from. Give it a `row_height` if there are hundreds of rows, and only those in view are made.
 
 `.on_pinch(|pinch| ..)` hears two fingers on a screen or a Mac's trackpad, and a wheel turned with Control held, for zooming. `by` is
 how many times bigger, and `position` what should stay where it is.
@@ -1031,9 +1053,12 @@ fn preferences(&mut self, preferences: &Preferences) -> Option<Msg> {
 
 ## The clipboard and files
 
-Text fields copy and paste by themselves. To do more, use `guipui_host::clipboard::SystemClipboard` in the application:
+Text fields copy and paste by themselves. For a button or a command, `copy(text)` is something to do when it's pressed, and
+`copy_with(|| ..)` works its text out only then. In `update`, `ui.clipboard()` is the clipboard:
 
 ```rust
+let clipboard = ui.clipboard();
+clipboard.write_clipboard("just text");
 let files = clipboard.read_files();
 let picture = clipboard.read_kind("image/svg+xml");
 clipboard.write_kinds(&svg, &[("image/svg+xml", svg.as_bytes())]);
@@ -1043,7 +1068,8 @@ clipboard.write_kinds(&svg, &[("image/svg+xml", svg.as_bytes())]);
 - `write_files` copies files, to be pasted in a file manager. `Request::ShowFile(path)` shows one there, picked out in its
   folder.
 - `write_kinds` gives text along with richer kinds, named by MIME type, so whatever is pasted into can choose.
-- Hold it as a `Box<dyn Platform>`, and tests can use `MemoryClipboard` instead.
+- Away from the interface, `guipui_host::clipboard::SystemClipboard` is the same one. A test can give its `Ui` a `MemoryClipboard`
+  with `set_platform`, and look at what's in it.
 
 All of it works on macOS, Windows and Wayland. X11 has text and files but no other kinds, and a browser only text.
 
@@ -1146,7 +1172,8 @@ start();
   files only as they're dropped or chosen.
 - A page is one window: it has no tray, no menus of the system's, and `App::windows` isn't called.
 - Copying needs `https` or `localhost`. Pasting text works with the browser's own Paste. `guipui_host::clipboard` isn't there:
-  use `component::copy` as an action to copy, and `on_paste` to hear what's pasted into an element of your own.
+  use `copy`, `copy_with` or `ui.clipboard()` to copy, which work as a key or button is pressed, and `on_paste` to hear what's pasted
+  into an element of your own.
 - A browser keeps some shortcuts to itself, such as Ctrl or Cmd with L, N, T and W, so give those another as well.
 - Typing goes through an unseen text field of the page's, which is how a phone shows its keyboard and how letters are
   composed. `Window::page_typing` turns it off.

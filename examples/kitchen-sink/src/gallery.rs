@@ -231,7 +231,7 @@ pub const GROUPS: &[Group] = &[
                 "autocomplete suggest search filter"
             ),
             entry!(
-                date_pickers from date_picker,
+                date_pickers from widget date_picker,
                 "Date pickers",
                 "A month to pick from, with limits. The arrows and Page Up and Down work too.",
                 "calendar day month time range"
@@ -332,9 +332,9 @@ pub const GROUPS: &[Group] = &[
                 "kanban board drag drop move columns cards"
             ),
             entry!(
-                reorder from reorder,
+                reorder from widget reorder,
                 "Drag to reorder",
-                "Drag a row by its handle, or pick it up with Enter.",
+                "Drag a row, to the other list too, or move it with Alt and the arrows.",
                 "sort drag drop move list"
             ),
             entry!(
@@ -390,6 +390,12 @@ pub const GROUPS: &[Group] = &[
                 "Popovers",
                 "A button with a little panel of its own.",
                 "popup float panel dropdown"
+            ),
+            entry!(
+                menu_buttons from widget menu_button,
+                "Menu buttons",
+                "A button with words or a picture that opens a menu.",
+                "dropdown popup actions more"
             ),
             entry!(
                 context_menus,

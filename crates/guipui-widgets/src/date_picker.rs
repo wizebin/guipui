@@ -1,20 +1,21 @@
+//! A day picked from a month that opens.
+
 use std::sync::Arc;
 
+use crate::controls::{Tone, button};
+use crate::menu::{popup, shadow};
+use crate::theme::{Theme, theme};
+use crate::words::{Words, filled, words};
 use guipui::access::Role;
-use guipui::component::{Callback, Cx};
+use guipui::component::{Callback, Cx, Function, component};
 use guipui::element::{Element, column, row, spacer, text};
 use guipui::event::{Direction, Key};
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Float, Justify, Length, TextAlign};
-use guipui_macros::component;
-use guipui_widgets::controls::{Tone, button};
-use guipui_widgets::menu::popup;
-use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::dates::{Date, WEEKDAYS};
-use crate::kit::look::{ring_ready, shadow};
-use guipui_widgets::icons::{Icon, icon};
+use crate::dates::Date;
+use crate::icons::{Icon, icon};
 
 const DAY_WIDTH: f32 = 36.0;
 const DAY_HEIGHT: f32 = 30.0;
@@ -44,7 +45,7 @@ struct Shown {
     today: Date,
 }
 
-fn day_face<M>(theme: &Theme, date: Date, shown: Shown, allowed: bool) -> Element<M> {
+fn day_face<M>(theme: &Theme, words: &Words, date: Date, shown: Shown, allowed: bool) -> Element<M> {
     let chosen = shown.chosen == Some(date);
     let ink = match (chosen, allowed && date.month == shown.cursor.month) {
         (true, _) => theme.on_accent,
@@ -70,7 +71,7 @@ fn day_face<M>(theme: &Theme, date: Date, shown: Shown, allowed: bool) -> Elemen
         })
         .hovered(|paint| Paint { background: allowed.then_some(lit).or(background), ..paint })
         .role(Role::Cell)
-        .label(date.long())
+        .label(said(words, date))
         .selected(chosen)
         .child(text(date.day.to_string()).font_size(theme.text_size - 1.0).color(ink))
 }
@@ -92,7 +93,7 @@ fn turner<M>(theme: &Theme, key: String, shape: Icon, label: &str) -> Element<M>
         .size(DAY_HEIGHT, DAY_HEIGHT)
         .align(Align::Center)
         .justify(Justify::Center)
-        .paint(ring_ready(theme, theme.radius))
+        .paint(theme.ready(theme.radius))
         .hovered(|paint| Paint { background: Some(lit), ..paint })
         .focused(|paint| theme.focused(paint))
         .cursor(Cursor::Pointer)
@@ -101,20 +102,97 @@ fn turner<M>(theme: &Theme, key: String, shape: Icon, label: &str) -> Element<M>
         .child(icon(shape, 16.0, theme.muted))
 }
 
-#[component]
-pub fn date_picker<M: Clone + Send + Sync + 'static>(
-    cx: &mut Cx,
-    name: &'static str,
-    value: Option<Date>,
-    today: Date,
-    earliest: Option<Date>,
-    latest: Option<Date>,
-    #[prop(default = "Pick a date".into())] placeholder: Arc<str>,
-    #[prop(default = 200.0)] width: f32,
-    #[prop(default = 1)] week_starts: usize,
-    #[prop(default = Callback::Nothing)] on_change: Callback<Date, M>,
-) -> Element<M> {
+/// Begin with `DatePickerProps::new`, and change what should be different.
+pub struct DatePickerProps<M> {
+    pub name: Arc<str>,
+    pub value: Option<Date>,
+    /// Ringed, and where it opens while nothing is picked. `Date::today` works it out.
+    pub today: Date,
+    /// Days before it can't be picked.
+    pub earliest: Option<Date>,
+    /// Days after it can't be picked.
+    pub latest: Option<Date>,
+    /// What's picked, as in "Leave". It shows until something is.
+    pub placeholder: Arc<str>,
+    pub width: f32,
+    /// The day a week starts with. 0 is Sunday, and 1 Monday.
+    pub week_starts: usize,
+    /// How the day that's picked is written. Without one it's as in 9 Mar 2027.
+    pub written: Option<Function<Date, String>>,
+    pub on_change: Callback<Date, M>,
+}
+
+impl<M> DatePickerProps<M> {
+    pub fn new(
+        name: impl Into<Arc<str>>,
+        placeholder: impl Into<Arc<str>>,
+        value: Option<Date>,
+        today: Date,
+        on_change: Callback<Date, M>,
+    ) -> DatePickerProps<M> {
+        DatePickerProps {
+            name: name.into(),
+            value,
+            today,
+            earliest: None,
+            latest: None,
+            placeholder: placeholder.into(),
+            width: 200.0,
+            week_starts: 1,
+            written: None,
+            on_change,
+        }
+    }
+}
+
+impl<M> Clone for DatePickerProps<M> {
+    fn clone(&self) -> DatePickerProps<M> {
+        DatePickerProps {
+            name: self.name.clone(),
+            value: self.value,
+            today: self.today,
+            earliest: self.earliest,
+            latest: self.latest,
+            placeholder: self.placeholder.clone(),
+            width: self.width,
+            week_starts: self.week_starts,
+            written: self.written.clone(),
+            on_change: self.on_change.clone(),
+        }
+    }
+}
+
+impl<M> PartialEq for DatePickerProps<M> {
+    fn eq(&self, other: &DatePickerProps<M>) -> bool {
+        self.name == other.name
+            && self.value == other.value
+            && self.today == other.today
+            && self.earliest == other.earliest
+            && self.latest == other.latest
+            && self.placeholder == other.placeholder
+            && self.width == other.width
+            && self.week_starts == other.week_starts
+            && self.written == other.written
+            && self.on_change == other.on_change
+    }
+}
+
+/// The day in full, for a screen reader.
+fn said(words: &Words, date: Date) -> String {
+    let (weekday, month) = (&words.weekdays[date.weekday()], &words.months[date.month as usize - 1]);
+    filled(&words.weekday_day_month_year, &[weekday, &date.day.to_string(), month, &date.year.to_string()])
+}
+
+fn short(words: &Words, date: Date) -> String {
+    let month: String = words.months[date.month as usize - 1].chars().take(3).collect();
+    filled(&words.day_month_year, &[&date.day.to_string(), &month, &date.year.to_string()])
+}
+
+fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DatePickerProps<M>) -> Element<M> {
     let theme = theme(cx);
+    let phrases = words(cx);
+    let DatePickerProps { name, value, today, earliest, latest, placeholder, width, week_starts, written, on_change } =
+        props.clone();
     let bounds = Bounds { earliest, latest };
     let open = cx.state("open", || false);
     let close = open.setter();
@@ -126,7 +204,7 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
     let lead = (first.weekday() + 7 - week_starts % 7) % 7;
     let day = |date: Date| {
         let allowed = bounds.allows(date);
-        let face = day_face(&theme, date, shown, allowed).key(format!("{name}-{}-{}", date.month, date.day));
+        let face = day_face(&theme, &phrases, date, shown, allowed).key(format!("{name}-{}-{}", date.month, date.day));
         match allowed {
             true => face
                 .cursor(Cursor::Pointer)
@@ -139,7 +217,7 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
         row().role(Role::Row).children((0..7).map(|weekday| day(first.plus_days(week * 7 + weekday - lead as i64))))
     });
     let headings = (0..7).map(|offset| {
-        text(&WEEKDAYS[(week_starts + offset) % 7][..2])
+        text(phrases.weekdays[(week_starts + offset) % 7].chars().take(2).collect::<String>())
             .width(DAY_WIDTH)
             .text_align(TextAlign::Center)
             .font_size(theme.text_size - 3.0)
@@ -148,16 +226,17 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
     });
     let month = column()
         .key(format!("{name}-days"))
-        .paint(ring_ready(&theme, theme.radius))
+        .paint(theme.ready(theme.radius))
         .focusable(true)
         .autofocus()
         .on_nav(move |direction| Some(point.set(steered(cursor, bounds, direction))))
         .on_press((close.set(false), on_change.call(cursor)))
         .role(Role::Grid)
-        .label(format!("{}, arrows choose a day", cursor.long()))
+        .label(filled(&phrases.arrows_choose_a_day, &[&said(&phrases, cursor)]))
         .children(weeks);
     let turn = |months: i32| point.set(bounds.hold(cursor.plus_months(months)));
-    let title = text(format!("{} {}", cursor.month_name(), cursor.year));
+    let title =
+        text(filled(&phrases.month_year, &[&phrases.months[cursor.month as usize - 1], &cursor.year.to_string()]));
     let (color, offset, blur) = shadow(&theme);
     let calendar = column()
         .key(format!("{name}-calendar"))
@@ -166,13 +245,13 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
         .paint(theme.boxed(theme.raised, theme.line))
         .soft_shadow(color, offset, blur)
         .role(Role::Dialog)
-        .label("Choose a date")
+        .label(&*phrases.choose_a_date)
         .shortcut(Key::PageUp, turn(-1))
         .shortcut(Key::PageDown, turn(1))
         .child(
             row()
                 .align(Align::Center)
-                .child(turner(&theme, format!("{name}-before"), Icon::Left, "Month before").on_press(turn(-1)))
+                .child(turner(&theme, format!("{name}-before"), Icon::Left, &phrases.month_before).on_press(turn(-1)))
                 .child(
                     title
                         .key(format!("{name}-month"))
@@ -182,21 +261,22 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
                         .weight(600)
                         .color(theme.text),
                 )
-                .child(turner(&theme, format!("{name}-after"), Icon::Right, "Month after").on_press(turn(1))),
+                .child(turner(&theme, format!("{name}-after"), Icon::Right, &phrases.month_after).on_press(turn(1))),
         )
         .child(row().pad_xy(2, 0).children(headings))
         .child(month)
         .child(bounds.allows(today).then(|| {
             row().child(spacer()).child(
-                button(&theme, "Today", Tone::Quiet)
+                button(&theme, &*phrases.today, Tone::Quiet)
                     .key(format!("{name}-today"))
                     .height(28)
                     .on_press((point.set(today), (close.set(false), on_change.call(today)))),
             )
         }));
-    let words = value.map_or_else(|| placeholder.to_string(), Date::short);
+    let write = |date: Date| written.as_ref().map_or_else(|| short(&phrases, date), |written| written.call(date));
+    let words = value.map_or_else(|| placeholder.to_string(), write);
     row()
-        .key(name)
+        .key(&*name)
         .width(width)
         .height(theme.control)
         .max_width(Length::Parent(1.0))
@@ -209,7 +289,8 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
         .cursor(Cursor::Pointer)
         .on_press((point.set(start), open.toggle()))
         .role(Role::Button)
-        .label(format!("{placeholder}, {}", value.map_or_else(|| "nothing picked".to_owned(), Date::long)))
+        .label(&*placeholder)
+        .value_text(value.map_or_else(|| phrases.nothing_picked.to_string(), |date| said(&phrases, date)))
         .expanded(*open.get())
         .child(
             text(words)
@@ -220,4 +301,10 @@ pub fn date_picker<M: Clone + Send + Sync + 'static>(
         )
         .child(icon(Icon::Calendar, 16.0, theme.muted))
         .child(open.get().then(|| popup(calendar, Float::below().gap(4), close.set(false))))
+}
+
+/// A button that says what day is picked, and opens a month to pick from. The arrows go by days and weeks, and Page Up
+/// and Page Down by months.
+pub fn date_picker<M: Clone + Send + Sync + 'static>(props: DatePickerProps<M>) -> Element<M> {
+    component(render::<M>, props)
 }

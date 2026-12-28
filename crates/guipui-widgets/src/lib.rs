@@ -3,9 +3,9 @@
 //! | Look in | For |
 //! | --- | --- |
 //! | [`controls`] | `button`, `icon_button`, `field`, `form_row`, `checkbox`, `switch`, `slider`, `tabs`, `panel`, `divider`, `caption` |
-//! | [`dialog`], [`drawer`], [`menu`], [`menu_bar`] | What opens over the rest |
-//! | [`select`], [`combo`], [`palette`] | Picking one of many |
-//! | [`tree`], [`table`], [`dock`] | Branches, columns, and panels that can be rearranged |
+//! | [`dialog`], [`drawer`], [`menu`], [`menu_button`], [`menu_bar`] | What opens over the rest |
+//! | [`select`], [`combo`], [`palette`], [`date_picker`] | Picking one of many |
+//! | [`tree`], [`table`], [`reorder`], [`dock`] | Branches, columns, and rows and panels that can be rearranged |
 //! | [`choice`], [`color_picker`] | `radio`, `segmented`, `stepper`, and a colour |
 //! | [`badge`], [`progress`], [`toast`] | Counts, faces, how far along things are, and notices |
 //! | [`code`], [`rich`] | Editors for code and styled text |
@@ -17,6 +17,8 @@ pub mod code;
 pub mod color_picker;
 pub mod combo;
 pub mod controls;
+pub mod date_picker;
+pub mod dates;
 pub mod dialog;
 pub mod dock;
 pub mod drawer;
@@ -25,8 +27,10 @@ pub mod icons;
 pub mod language;
 pub mod menu;
 pub mod menu_bar;
+pub mod menu_button;
 pub mod palette;
 pub mod progress;
+pub mod reorder;
 pub mod rich;
 pub mod select;
 pub mod shortcuts;

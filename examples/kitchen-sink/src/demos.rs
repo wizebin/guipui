@@ -126,6 +126,10 @@ pub mod many_cursors {
     pub mod builders;
     pub mod rsx;
 }
+pub mod menu_buttons {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod menu_bars {
     pub mod builders;
     pub mod rsx;

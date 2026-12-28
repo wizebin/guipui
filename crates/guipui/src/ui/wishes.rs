@@ -4,9 +4,10 @@ use std::ops::Range;
 
 use crate::ui::Ui;
 
-#[derive(Clone)]
-pub(super) enum Wish {
+#[derive(Clone, Debug)]
+pub enum Wish {
     Focus(String),
+    Show(String),
     Select(String, Range<usize>),
     Offset(String, f64),
     Row(String, usize),
@@ -22,9 +23,25 @@ impl<M: Clone> Ui<M> {
         done
     }
 
+    /// What handlers wished for waits until what they changed is there.
+    pub(super) fn grant_asked(&mut self) {
+        for wish in std::mem::take(&mut self.asked) {
+            self.grant(&wish);
+        }
+    }
+
+    fn show_now(&mut self, key: &str) -> bool {
+        let id = self.layout().find(key).map(|node| node.id);
+        if let Some(id) = id {
+            self.scroll_into_view(id);
+        }
+        id.is_some()
+    }
+
     pub(super) fn grant(&mut self, wish: &Wish) -> bool {
         match wish {
             Wish::Focus(key) => self.focus_key_now(key),
+            Wish::Show(key) => self.show_now(key),
             Wish::Select(key, part) => self.select_now(key, part.clone()),
             Wish::Offset(key, offset) => self.scroll_to_now(key, *offset),
             Wish::Row(key, row) => self.scroll_to_row_now(key, *row),

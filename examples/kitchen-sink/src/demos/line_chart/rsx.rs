@@ -8,7 +8,7 @@ use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
 use crate::kit::chart::{ChartKind, ChartProps, Series, chart};
-use crate::kit::dates::MONTHS;
+use crate::kit::contributions::MONTHS;
 
 const WALKED: [f32; 12] = [62.0, 71.0, 88.0, 104.0, 131.0, 142.0, 156.0, 149.0, 128.0, 109.0, 84.0, 73.0];
 const CYCLED: [f32; 12] = [18.0, 24.0, 41.0, 63.0, 92.0, 118.0, 121.0, 112.0, 87.0, 58.0, 33.0, 21.0];

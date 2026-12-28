@@ -23,7 +23,7 @@ mod scroll;
 mod text_menu;
 mod touch;
 mod tree;
-mod wishes;
+pub mod wishes;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -283,6 +283,7 @@ pub struct Ui<M> {
     fades: HashMap<NodeId, Fade>,
     scopes: Vec<(NodeId, Option<NodeId>)>,
     wishes: Vec<Wish>,
+    asked: Vec<Wish>,
     autofocused: Vec<NodeId>,
     /// What took the focus as something opened, and may have to be scrolled to.
     unseen: Option<NodeId>,
@@ -361,6 +362,7 @@ impl<M: Clone> Ui<M> {
             fades: HashMap::new(),
             scopes: Vec::new(),
             wishes: Vec::new(),
+            asked: Vec::new(),
             autofocused: Vec::new(),
             unseen: None,
             clashes: Vec::new(),
@@ -415,6 +417,7 @@ impl<M: Clone> Ui<M> {
         for wish in std::mem::take(&mut self.wishes) {
             self.grant(&wish);
         }
+        self.grant_asked();
     }
 
     /// In logical pixels.
@@ -618,6 +621,11 @@ impl<M: Clone> Ui<M> {
             }
             Action::Told(told, words) => self.act(told(&words), messages),
             Action::Copy(text) => self.platform.write_clipboard(&text),
+            Action::CopyMade(make) => self.platform.write_clipboard(&make()),
+            Action::Wish(wish) => {
+                self.asked.push(wish);
+                self.undrawn = true;
+            }
             Action::Text(command) => self.text_command(command, messages),
             Action::Restyle(change) => messages.extend(self.restyle_picked(&change).messages),
             Action::Nothing => {}
@@ -633,6 +641,12 @@ impl<M: Clone> Ui<M> {
     /// Gives it a clipboard. Without one, copying and pasting do nothing.
     pub fn set_platform(&mut self, platform: impl Platform + 'static) {
         self.platform = Box::new(platform);
+    }
+
+    /// The clipboard the fields use, for an application to copy to as it updates. It's there in a browser too, which lets
+    /// a page copy only as a key or button is pressed.
+    pub fn clipboard(&mut self) -> &mut dyn Platform {
+        &mut *self.platform
     }
 
     /// Changes components' state from another thread.
@@ -710,6 +724,7 @@ impl<M: Clone> Ui<M> {
     pub fn handle(&mut self, mut event: Event) -> Response<M> {
         let _timing = profile::time_named(Phase::Event, || event.name().into());
         self.wishes.clear();
+        self.grant_asked();
         self.refresh();
         if !event.is_finite() {
             return Response::ignored();
@@ -820,6 +835,7 @@ impl<M: Clone> Ui<M> {
         }
         let _timing = profile::time(Phase::Event, "tick");
         self.wishes.clear();
+        self.grant_asked();
         self.note_moving();
         self.now += seconds as f64;
         let mut tasks = self.tree.components.states.advance(self.now);

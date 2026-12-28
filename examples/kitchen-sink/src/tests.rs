@@ -348,28 +348,28 @@ fn a_date_is_picked_with_the_pointer_in_another_month() {
 #[test]
 fn rows_are_put_in_order_by_dragging_and_from_the_keyboard() {
     let mut driven = Driven::on("reorder");
-    driven.expect("First: Water the plants");
-    let row = driven.ui.rect("chores-Water the plants");
-    let grip = Point::new(row.x + 16.0, row.center().y);
-    driven.drag(grip, Point::new(grip.x, grip.y + 96.0));
-    driven.expect("First: Feed the cat");
     let order = |driven: &mut Driven| {
-        let mut rows: Vec<(f32, String)> = Vec::new();
+        let mut rows: Vec<(f32, &str)> = Vec::new();
         for chore in ["Water the plants", "Feed the cat", "Bake some bread", "Read a chapter"] {
-            rows.push((driven.ui.rect(&format!("chores-{chore}")).y, chore.to_owned()));
+            let list = if driven.ui.find(&format!("today-{chore}")).is_some() { "today" } else { "later" };
+            let rect = driven.ui.rect(&format!("{list}-{chore}"));
+            rows.push((rect.x * 10.0 + rect.y, chore));
         }
         rows.sort_by(|first, second| first.0.total_cmp(&second.0));
         rows.into_iter().map(|(_, chore)| chore).collect::<Vec<_>>()
     };
+    let water = driven.ui.rect("today-Water the plants").center();
+    let bread = driven.ui.rect("today-Bake some bread");
+    driven.drag(water, Point::new(water.x, bread.bottom() - 4.0));
     assert_eq!(order(&mut driven), ["Feed the cat", "Bake some bread", "Water the plants", "Read a chapter"]);
-    driven.ui.focus_key("chores-Read a chapter");
-    driven.event(Event::Activate);
-    for _ in 0..3 {
-        driven.event(Event::Nav(Direction::Up));
-    }
-    driven.event(Event::Activate);
-    driven.expect("First: Read a chapter");
-    assert_eq!(driven.ui.focused_key().as_deref(), Some("chores-Read a chapter"), "focus goes with it");
+    driven.ui.focus_key("today-Read a chapter");
+    driven.run(0.1);
+    driven.ui.press_shortcut(&Shortcut::new(Key::Home).alt());
+    assert_eq!(order(&mut driven), ["Read a chapter", "Feed the cat", "Bake some bread", "Water the plants"]);
+    assert_eq!(driven.ui.focused_key().as_deref(), Some("today-Read a chapter"), "focus goes with it");
+    let (feed, fence) = (driven.ui.rect("today-Feed the cat").center(), driven.ui.rect("later-Paint the fence"));
+    driven.drag(feed, fence.center());
+    assert!(driven.ui.find("later-Feed the cat").is_some());
 }
 
 #[test]
@@ -577,7 +577,7 @@ fn it_draws_what_opens() {
     table.run(0.3);
     save(&mut table, &fonts, "open-table");
     let mut reorder = on("reorder", Preset::Dark);
-    let row = reorder.ui.rect("chores-Water the plants");
+    let row = reorder.ui.rect("today-Water the plants");
     let grip = Point::new(row.x + 16.0, row.center().y);
     reorder.event(Event::PointerDown { pointer: PointerId::MOUSE, position: grip, kind: PointerKind::Mouse });
     reorder.point_at(Point::new(grip.x, grip.y + 70.0));

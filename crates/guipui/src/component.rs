@@ -12,6 +12,7 @@ use crate::platform::Preferences;
 use crate::style::Number;
 use crate::text::commands::TextCommand;
 use crate::text::rich::Restyle;
+use crate::ui::wishes::Wish;
 
 /// A change to a component's state, for a handler, a timer or `Proxy::apply`. Nothing changes until one of them has it.
 #[derive(Clone)]
@@ -61,6 +62,10 @@ pub enum Action<M> {
     /// Does whatever the handler says for these words, asking it only once it's to be done.
     Told(Changed<M>, Arc<str>),
     Copy(Arc<str>),
+    /// Copies what this gives, asking it only once it's to be done.
+    CopyMade(Arc<dyn Fn() -> String + Send + Sync>),
+    /// Moves the focus or the view, once whatever else was done shows.
+    Wish(Wish),
     Text(TextCommand),
     Restyle(Restyle),
     Nothing,
@@ -69,6 +74,26 @@ pub enum Action<M> {
 /// Copies text, from anything that can be pressed.
 pub fn copy<M>(text: impl Into<Arc<str>>) -> Action<M> {
     Action::Copy(text.into())
+}
+
+/// Copies text that's only worked out once it's asked for, for what's long or takes a while to write.
+pub fn copy_with<M>(make: impl Fn() -> String + Send + Sync + 'static) -> Action<M> {
+    Action::CopyMade(Arc::new(make))
+}
+
+/// Gives the focus to what has this key, even if it's only about to be shown by what's done along with this.
+pub fn focus_key<M>(key: impl Into<String>) -> Action<M> {
+    Action::Wish(Wish::Focus(key.into()))
+}
+
+/// Scrolls whatever the element with this key is in, until it's in view.
+pub fn bring_into_view<M>(key: impl Into<String>) -> Action<M> {
+    Action::Wish(Wish::Show(key.into()))
+}
+
+/// Scrolls the list or grid with this key until a row of it is in view.
+pub fn scroll_to_row<M>(key: impl Into<String>, row: usize) -> Action<M> {
+    Action::Wish(Wish::Row(key.into(), row))
 }
 
 impl<M: Clone> Clone for Action<M> {
@@ -81,6 +106,8 @@ impl<M: Clone> Clone for Action<M> {
             Action::Batch(actions) => Action::Batch(actions.clone()),
             Action::Told(told, words) => Action::Told(told.clone(), words.clone()),
             Action::Copy(text) => Action::Copy(text.clone()),
+            Action::CopyMade(make) => Action::CopyMade(make.clone()),
+            Action::Wish(wish) => Action::Wish(wish.clone()),
             Action::Text(command) => Action::Text(*command),
             Action::Restyle(change) => Action::Restyle(change.clone()),
             Action::Nothing => Action::Nothing,
@@ -130,6 +157,8 @@ impl<M: Send + Sync + 'static> Action<M> {
             Action::Batch(actions) => Action::Batch(actions.into_iter().map(|action| action.mapped(&map)).collect()),
             Action::Told(told, words) => Action::Told(Arc::new(move |words| told(words).mapped(&map)), words),
             Action::Copy(text) => Action::Copy(text),
+            Action::CopyMade(make) => Action::CopyMade(make),
+            Action::Wish(wish) => Action::Wish(wish),
             Action::Text(command) => Action::Text(command),
             Action::Restyle(change) => Action::Restyle(change),
             Action::Nothing => Action::Nothing,

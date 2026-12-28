@@ -1610,6 +1610,11 @@ impl<M> Element<M> {
         self
     }
 
+    /// Whether it can have the focus itself. What a component makes isn't known yet, so that's false.
+    pub fn is_focusable(&self) -> bool {
+        self.focusable
+    }
+
     /// Keeps the pointer from what's behind it, though it does nothing itself.
     pub fn blocks_pointer(mut self, blocks: bool) -> Self {
         self.blocks_pointer = blocks;

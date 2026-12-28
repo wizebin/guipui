@@ -45,6 +45,22 @@ pub struct Words {
     pub hue: Phrase,
     pub saturation_and_brightness: Phrase,
     pub color_code: Phrase,
+    /// Said of a row that can be put in another place.
+    pub alt_arrows_move_it: Phrase,
+    pub choose_a_date: Phrase,
+    pub month_before: Phrase,
+    pub month_after: Phrase,
+    pub today: Phrase,
+    pub nothing_picked: Phrase,
+    /// `{}` is the day the arrows are on.
+    pub arrows_choose_a_day: Phrase,
+    pub months: [Phrase; 12],
+    /// From Sunday.
+    pub weekdays: [Phrase; 7],
+    pub month_year: Phrase,
+    /// The month is its first three letters.
+    pub day_month_year: Phrase,
+    pub weekday_day_month_year: Phrase,
 }
 
 impl Default for Words {
@@ -81,6 +97,32 @@ impl Default for Words {
             hue: "Hue".into(),
             saturation_and_brightness: "Saturation and brightness".into(),
             color_code: "Hex code".into(),
+            alt_arrows_move_it: "Alt and the arrows move it".into(),
+            choose_a_date: "Choose a date".into(),
+            month_before: "Month before".into(),
+            month_after: "Month after".into(),
+            today: "Today".into(),
+            nothing_picked: "Nothing picked".into(),
+            arrows_choose_a_day: "{}, arrows choose a day".into(),
+            months: [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ]
+            .map(Phrase::from),
+            weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(Phrase::from),
+            month_year: "{} {}".into(),
+            day_month_year: "{} {} {}".into(),
+            weekday_day_month_year: "{}, {} {} {}".into(),
         }
     }
 }

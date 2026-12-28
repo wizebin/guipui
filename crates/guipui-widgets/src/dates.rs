@@ -1,25 +1,14 @@
+//! Days, for `date_picker`.
+
 use web_time::{SystemTime, UNIX_EPOCH};
 
-const SECONDS_IN_DAY: u64 = 86_400;
-pub const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const SECONDS_IN_DAY: i64 = 86_400;
 
+/// A day of the calendar most of the world uses, counted back before it began too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Date {
     pub year: i32,
+    /// From 1.
     pub month: u32,
     pub day: u32,
 }
@@ -35,11 +24,14 @@ impl Date {
         Date { year, month, day }
     }
 
-    pub fn today() -> Date {
+    /// Today, `minutes` ahead of UTC. The standard library doesn't know how far ahead the person is, so ask a crate that
+    /// does, or read the day from one and use `Date::new`.
+    pub fn today(minutes: i32) -> Date {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        Date::from_days((since.as_secs() / SECONDS_IN_DAY) as i64)
+        Date::from_days((since.as_secs() as i64 + i64::from(minutes) * 60).div_euclid(SECONDS_IN_DAY))
     }
 
+    /// How many days after the first of January 1970.
     pub fn days(self) -> i64 {
         let year = i64::from(self.year) - i64::from(self.month <= 2);
         let era = year.div_euclid(400);
@@ -66,30 +58,16 @@ impl Date {
         Date::from_days(self.days() + days)
     }
 
+    /// The last of the month where it has no such day.
     pub fn plus_months(self, months: i32) -> Date {
         let whole = self.year * 12 + self.month as i32 - 1 + months;
         let (year, month) = (whole.div_euclid(12), whole.rem_euclid(12) as u32 + 1);
         Date { year, month, day: self.day.min(days_in(year, month)) }
     }
 
+    /// 0 is Sunday.
     pub fn weekday(self) -> usize {
         (self.days() + 4).rem_euclid(7) as usize
-    }
-
-    pub fn month_name(self) -> &'static str {
-        MONTHS[(self.month as usize - 1) % 12]
-    }
-
-    pub fn weekday_name(self) -> &'static str {
-        WEEKDAYS[self.weekday()]
-    }
-
-    pub fn short(self) -> String {
-        format!("{} {} {}", self.day, &self.month_name()[..3], self.year)
-    }
-
-    pub fn long(self) -> String {
-        format!("{}, {} {} {}", self.weekday_name(), self.day, self.month_name(), self.year)
     }
 }
 
@@ -114,8 +92,7 @@ mod tests {
 
     #[test]
     fn weekdays_and_leap_years() {
-        assert_eq!(Date::new(2024, 2, 29).weekday_name(), "Thursday");
-        assert_eq!(Date::new(1969, 12, 31).weekday_name(), "Wednesday");
+        assert_eq!([Date::new(2024, 2, 29).weekday(), Date::new(1969, 12, 31).weekday()], [4, 3]);
         assert_eq!([days_in(2024, 2), days_in(2023, 2), days_in(1900, 2), days_in(2000, 2)], [29, 28, 28, 29]);
     }
 

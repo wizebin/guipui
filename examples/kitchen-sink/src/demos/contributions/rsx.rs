@@ -6,12 +6,12 @@ use guipui::paint::Color;
 use guipui::style::{Align, Float};
 use guipui_macros::{component, rsx};
 use guipui_widgets::controls::{Tone, button};
+use guipui_widgets::dates::Date;
 use guipui_widgets::menu::{MenuItem, menu, popup};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
 use crate::kit::contributions::{ContributionLook, ContributionsProps, contributions, made_up_days};
-use crate::kit::dates::Date;
 use guipui_widgets::icons::{Icon, icon};
 
 const LAST: Date = Date::new(2024, 12, 20);

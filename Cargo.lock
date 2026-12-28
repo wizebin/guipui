@@ -3494,6 +3494,7 @@ name = "guipui-widgets"
 version = "0.3.0"
 dependencies = [
  "guipui",
+ "web-time",
 ]
 
 [[package]]
