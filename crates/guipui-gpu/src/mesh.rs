@@ -9,7 +9,10 @@ use guipui::paint::display::{Affected, DrawCommand, Layered};
 use guipui::paint::frost::Frost;
 use guipui::paint::image::{ImageId, ImageSource, Pixmap, snap};
 use guipui::paint::projection::{Projection, corners};
-use guipui::paint::raster::{ATLAS_MARGIN, PixelRect, Placing, physical, shadow_area, shape_area};
+use guipui::paint::raster::{
+    ATLAS_MARGIN, PixelRect, Placing, at_detail, drawn_larger, letter_detail, physical, picture_detail, shadow_area,
+    shape_area,
+};
 use guipui::paint::{Blend, Border, Color, Corners, Gradient, srgb_to_linear};
 use guipui::text::fonts::Fonts;
 
@@ -508,11 +511,11 @@ impl Builder<'_> {
         self.push(picture, quad);
     }
 
-    fn atlas_quad(&self, local: Rect, entry: AtlasEntry) -> (Rect, [f32; 4]) {
+    fn atlas_quad(&self, local: Rect, entry: AtlasEntry, detail: f32) -> (Rect, [f32; 4]) {
         let size = self.atlas.size as f32;
         let margin = ATLAS_MARGIN;
-        let area =
-            Rect::new(local.x - margin, local.y - margin, local.width + margin * 2.0, local.height + margin * 2.0);
+        let room = margin / detail;
+        let area = Rect::new(local.x - room, local.y - room, local.width + room * 2.0, local.height + room * 2.0);
         let (left, top) = (entry.x as f32 - margin, entry.y as f32 - margin);
         let (right, bottom) = ((entry.x + entry.width) as f32 + margin, (entry.y + entry.height) as f32 + margin);
         (area, [left / size, top / size, right / size, bottom / size])
@@ -521,7 +524,8 @@ impl Builder<'_> {
     fn text(&mut self, rect: &Rect, content: &TextContent, color: Color) -> Result<(), AtlasFull> {
         let Placing { clip, transform, opacity, .. } = self.placing();
         let seen = transform.is_identity().then(|| clip.rect());
-        let placed = self.fonts.place(content, rect.width, Point::new(rect.x, rect.y), self.scale, seen);
+        let detail = letter_detail(&transform, rect, content, self.scale);
+        let placed = self.fonts.place(content, rect.width, Point::new(rect.x, rect.y), self.scale * detail, seen);
         for (rect, fill) in &placed.behind {
             self.rect(rect, *fill, None, &Corners::ZERO, None);
         }
@@ -539,9 +543,9 @@ impl Builder<'_> {
                 }
             };
             let entry = self.atlas.entry(&glyph.mask, mask.width, mask.height, texel).ok_or(AtlasFull)?;
-            let local = Rect::new(glyph.x as f32, glyph.y as f32, mask.width as f32, mask.height as f32);
+            let local = drawn_larger(glyph.x, glyph.y, mask.width, mask.height, detail);
             let tint = if mask.color { [1.0, 1.0, 1.0, color.alpha * opacity] } else { linear_tint(color, opacity) };
-            let (area, uv) = self.atlas_quad(local, entry);
+            let (area, uv) = self.atlas_quad(local, entry, detail);
             self.textured(None, area, uv, tint);
         }
         for (rect, fill) in &placed.over {
@@ -563,25 +567,27 @@ impl Builder<'_> {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        let opacity = self.placing().opacity;
+        let Placing { transform, opacity, .. } = self.placing();
+        let detail = picture_detail(&transform, rect, (width, height), self.scale);
+        let [wide, tall] = [width, height].map(|side| at_detail(side, detail));
         let local = Rect::new(left as f32, top as f32, width as f32, height as f32);
         let tint = [1.0, 1.0, 1.0, opacity];
         let cut = (*radius != Corners::ZERO).then(|| (local, radius.scaled(self.scale)));
         let shape = Shape { tint, cut };
         match source {
             ImageSource::Svg(svg) => {
-                if width.max(height) > LARGE_SVG {
-                    let fits = (LARGEST_LAYER as f32 / width.max(height) as f32).min(1.0);
-                    let [across, down] = [width, height].map(|side| ((side as f32 * fits) as u32).max(1));
+                if wide.max(tall) > LARGE_SVG {
+                    let fits = (LARGEST_LAYER as f32 / wide.max(tall) as f32).min(1.0);
+                    let [across, down] = [wide, tall].map(|side| ((side as f32 * fits) as u32).max(1));
                     self.drawn(Picture::Svg(svg.id(), across, down), svg.raster(across, down), local, shape);
                     return Ok(());
                 }
-                let raster = svg.raster(width, height);
+                let raster = svg.raster(wide, tall);
                 let entry = self
                     .atlas
                     .entry(&raster, raster.width, raster.height, |column, row| raster.pixel(column, row))
                     .ok_or(AtlasFull)?;
-                let (area, uv) = self.atlas_quad(local, entry);
+                let (area, uv) = self.atlas_quad(local, entry, detail);
                 self.cut_textured(None, area, uv, tint, cut);
             }
             ImageSource::Texture { id, .. } => {
@@ -600,7 +606,7 @@ impl Builder<'_> {
                 None => self.cut_textured(Some(Picture::Asset(path.clone())), local, [0.0, 0.0, 1.0, 1.0], tint, cut),
             },
             ImageSource::Canvas { canvas, revision } => {
-                let pixels = canvas.shown(width, height, self.scale);
+                let pixels = canvas.shown(wide, tall, self.scale * detail);
                 self.drawn(Picture::Canvas(canvas.id(), *revision, canvas.paints()), pixels, local, shape);
             }
             ImageSource::Tiled { path, tile } => {

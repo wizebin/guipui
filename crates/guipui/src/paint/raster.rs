@@ -170,6 +170,32 @@ pub struct Placing {
     pub opacity: f32,
 }
 
+/// The largest side of a picture that's only so large because it's zoomed into.
+const LARGEST_DETAIL: f32 = 4096.0;
+const LARGEST_LETTER: f32 = 400.0;
+
+fn no_larger(detail: f32, size: f32, most: f32) -> f32 {
+    detail.min((most / size.max(1.0)).max(1.0))
+}
+
+/// How many times larger than on something flat to draw the letters of a text.
+pub fn letter_detail(transform: &Projection, rect: &Rect, content: &TextContent, scale: f32) -> f32 {
+    no_larger(transform.detail(&physical(rect, scale)), content.size * scale, LARGEST_LETTER)
+}
+
+pub fn picture_detail(transform: &Projection, rect: &Rect, (width, height): (u32, u32), scale: f32) -> f32 {
+    no_larger(transform.detail(&physical(rect, scale)), width.max(height) as f32, LARGEST_DETAIL)
+}
+
+pub fn at_detail(side: u32, detail: f32) -> u32 {
+    ((side as f32 * detail).round() as u32).max(1)
+}
+
+/// Where a letter goes that was drawn so many times larger.
+pub fn drawn_larger(x: i32, y: i32, width: u32, height: u32, detail: f32) -> Rect {
+    Rect::new(x as f32 / detail, y as f32 / detail, width as f32 / detail, height as f32 / detail)
+}
+
 impl Placing {
     pub fn on(clip: PixelRect) -> Placing {
         Placing { clip, within: None, transform: Projection::IDENTITY, opacity: 1.0 }
@@ -730,7 +756,8 @@ impl Target<'_> {
         let table = decode_table();
         let (transform, _) = self.transform();
         let seen = transform.is_identity().then(|| self.placing().clip.rect());
-        let placed = self.fonts.place(content, rect.width, Point::new(rect.x, rect.y), self.scale, seen);
+        let detail = letter_detail(&transform, rect, content, self.scale);
+        let placed = self.fonts.place(content, rect.width, Point::new(rect.x, rect.y), self.scale * detail, seen);
         for (rect, fill) in &placed.behind {
             self.rect(rect, Fill::Solid(*fill), &Corners::ZERO, None);
         }
@@ -743,7 +770,7 @@ impl Target<'_> {
             if width == 0 || height == 0 {
                 continue;
             }
-            let local = Rect::new(glyph.x as f32, glyph.y as f32, mask.width as f32, mask.height as f32);
+            let local = drawn_larger(glyph.x, glyph.y, mask.width, mask.height, detail);
             let inside = |column: i32, row: i32| column >= 0 && row >= 0 && column < width && row < height;
             if mask.color {
                 let texel = |column: i32, row: i32| {
@@ -758,7 +785,7 @@ impl Target<'_> {
                         pixel[3] as f32 / 255.0 * shown,
                     ]
                 };
-                self.texture(local, ATLAS_MARGIN, &texel, (1.0, 1.0), [1.0, 1.0, 1.0, color.alpha]);
+                self.texture(local, ATLAS_MARGIN / detail, &texel, (detail, detail), [1.0, 1.0, 1.0, color.alpha]);
             } else {
                 let texel = |column: i32, row: i32| {
                     let cover = if inside(column, row) {
@@ -768,7 +795,7 @@ impl Target<'_> {
                     };
                     [1.0, 1.0, 1.0, cover]
                 };
-                self.texture(local, ATLAS_MARGIN, &texel, (1.0, 1.0), tint);
+                self.texture(local, ATLAS_MARGIN / detail, &texel, (detail, detail), tint);
             }
         }
         for (rect, fill) in &placed.over {
@@ -781,11 +808,13 @@ impl Target<'_> {
         if width == 0 || height == 0 {
             return;
         }
+        let detail = picture_detail(&self.placing().transform, rect, (width, height), self.scale);
+        let [across, down] = [width, height].map(|side| at_detail(side, detail));
         let raster;
         let textures = self.textures;
         let picture: &Pixmap = match source {
             ImageSource::Svg(svg) => {
-                raster = svg.raster(width, height);
+                raster = svg.raster(across, down);
                 &raster
             }
             ImageSource::Texture { id, .. } => match textures.get(id) {
@@ -793,7 +822,7 @@ impl Target<'_> {
                 None => return,
             },
             ImageSource::Canvas { canvas, .. } => {
-                raster = canvas.shown(width, height, self.scale);
+                raster = canvas.shown(across, down, self.scale * detail);
                 &raster
             }
             ImageSource::Asset { path, .. } | ImageSource::Tiled { path, .. } => {
@@ -836,7 +865,7 @@ impl Target<'_> {
             }
             None => (picture.width as f32 / width as f32, picture.height as f32 / height as f32),
         };
-        let margin = if padded { ATLAS_MARGIN } else { 0.0 };
+        let margin = if padded { ATLAS_MARGIN / detail } else { 0.0 };
         self.cut_texture(local, margin, &texel, (density, [1.0; 4]), &radius.scaled(self.scale));
     }
 }

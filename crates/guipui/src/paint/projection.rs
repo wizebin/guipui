@@ -8,6 +8,12 @@ const LEAST_AREA: f32 = 1e-9;
 const NEAREST: f32 = 1e-4;
 const EVEN: f32 = 1e-4;
 const FLATTEST: f32 = 0.02;
+/// How many sizes things are drawn at between one and twice as large.
+const DETAILS: f32 = 4.0;
+/// How far past one of those sizes it goes before the next is drawn, in steps. What only swells a little as it moves stays as it was.
+const DETAIL_SLACK: f32 = 0.3;
+const LEAST_DETAIL: f32 = 0.25;
+const MOST_DETAIL: f32 = 16.0;
 
 /// Where each place on something flat shows, with perspective. Rows of a matrix taking a place and 1 to the place shown,
 /// times how far away it is, and how far. That's 1 for something that isn't raised or turned.
@@ -100,6 +106,21 @@ impl Projection {
         let (wide, tall) = (across.x.hypot(across.y), down.x.hypot(down.y));
         let square = across.x * down.x + across.y * down.y;
         (flat && (wide - tall).abs() < EVEN * wide && square.abs() < EVEN * wide * tall).then_some(wide)
+    }
+
+    /// How many times larger to draw what's shown there, for it to be sharp. It goes in steps, so that zooming doesn't
+    /// have to draw everything again for each frame.
+    pub fn detail(&self, over: &Rect) -> f32 {
+        if self.is_identity() {
+            return 1.0;
+        }
+        let [across, down] = self.steps(over.center());
+        let stretch = across.x.hypot(across.y).max(down.x.hypot(down.y));
+        if !stretch.is_finite() || stretch <= 0.0 {
+            return 1.0;
+        }
+        let step = (stretch.log2() * DETAILS - DETAIL_SLACK).ceil();
+        (step / DETAILS).exp2().clamp(LEAST_DETAIL, MOST_DETAIL)
     }
 
     pub fn least_stretch(&self, over: &Rect) -> f32 {

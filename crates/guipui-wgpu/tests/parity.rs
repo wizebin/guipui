@@ -138,6 +138,36 @@ fn turned_in_space_matches() {
     compare("turned", root, Size::new(320.0, 130.0), 2.0);
 }
 
+fn zoomed(zoom: f32) -> Element<()> {
+    let page = column()
+        .size(80, 50)
+        .gap(4)
+        .child(text("Blur").font_size(12).color(Color::WHITE))
+        .child(painted((), paint_fitted).size(60, 28));
+    page.transform(Transform { scale: Point::new(zoom, zoom), origin: Point::ZERO, ..Transform::default() })
+}
+
+#[test]
+fn what_is_zoomed_into_is_as_sharp_as_if_it_were_that_large() {
+    let (fonts, size) = (fonts(), Size::new(320.0, 200.0));
+    let mut zoomed_in = Ui::new(size, stack().background(PLUM).child(zoomed(4.0))).with_measure(fonts.clone());
+    let zoomed_in = zoomed_in.render(1.0, &fonts, &Textures::new());
+    let mut large = Ui::new(Size::new(80.0, 50.0), stack().background(PLUM).child(zoomed(1.0)));
+    large = large.with_measure(fonts.clone());
+    let large = large.render(4.0, &fonts, &Textures::new());
+    let difference = zoomed_in.difference(&large, 8);
+    assert_eq!((zoomed_in.width, zoomed_in.height), (large.width, large.height));
+    assert_eq!(difference.differing, 0, "{difference:?}");
+}
+
+#[test]
+fn zoomed_text_and_pictures_match() {
+    for (name, zoom) in [("near", 3.3), ("far", 0.4)] {
+        let root = stack().background(PLUM).child(zoomed(zoom));
+        compare(&format!("zoomed-{name}"), root, Size::new(300.0, 180.0), 1.0);
+    }
+}
+
 fn paint_fitted(painter: &mut Painter, _: &()) {
     let size = painter.size();
     painter.outline(Rect::new(0.0, 0.0, size.width, size.height), 6.0, 2.0, PINK);
