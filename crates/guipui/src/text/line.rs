@@ -1,3 +1,5 @@
+//! Lines of text as they were laid out.
+
 use std::ops::Range;
 
 /// Whether any of `text` is read from right to left.

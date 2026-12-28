@@ -1,3 +1,5 @@
+//! Clients attaching to an application that's already running.
+
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

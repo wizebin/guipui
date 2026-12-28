@@ -1,3 +1,5 @@
+//! A menu's box and lines, and floating it over the page.
+
 use guipui::access::Role;
 use guipui::component::{Action, IntoAction};
 use guipui::element::{Element, column, row, scroll, text};
@@ -47,6 +49,7 @@ impl<M> MenuItem<M> {
         self
     }
 
+    /// Words at the end of the line, as for a shortcut.
     pub fn aside(mut self, words: impl Into<String>) -> MenuItem<M> {
         if let MenuItem::Choice { aside, .. } = &mut self {
             *aside = Some(words.into());
@@ -61,6 +64,7 @@ impl<M> MenuItem<M> {
         self
     }
 
+    /// In the colour of what can't be undone.
     pub fn danger(mut self) -> MenuItem<M> {
         if let MenuItem::Choice { danger, .. } = &mut self {
             *danger = true;
@@ -102,10 +106,12 @@ pub(crate) fn shadow(theme: &Theme) -> (Color, Point, f32) {
     (Color::BLACK.with_alpha(depth), Point::new(0.0, 8.0), 20.0)
 }
 
+/// A menu's box and lines. `popup` floats one.
 pub fn menu<M>(theme: &Theme, items: Vec<MenuItem<M>>) -> Element<M> {
     filled(column(), theme, items)
 }
 
+/// One that scrolls once it's taller than `tallest`.
 pub fn tall_menu<M>(theme: &Theme, items: Vec<MenuItem<M>>, tallest: f32) -> Element<M> {
     filled(scroll().max_height(tallest), theme, items)
 }
@@ -166,6 +172,7 @@ fn filled<M>(holder: Element<M>, theme: &Theme, items: Vec<MenuItem<M>>) -> Elem
         .children(items.into_iter().map(line))
 }
 
+/// Floats something with the focus held inside. `close` happens on a press outside it, or on Escape.
 pub fn popup<M, Marker>(content: Element<M>, float: Float, close: impl IntoAction<M, Marker>) -> Element<M> {
     content.float(float).focus_scope().on_dismiss(close)
 }

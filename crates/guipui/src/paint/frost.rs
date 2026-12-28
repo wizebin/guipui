@@ -1,3 +1,5 @@
+//! Blurring what's behind something.
+
 use crate::paint::raster::PixelRect;
 
 const MOST_SPREAD: f32 = 128.0;

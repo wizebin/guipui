@@ -1,3 +1,5 @@
+//! What's drawn apart and put down as one.
+
 use crate::geometry::{Point, Rect};
 use crate::paint::Corners;
 use crate::paint::display::DrawCommand;

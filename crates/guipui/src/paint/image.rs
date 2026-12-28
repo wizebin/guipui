@@ -1,3 +1,5 @@
+//! Pictures: `Pixmap`s, SVGs, and the `Textures` a host shows by `ImageId`.
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
@@ -20,6 +22,7 @@ use crate::paint::{Color, linear_to_srgb, srgb_to_linear};
 pub struct ImageId(pub u64);
 
 impl ImageId {
+    /// The picture at this path in the assets folder, once the host has loaded it.
     pub fn asset(path: &str) -> ImageId {
         ImageId(crate::id::NodeId::ROOT.keyed(path).0)
     }
@@ -123,6 +126,7 @@ impl Pixmap {
         [self.data[at], self.data[at + 1], self.data[at + 2], self.data[at + 3]]
     }
 
+    /// Colours that aren't multiplied by how solid they are, as PNGs have.
     pub fn to_straight(&self) -> Pixmap {
         if !self.premultiplied {
             return self.clone();
@@ -139,6 +143,7 @@ impl Pixmap {
         Pixmap { premultiplied: false, data, ..*self }
     }
 
+    /// Colours multiplied by how solid they are, as everything here is drawn.
     pub fn to_premultiplied(&self) -> Pixmap {
         if self.premultiplied {
             return self.clone();
@@ -368,6 +373,7 @@ impl Svg {
         Size::new(size.width(), size.height())
     }
 
+    /// What was in the SVG and can't be drawn.
     pub fn left_out(&self) -> LeftOut {
         self.left_out
     }

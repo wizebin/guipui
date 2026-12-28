@@ -1,3 +1,5 @@
+//! Branches that open and close.
+
 use std::sync::Arc;
 
 use guipui::access::Role;
@@ -19,6 +21,7 @@ pub struct Branch {
 }
 
 impl Branch {
+    /// One with nothing inside it.
     pub fn leaf(label: impl Into<Arc<str>>) -> Branch {
         Branch { label: label.into(), inside: Vec::new() }
     }
@@ -336,6 +339,7 @@ fn mark<M>(theme: &Theme, spot: Spot) -> Element<M> {
     }
 }
 
+/// Left and right close and open a branch from the keyboard.
 pub fn tree<M: Clone + Send + Sync + 'static>(props: TreeProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

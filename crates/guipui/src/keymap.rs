@@ -1,3 +1,5 @@
+//! The keys a person has chosen for commands, and reading and writing them as text.
+
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
@@ -71,10 +73,12 @@ impl FromStr for Shortcut {
 }
 
 impl Shortcut {
+    /// With Command held on a Mac, and Control elsewhere.
     pub fn main(key: Key) -> Shortcut {
         if is_apple() { Shortcut::new(key).meta() } else { Shortcut::new(key).control() }
     }
 
+    /// As it's written in a saved `Keymap`. To show one, print it.
     pub fn words(&self) -> String {
         let held = self.modifiers;
         let held = [(held.control, "ctrl"), (held.alt, "alt"), (held.shift, "shift"), (held.meta, "cmd")];
@@ -138,10 +142,12 @@ impl Keymap {
         self.set_all(command, shortcut);
     }
 
+    /// Every key for a command. None at all turns its keys off.
     pub fn set_all(&mut self, command: &str, shortcuts: impl IntoIterator<Item = Shortcut>) {
         self.0.insert(command.to_owned(), shortcuts.into_iter().collect());
     }
 
+    /// Back to its usual keys.
     pub fn reset(&mut self, command: &str) {
         self.0.remove(command);
     }

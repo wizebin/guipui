@@ -1,3 +1,5 @@
+//! A field with ready-made values to pick.
+
 use std::sync::Arc;
 
 use guipui::access::Role;
@@ -179,6 +181,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ComboProps<M>) 
         .child(showing.then_some(suggestions))
 }
 
+/// A line of text with ready-made values under it. Anything can be typed.
 pub fn combo<M: Clone + Send + Sync + 'static>(props: ComboProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

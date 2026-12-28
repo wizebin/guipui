@@ -1,3 +1,5 @@
+//! `App`, which most applications are, and `run_app`.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -30,8 +32,10 @@ use crate::{Closing, Hooks, Parts, RawInput, Request, RunError, Viewport, Waker,
 pub trait App: 'static {
     type Message: Clone + Send + 'static;
 
+    /// The whole interface, as it should be now.
     fn view(&self) -> Element<Self::Message>;
 
+    /// Changes the application for a message. `view` is asked again after it.
     fn update(&mut self, message: Self::Message, ui: &mut Ui<Self::Message>);
 
     /// Called after each message and whatever else could change what's shown. One that does more as it's shown, or
@@ -40,6 +44,7 @@ pub trait App: 'static {
         ui.set_root(self.view());
     }
 
+    /// Once, before anything else is heard.
     fn opened(&mut self, _ui: &mut Ui<Self::Message>) {}
 
     /// Runs `idle` at least this often. Asked again each time anything happens, so it can be often while something moves
@@ -66,6 +71,7 @@ pub trait App: 'static {
         true
     }
 
+    /// Once, as it closes.
     fn closing(&mut self, _ui: &mut Ui<Self::Message>) {}
 
     /// Told as the window opens and as they change, for one that keeps its own theme.
@@ -140,12 +146,14 @@ impl<M> Handle<M> {
         self.wake();
     }
 
+    /// Has `idle` and `incoming` run.
     pub fn wake(&self) {
         if let Some(waker) = &self.waker {
             waker.wake();
         }
     }
 
+    /// Asks something of the main window.
     pub fn request(&self, request: Request) {
         if let Some(waker) = &self.waker {
             waker.request(request);

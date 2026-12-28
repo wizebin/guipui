@@ -86,6 +86,7 @@ use crate::web::{INTER, prepare};
 
 pub const NATIVE_MENUS: bool = cfg!(any(target_os = "macos", windows));
 
+/// How a window opens. Begin with `..Window::default()`.
 pub struct Window {
     pub title: String,
     pub width: u32,
@@ -251,6 +252,7 @@ pub type Between<M> = Box<dyn FnMut(&mut Ui<M>)>;
 
 pub type Incoming<M> = Box<dyn FnMut(&mut Ui<M>) -> Vec<M>>;
 
+/// Wakes the window from another thread.
 #[derive(Clone)]
 pub struct Waker(Wakes);
 
@@ -315,6 +317,7 @@ impl From<AccessEvent> for Wake {
     }
 }
 
+/// What an application can ask of its window while it's open, through a `Handle`.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Request {
@@ -345,6 +348,7 @@ pub enum Request {
 
 pub const VIEWPORT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
+/// Draws what's shown in a `viewport(id)` element with wgpu.
 pub trait Viewport {
     /// The target keeps its picture, so draw only when something changed or `frame.fresh`. Returns true to draw
     /// again straight away.
@@ -366,6 +370,7 @@ pub struct ViewportFrame<'a> {
     pub new_device: bool,
 }
 
+/// What `App` is made with, as closures.
 pub struct Hooks<M: Clone> {
     pub each_frame: Option<EachFrame<M>>,
     pub idle: Option<Between<M>>,
@@ -444,6 +449,7 @@ pub type OnPreferences<M> = Box<dyn FnMut(&Preferences) -> Option<M>>;
 /// Returns true to keep the controllers from moving the focus and pressing things, until next called.
 pub type OnPads<M> = Box<dyn FnMut(&mut Ui<M>, &[Pad]) -> bool>;
 
+/// What a person did, before the interface has made anything of it.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum RawInput {
@@ -512,6 +518,7 @@ impl std::fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// The shortest way to open a window. `on_message` changes the application and sets a new root.
 pub fn run<M: Clone + 'static>(
     window: Window,
     root: Element<M>,

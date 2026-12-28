@@ -1,3 +1,5 @@
+//! A `File` that was dropped, chosen or made.
+
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,12 +18,14 @@ pub struct File {
 }
 
 impl File {
+    /// The file at a path. Nothing is read yet.
     pub fn at(path: impl Into<PathBuf>) -> File {
         let path = path.into();
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
         File { name: name.into(), kept: Kept::At(path) }
     }
 
+    /// One that's only in memory.
     pub fn held(name: impl Into<Arc<str>>, contents: impl Into<Arc<[u8]>>) -> File {
         File { name: name.into(), kept: Kept::Held(contents.into()) }
     }
@@ -34,6 +38,7 @@ impl File {
         Path::new(&*self.name).extension().map(|end| end.to_string_lossy().to_lowercase())
     }
 
+    /// None for one that's only in memory, and in a browser.
     pub fn path(&self) -> Option<&Path> {
         match &self.kept {
             Kept::At(path) => Some(path),

@@ -207,6 +207,7 @@ impl<M: Clone> Ui<M> {
         Response { messages: Vec::new(), consumed: !chain.is_empty() }
     }
 
+    /// Whether anything is still moving from a flick.
     pub fn coasting(&self) -> bool {
         self.scrolls.values().any(|state| state.velocity != 0.0)
     }

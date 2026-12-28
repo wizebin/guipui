@@ -1,3 +1,5 @@
+//! Choosing one of a few, and counting up and down.
+
 use guipui::access::Role;
 use guipui::component::IntoCallback;
 use guipui::element::{Element, column, row, text};
@@ -95,16 +97,15 @@ pub fn stepper<M: 'static, Marker>(
     let on_change = on_change.into_callback();
     let theme = *theme;
     let moved = move |by: i32| (value + by).clamp(least, most);
-    let end = |shape: Icon, by: i32, label: &str| {
+    let end = |shape: Icon, by: i32, key: &str| {
         let able = moved(by) != value;
         let lit = theme.accent.with_alpha(0.18);
         let face = row()
-            .key(format!("{name}-{}", label.to_lowercase()))
+            .key(format!("{name}-{key}"))
             .size(theme.control - 2.0, theme.control - 2.0)
             .align(Align::Center)
             .justify(Justify::Center)
-            .label(label)
-            .role(Role::Button)
+            .decorative()
             .child(icon(shape, 14.0, if able { theme.text } else { theme.muted.with_alpha(0.4) }));
         match able {
             true => face
@@ -115,7 +116,7 @@ pub fn stepper<M: 'static, Marker>(
             false => face.blocks_pointer(true),
         }
     };
-    let (less, more) = (end(Icon::Minus, -1, "Less"), end(Icon::Plus, 1, "More"));
+    let (less, more) = (end(Icon::Minus, -1, "less"), end(Icon::Plus, 1, "more"));
     let nudged = on_change.clone();
     let nudge = move |direction: Direction| {
         let to = match direction {

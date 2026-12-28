@@ -1,3 +1,5 @@
+//! `Fonts`, which finds, measures and draws letters.
+
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -373,6 +375,7 @@ impl Fonts {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Adds a font from a file's bytes, and gives back its family's name.
     pub fn load(&self, data: Vec<u8>) -> String {
         let mut inner = self.lock();
         let database = inner.system.db_mut();
@@ -398,6 +401,7 @@ impl Fonts {
         inner.forget();
     }
 
+    /// Uses the first of these families that there is wherever no other is asked for.
     pub fn prefer(&self, families: &[&str]) -> Option<String> {
         let mut inner = self.lock();
         let database = inner.system.db_mut();

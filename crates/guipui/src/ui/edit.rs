@@ -1302,6 +1302,7 @@ impl<M: Clone> Ui<M> {
         self.edits.retain(|id, _| layout.get(*id).is_some());
     }
 
+    /// The text that's selected, in a field or out of one.
     pub fn selection(&mut self) -> Option<String> {
         self.refresh();
         let (index, content) = self.focused_input()?;
@@ -1396,6 +1397,7 @@ impl<M: Clone> Ui<M> {
         response
     }
 
+    /// Where typing goes, for raising a keyboard on screen. None if it goes nowhere.
     pub fn text_input_area(&mut self) -> Option<Rect> {
         self.refresh();
         let index = self.focused_input().map(|(index, _)| index).or(self.focused_entry())?;

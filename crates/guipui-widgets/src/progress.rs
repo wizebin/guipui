@@ -1,3 +1,5 @@
+//! How far something has got, or how loud it is.
+
 use std::f32::consts::TAU;
 
 use guipui::access::Role;
@@ -82,10 +84,10 @@ pub fn progress_ring<M>(theme: &Theme, done: f32, side: f32, label: impl Into<St
 }
 
 /// Turns for as long as it's shown.
-pub fn spinner<M>(theme: &Theme, side: f32) -> Element<M> {
+pub fn spinner<M>(theme: &Theme, side: f32, name: &str) -> Element<M> {
     let width = (side * 0.12).max(2.0);
     let ring = Ring { from: 0.0, to: 0.28, width, color: theme.accent, track: theme.line };
-    painted(ring, paint_ring).size(side, side).shrink(0).label("Busy").motion(|input| {
+    painted(ring, paint_ring).size(side, side).shrink(0).label(name).motion(|input| {
         let rotate = (input.time / TURN_SECONDS).fract() * TAU;
         Transform { rotate, ..Transform::default() }
     })

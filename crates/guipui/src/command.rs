@@ -1,3 +1,5 @@
+//! Things an application does by name: `Command`, the `Reply` it answers with, and the `Value`s it takes.
+
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard};
 

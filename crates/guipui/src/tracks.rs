@@ -1,5 +1,8 @@
+//! The sizes of a grid's rows or columns.
+
 use std::sync::Arc;
 
+/// How big each row or column of a `grid` is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tracks {
     Uniform { count: usize, extent: f32 },
@@ -11,6 +14,7 @@ impl Tracks {
         Tracks::Uniform { count, extent }
     }
 
+    /// Each with a size of its own.
     pub fn sized(extents: impl IntoIterator<Item = f32>) -> Tracks {
         let mut end = 0.0;
         let ends = extents.into_iter().map(|extent| {
@@ -45,6 +49,7 @@ impl Tracks {
         self.start(self.count())
     }
 
+    /// Which one is this far along.
     pub fn at(&self, position: f32) -> usize {
         match self {
             Tracks::Uniform { count, extent } if *extent > 0.0 => {

@@ -1,3 +1,5 @@
+//! A code editor.
+
 use std::sync::Arc;
 
 use guipui::component::{Callback, Cx, component};
@@ -37,6 +39,7 @@ pub fn line_numbers<M>(theme: &Theme, lines: usize, size: f32) -> Element<M> {
         .decorative()
 }
 
+/// What the editor does beyond text. Each can be turned off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Extras {
     pub numbers: bool,
@@ -130,6 +133,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &CodeEditorProps
     )
 }
 
+/// For code of any `Language`: line numbers, colours, indenting, matching brackets and many cursors.
 pub fn code_editor<M: Clone + Send + Sync + 'static>(props: CodeEditorProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

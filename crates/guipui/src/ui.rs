@@ -1,3 +1,5 @@
+//! The interface as it runs: give it a root and events, and draw what it says.
+
 mod act;
 mod code;
 mod cursors;
@@ -62,6 +64,7 @@ pub const MOTION_MEMORY: f64 = 0.5;
 pub const SCROLL_MEMORY: f64 = 600.0;
 pub const SCROLL_STEP: f32 = 0.4;
 
+/// How the interface behaves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     pub focus_follows_pointer: bool,
@@ -453,6 +456,7 @@ impl<M: Clone> Ui<M> {
         self.layout().find(key).and_then(|node| node.scroll)
     }
 
+    /// What the pointer is over, if it does anything.
     pub fn hovered(&self) -> Option<NodeId> {
         self.hover
     }
@@ -614,6 +618,7 @@ impl<M: Clone> Ui<M> {
         crate::access::describe(&self.layout, self.focus, self.scope())
     }
 
+    /// Gives it a clipboard. Without one, copying and pasting do nothing.
     pub fn set_platform(&mut self, platform: impl Platform + 'static) {
         self.platform = Box::new(platform);
     }
@@ -623,6 +628,7 @@ impl<M: Clone> Ui<M> {
         self.proxy.clone()
     }
 
+    /// Called when another thread has changed something, for the host to wake up and draw.
     pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         self.proxy.set_waker(wake);
     }
@@ -929,6 +935,7 @@ impl<M: Clone> Ui<M> {
         animating || self.undrawn || untold
     }
 
+    /// Whether anything is moving, and will need another frame.
     pub fn animating(&mut self) -> bool {
         self.refresh();
         let coasting = self.coasting();

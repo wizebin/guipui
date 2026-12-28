@@ -58,6 +58,7 @@ impl<M: Clone> Ui<M> {
         self.reading_on = false;
     }
 
+    /// Moves the focus to the element with this key. False if there's none that can have it.
     pub fn focus_key(&mut self, key: &str) -> bool {
         let id = self.layout().find(key).filter(|node| !node.disabled).map(|node| node.id);
         if id.is_some() {

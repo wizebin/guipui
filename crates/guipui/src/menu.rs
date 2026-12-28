@@ -1,3 +1,5 @@
+//! Menus of commands, for a menu bar or a tray.
+
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +28,7 @@ impl Menu {
         self
     }
 
+    /// A line for the command of this name. Its title, shortcut and tick are the command's.
     pub fn command(mut self, name: impl Into<Arc<str>>) -> Menu {
         self.entries.push(Entry::Command(name.into()));
         self

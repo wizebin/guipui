@@ -15,6 +15,7 @@ impl<M: Clone> Ui<M> {
         self.modifiers = modifiers;
     }
 
+    /// Presses the element with this key, wherever it is.
     pub fn activate_key(&mut self, key: &str) -> Response<M> {
         let found = self.layout().find(key).filter(|node| !node.disabled);
         let action = found.and_then(|node| node.handlers.as_ref()?.press.clone());
@@ -32,6 +33,7 @@ impl<M: Clone> Ui<M> {
         &self.keymap
     }
 
+    /// Whether something is waiting to be told a shortcut, and should have whatever is pressed.
     pub fn takes_shortcuts(&self) -> bool {
         let focused = self.focused_index().map(|index| &self.layout.nodes[index]).filter(|node| !node.disabled);
         focused.and_then(|node| node.handlers.as_ref()).is_some_and(|handlers| handlers.shortcut.is_some())

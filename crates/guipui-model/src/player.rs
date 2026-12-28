@@ -1,3 +1,5 @@
+//! Playing a model's animations, each easing into the next.
+
 use crate::model::{Joint, Model};
 
 const CHANGE_SECONDS: f32 = 0.2;
@@ -34,6 +36,7 @@ pub struct Player {
 }
 
 impl Player {
+    /// Loops a clip.
     pub fn play(&mut self, clip: usize) {
         if self.now.is_none_or(|now| now.clip != clip || !now.loops) {
             self.change(Playing { clip, time: 0.0, loops: true });
@@ -56,6 +59,7 @@ impl Player {
         self.now = Some(next);
     }
 
+    /// Moves on by so many seconds.
     pub fn advance(&mut self, seconds: f32, model: &Model) {
         if let Some((before, eased)) = &mut self.before {
             before.advance(seconds, model);

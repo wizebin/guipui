@@ -1,3 +1,5 @@
+//! What an interface is made of: `column`, `row`, `text`, `input` and the rest, and everything an `Element` can be told.
+
 use std::fmt;
 use std::ops;
 use std::sync::Arc;
@@ -835,6 +837,7 @@ impl<M> Element<M> {
         link.label(words.replace(HOLE, "").trim()).hovered(lit).focused(lit)
     }
 
+    /// As big as what's in it unless this says otherwise. A number is pixels.
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.style.width = width.into();
         self
@@ -897,19 +900,23 @@ impl<M> Element<M> {
         self
     }
 
+    /// Room inside its edges, on every side.
     pub fn pad(self, amount: impl Number) -> Self {
         self.padding(Insets::all(amount.to_f32()))
     }
 
+    /// Room inside its edges: at the left and right, then at the top and bottom.
     pub fn pad_xy(self, horizontal: impl Number, vertical: impl Number) -> Self {
         self.padding(Insets::symmetric(horizontal.to_f32(), vertical.to_f32()))
     }
 
+    /// Room around the outside.
     pub fn margin(mut self, margin: impl Into<Insets>) -> Self {
         self.style.margin = margin.into();
         self
     }
 
+    /// Room between each child and the next.
     pub fn gap(mut self, gap: impl Number) -> Self {
         self.style.gap = gap.to_f32();
         self
@@ -958,6 +965,8 @@ impl<M> Element<M> {
         self
     }
 
+    /// A click, a tap, Enter, Space, or a controller's button. It takes the focus and says it's a button, unless told
+    /// otherwise.
     pub fn on_press<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().press = Some(action.into_action());
         self.focusable = true;
@@ -973,6 +982,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// What's typed while it has the focus, for an element that isn't a field.
     pub fn on_text<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         text: impl Fn(&str) -> Done + Send + Sync + 'static,
@@ -1016,11 +1026,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Escape, or a controller's button for going back, from anywhere inside it.
     pub fn on_back<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().back = Some(action.into_action());
         self
     }
 
+    /// True as a mouse comes over it or anything inside it, and false as it leaves.
     pub fn on_hover<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         change: impl Fn(bool) -> Done + Send + Sync + 'static,
@@ -1029,6 +1041,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// True as the focus comes to it or anything inside it, and false as it leaves.
     pub fn on_focus<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         change: impl Fn(bool) -> Done + Send + Sync + 'static,
@@ -1037,6 +1050,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Takes files let go of over it from another application. `on_item_drop` is for what's dragged within the window.
     pub fn on_drop<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         receive: impl Fn(&[File]) -> Done + Send + Sync + 'static,
@@ -1045,6 +1059,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// True while files from another application are held over it.
     pub fn on_files_over<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         change: impl Fn(bool) -> Done + Send + Sync + 'static,
@@ -1053,6 +1068,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Follows a pointer from its press here until it's let go of, wherever it goes meanwhile. For dragging.
     pub fn on_pointer<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         follow: impl Fn(&PointerEvent) -> Done + Send + Sync + 'static,
@@ -1061,6 +1077,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// The pointer moving over it with nothing held down. A finger does so by resting on it first, then sliding.
     pub fn on_move<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         track: impl Fn(&PointerEvent) -> Done + Send + Sync + 'static,
@@ -1178,6 +1195,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// The wheel, or two fingers on a trackpad, in place of scrolling what it's in.
     pub fn on_scroll<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         scroll: impl Fn(&ScrollEvent) -> Done + Send + Sync + 'static,
@@ -1186,11 +1204,14 @@ impl<M> Element<M> {
         self
     }
 
+    /// Works wherever the focus is, for as long as this is on screen. A `command` with one can go in menus too, and be
+    /// changed.
     pub fn shortcut<Marker>(mut self, shortcut: impl Into<Shortcut>, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().shortcuts.push((shortcut.into(), action.into_action()));
         self
     }
 
+    /// Told what a field's text would become. Nothing changes until the next `input(value)` says so.
     pub fn on_change<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         change: impl Fn(&str) -> Done + Send + Sync + 'static,
@@ -1289,6 +1310,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Enter in a field. In one of several lines, that's with Command or Control held, unless it `enter_submits`.
     pub fn on_submit<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().submit = Some(action.into_action());
         self
@@ -1302,6 +1324,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Shows while a field is empty. Give it a `label` too, as this isn't one.
     pub fn placeholder(mut self, words: impl Into<Arc<str>>) -> Self {
         if let Kind::Input(content) = &mut self.kind {
             content.placeholder = Some(words.into());
@@ -1335,6 +1358,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Shows dots, keeps the text off the clipboard, and keeps it from AI clients.
     pub fn password(mut self) -> Self {
         if let Kind::Input(content) = &mut self.kind {
             content.masked = true;
@@ -1342,6 +1366,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Words that show beside it once the pointer has rested on it, or while it has the focus.
     pub fn hint(mut self, words: impl Into<Arc<str>>) -> Self {
         self.hint = Some(words.into());
         self
@@ -1356,6 +1381,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// What a screen reader calls it. Without one it's called by the words inside it.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.semantics_mut().label = Some(label.into());
         self
@@ -1381,6 +1407,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// What its value is called, where a number alone wouldn't say.
     pub fn value_text(mut self, words: impl Into<String>) -> Self {
         self.semantics_mut().value_text = Some(words.into());
         self
@@ -1391,6 +1418,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// For a screen reader or an AI client setting the value outright.
     pub fn on_set_value<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         set: impl Fn(f32) -> Done + Send + Sync + 'static,
@@ -1399,6 +1427,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Something else that can be done to it, for screen readers and AI clients. It doesn't show.
     pub fn action<Marker>(
         mut self,
         name: impl Into<Arc<str>>,
@@ -1410,6 +1439,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Offers a command while this is on screen: to menus, shortcuts, a palette and AI clients.
     pub fn command(mut self, command: Command<M>) -> Self {
         self.handlers_mut().commands.push(command);
         self
@@ -1420,11 +1450,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Turns off everything in it, and fades it.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.semantics_mut().disabled = disabled;
         self
     }
 
+    /// Has a screen reader say what's in it whenever that changes.
     pub fn live(mut self, live: Live) -> Self {
         self.semantics_mut().live = Some(live);
         self
@@ -1435,6 +1467,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Which it is of how many, counted from 1, where not all of them are in the tree.
     pub fn position(mut self, position: usize, of: usize) -> Self {
         self.semantics_mut().position = Some((position, of));
         self
@@ -1452,11 +1485,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Keeps where it is in `place`, for a handler to read.
     pub fn place_in(mut self, place: &Place) -> Self {
         self.place = Some(place.clone());
         self
     }
 
+    /// Runs a shader over it and what's in it.
     pub fn effect(mut self, effect: Effect) -> Self {
         self.effect = Some(Shading::Still(Box::new(effect)));
         self
@@ -1467,6 +1502,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Keeps it from screen readers, for a picture that says nothing the words don't.
     pub fn decorative(mut self) -> Self {
         self.semantics_mut().hidden = true;
         self
@@ -1502,16 +1538,19 @@ impl<M> Element<M> {
         self
     }
 
+    /// Lifts it over everything, beside its parent or at a point, and out of the layout.
     pub fn float(mut self, float: Float) -> Self {
         self.style.float = Some(float);
         self
     }
 
+    /// A press anywhere outside it, or `on_back`. For closing what floats.
     pub fn on_dismiss<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().dismiss = Some(action.into_action());
         self
     }
 
+    /// A right click, or a keyboard's or controller's menu button, with where the menu goes.
     pub fn on_context<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         open: impl Fn(Point) -> Done + Send + Sync + 'static,
@@ -1520,6 +1559,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// Takes the focus as it appears, keeps it inside, and gives it back as it goes. For dialogs and menus.
     pub fn focus_scope(mut self) -> Self {
         self.focus_scope = true;
         self
@@ -1552,11 +1592,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// What can be pressed or typed in can have the focus already.
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
         self
     }
 
+    /// Keeps the pointer from what's behind it, though it does nothing itself.
     pub fn blocks_pointer(mut self, blocks: bool) -> Self {
         self.blocks_pointer = blocks;
         self
@@ -1598,11 +1640,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Hands a value to every component inside it, which reads it with `cx.context::<T>()`.
     pub fn provide<T: PartialEq + Send + Sync + 'static>(mut self, value: T) -> Self {
         self.provides.push(Provided::new(value));
         self
     }
 
+    /// Holds the first rows and columns of a `grid` in place as the rest scrolls.
     pub fn pin(mut self, rows: usize, columns: usize) -> Self {
         if let Kind::Grid { pinned_rows, pinned_columns, .. } = &mut self.kind {
             (*pinned_rows, *pinned_columns) = (rows, columns);
@@ -1610,11 +1654,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// How the arrows and a controller move the focus among what's in it.
     pub fn group(mut self, group: Group) -> Self {
         self.group = Some(group);
         self
     }
 
+    /// Its width over its height, for working out one from the other.
     pub fn aspect(mut self, ratio: impl Number) -> Self {
         self.style.aspect = Some(ratio.to_f32());
         self
@@ -1662,6 +1708,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// A family by name. The next that has the letters is used where it hasn't.
     pub fn font(mut self, family: impl Into<Arc<str>>) -> Self {
         if let Some(content) = self.text_mut() {
             content.font = Some(family.into());
@@ -1669,6 +1716,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// From 100 to 900. Plain is 400, and bold 700.
     pub fn weight(mut self, weight: u16) -> Self {
         if let Some(content) = self.text_mut() {
             content.weight = weight;
@@ -1684,11 +1732,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Lets text be selected and copied.
     pub fn selectable(mut self) -> Self {
         self.selectable = matches!(self.kind, Kind::Text(_));
         self
     }
 
+    /// Keeps text to one line, with an ellipsis where it's cut.
     pub fn truncate(mut self) -> Self {
         if let Kind::Text(content) = &mut self.kind {
             content.truncate = Truncate::End;
@@ -1725,6 +1775,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// `angle` is in radians: at 0 it goes from left to right, and at a quarter turn from the top down.
     pub fn gradient(mut self, from: Color, to: Color, angle: f32) -> Self {
         self.paint.gradient = Some(Gradient { from, to, angle });
         self
@@ -1770,12 +1821,14 @@ impl<M> Element<M> {
         self
     }
 
+    /// How it looks while it has the focus, from how it looks otherwise.
     pub fn focused(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
         let look = Look::new(self.paint, change);
         self.states_mut().focused = Some(look);
         self
     }
 
+    /// How it looks with the pointer over it, from how it looks otherwise.
     pub fn hovered(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
         let look = Look::new(self.paint, change);
         self.states_mut().hovered = Some(look);
@@ -1795,6 +1848,7 @@ impl<M> Element<M> {
         self
     }
 
+    /// How it looks while it's held down, from how it looks otherwise.
     pub fn pressed(mut self, change: impl FnOnce(Paint) -> Paint) -> Self {
         let look = Look::new(self.paint, change);
         self.states_mut().pressed = Some(look);

@@ -326,7 +326,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `badge`, `count_badge`, `avatar` | `guipui_widgets::badge` |
 | `progress_bar`, `progress_ring`, `spinner`, `level_meter` | `guipui_widgets::progress` |
 | `Icon`, `icon` | `guipui_widgets::icons` |
-| `toasts`, `color_picker` | `guipui_widgets::toast`, `guipui_widgets::color_picker` |
+| `toasts`, `banner`, `color_picker` | `guipui_widgets::toast`, `guipui_widgets::color_picker` |
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `menu`, `popup` | `guipui_widgets::menu` |

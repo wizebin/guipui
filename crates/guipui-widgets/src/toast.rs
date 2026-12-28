@@ -1,16 +1,20 @@
+//! Notices: ones that go away by themselves, and ones that stay.
+
 use std::sync::Arc;
 
-use guipui::access::Role;
+use guipui::access::{Live, Role};
 use guipui::component::{Action, Callback, Cx, IntoCallback, component};
 use guipui::element::{Element, column, row, text};
 use guipui::geometry::Point;
 use guipui::paint::{Paint, Pose, Transform};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Float, Justify};
+use guipui::text::words::IntoText;
 
 use crate::icons::{Icon, icon};
 use crate::menu::shadow;
-use crate::theme::{Tint, theme};
+use crate::theme::{Theme, Tint, theme};
+use crate::words::words;
 
 const RISE: f32 = 0.22;
 
@@ -71,7 +75,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &Slip<M>) -> Ele
         .cursor(Cursor::Pointer)
         .on_press(close.clone())
         .role(Role::Button)
-        .label("Dismiss")
+        .label(words(cx).close.to_string())
         .child(icon(Icon::Close, 14.0, theme.muted));
     let slip = row()
         .key(format!("toast-{}", toast.id))
@@ -98,6 +102,21 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &Slip<M>) -> Ele
         Action::Send(message) if waiting => slip.on_appear(seconds, message),
         _ => slip,
     }
+}
+
+/// A line across the page about something that goes on being so, such as having no connection. Add buttons with `.child(..)`.
+pub fn banner<M, Words>(theme: &Theme, words: impl IntoText<Words>, tint: Tint) -> Element<M> {
+    let ink = tint.color(theme);
+    row()
+        .pad_xy(12, 8)
+        .gap(10)
+        .align(Align::Center)
+        .radius(theme.radius)
+        .background(ink.with_alpha(0.15))
+        .role(Role::Status)
+        .live(Live::Polite)
+        .child(icon(picture(tint), 18.0, ink).shrink(0))
+        .child(text(words).font_size(theme.text_size).color(theme.text).expand(1))
 }
 
 /// Each of these at the bottom right of the window until a few `seconds` have gone by, but not while the pointer is over

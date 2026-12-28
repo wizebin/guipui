@@ -1,3 +1,5 @@
+//! Finding a command by typing part of its name.
+
 use std::sync::Arc;
 
 use guipui::access::Role;
@@ -127,6 +129,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &PaletteProps<M>
     dialog(&theme, words.commands.clone(), body, props.on_close.call(()))
 }
 
+/// A dialog with a box to type in, and the commands that match. Show it only while it's open.
 pub fn palette<M: Clone + Send + Sync + 'static>(props: PaletteProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

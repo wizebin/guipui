@@ -1,3 +1,5 @@
+//! Asking a person before a client changes something.
+
 use std::sync::{Arc, Mutex};
 
 use guipui::command::Value;
@@ -98,6 +100,7 @@ impl Answer {
     }
 }
 
+/// What to do about a `Proposal`.
 pub enum Verdict<M> {
     Allow,
     Refuse(String),

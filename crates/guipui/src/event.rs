@@ -1,3 +1,5 @@
+//! What a host tells the interface of, and what handlers are given.
+
 use std::sync::Arc;
 
 use crate::file::File;
@@ -91,6 +93,7 @@ impl Modifiers {
     pub const NONE: Modifiers = Modifiers { shift: false, control: false, alt: false, meta: false };
 }
 
+/// A key and what's held with it. Printed, it's as the system writes it: `⇧⌘C` on a Mac, and `Ctrl+Shift+C` elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Shortcut {
     pub key: Key,
@@ -228,6 +231,7 @@ pub enum SwipePhase {
     Cancelled,
 }
 
+/// A drag one way, as it goes on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Swipe {
     pub phase: SwipePhase,
@@ -259,6 +263,7 @@ pub struct ScrollEvent {
     pub modifiers: Modifiers,
 }
 
+/// What a host tells the interface.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
@@ -381,6 +386,7 @@ impl Event {
     }
 }
 
+/// What came of an event.
 #[derive(Debug, PartialEq)]
 pub struct Response<M> {
     pub messages: Vec<M>,

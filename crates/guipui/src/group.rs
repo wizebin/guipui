@@ -1,3 +1,5 @@
+//! How the focus moves within a set of elements, and leaves it.
+
 use std::sync::Arc;
 
 use crate::event::Direction;
@@ -23,6 +25,7 @@ impl Edge {
     }
 }
 
+/// Which one has the focus as it comes in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
     Last,
@@ -38,10 +41,12 @@ pub struct Group {
 }
 
 impl Group {
+    /// Goes from one to the next in order, along `axis`.
     pub fn list(axis: Axis) -> Group {
         Group { flow: Flow::List(axis), entry: Entry::Last, edges: [const { Edge::Leave }; 4] }
     }
 
+    /// Goes to whichever is nearest that way.
     pub fn free() -> Group {
         Group { flow: Flow::Free, entry: Entry::Last, edges: [const { Edge::Leave }; 4] }
     }

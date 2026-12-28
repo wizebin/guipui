@@ -28,7 +28,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         .gap(20)
         .align(Align::Center)
         .child(progress_ring(&theme, at, 64.0, "Copying"))
-        .child(spinner(&theme, 28.0))
+        .child(spinner(&theme, 28.0, "Working"))
         .child(start.on_press(going.toggle()))
         .child(over.on_press(done.set(0.0)));
     column()

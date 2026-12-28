@@ -1,3 +1,5 @@
+//! Where a turned or tilted element comes out, and which part of it a place on the screen is.
+
 use std::array::from_fn;
 
 use crate::geometry::{Point, Rect};

@@ -1,3 +1,5 @@
+//! Parts with state of their own, what they're given in `Cx`, and what handlers do.
+
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -64,6 +66,7 @@ pub enum Action<M> {
     Nothing,
 }
 
+/// Copies text, from anything that can be pressed.
 pub fn copy<M>(text: impl Into<Arc<str>>) -> Action<M> {
     Action::Copy(text.into())
 }
@@ -134,6 +137,7 @@ impl<M: Send + Sync + 'static> Action<M> {
     }
 }
 
+/// Sends to something outside the interface, as a handler does. Two are equal only if one is a copy of the other.
 pub struct Emitter<T>(Arc<dyn Fn(T) + Send + Sync>);
 
 impl<T> Clone for Emitter<T> {
@@ -163,6 +167,7 @@ impl<T: Clone + Send + Sync + 'static> Emitter<T> {
         (self.0)(value);
     }
 
+    /// For a handler: sends it when that happens.
     pub fn emit(&self, value: T) -> SideEffect {
         let sink = self.0.clone();
         SideEffect(Arc::new(move || sink(value.clone())))
@@ -297,6 +302,7 @@ impl From<SideEffect> for Task {
 
 type Cleanup = Box<dyn FnOnce() + Send + Sync>;
 
+/// What an effect can set going.
 #[derive(Default)]
 pub struct Effects {
     updates: Vec<Update>,
@@ -309,10 +315,12 @@ impl Effects {
         self.updates.push(update);
     }
 
+    /// Forgotten if the effect runs again first, or the component goes.
     pub fn after(&mut self, seconds: impl Number, task: impl Into<Task>) {
         self.timers.push((seconds.to_f32(), task.into()));
     }
 
+    /// Done before the effect runs again, and as the component goes.
     pub fn cleanup(&mut self, undo: impl FnOnce() + Send + Sync + 'static) {
         self.cleanups.push(Box::new(undo));
     }
@@ -494,6 +502,7 @@ impl States {
     }
 }
 
+/// What a component is given to render with.
 pub struct Cx<'a> {
     id: NodeId,
     states: &'a mut States,
@@ -513,6 +522,7 @@ impl<'a> Cx<'a> {
         self.used
     }
 
+    /// The nearest value of this type that something around it was given with `provide`.
     pub fn context<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
         let kind = TypeId::of::<T>();
         if !self.used.contains(&kind) {
@@ -532,6 +542,7 @@ impl<'a> Cx<'a> {
         self.context::<Preferences>().map_or_else(Preferences::default, |preferences| *preferences)
     }
 
+    /// Runs once the interface is up to date: the first time, and whenever `deps` is different.
     pub fn effect<Deps: PartialEq + Send + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -548,6 +559,7 @@ impl<'a> Cx<'a> {
         });
     }
 
+    /// Works a value out again only when `deps` is different.
     pub fn memo<Deps: PartialEq + Send + Sync + 'static, T: Clone + Send + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -584,6 +596,7 @@ impl<'a> Cx<'a> {
         many.clone()
     }
 
+    /// A value the component keeps from one render to the next. Changing it renders the component again.
     pub fn state<T: Clone + Send + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -638,6 +651,7 @@ impl<T> State<T> {
     }
 }
 
+/// Changes a state from a handler. It's `Copy`, so any number of closures can have it.
 pub struct Setter<T> {
     owner: NodeId,
     name: &'static str,
@@ -775,6 +789,7 @@ where
 
 type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// Changes state from another thread.
 #[derive(Clone, Default)]
 pub struct Proxy {
     queue: Arc<Mutex<Vec<Update>>>,

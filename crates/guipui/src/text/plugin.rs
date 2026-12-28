@@ -1,9 +1,12 @@
+//! Adding marks, commands and ways of typing to a field.
+
 use std::ops::Range;
 use std::sync::Arc;
 
 use crate::event::Shortcut;
 use crate::paint::Color;
 
+/// What a plugin is shown: the text and what's selected in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Writing<'text> {
     pub text: &'text str,
@@ -33,6 +36,7 @@ impl<'text> Writing<'text> {
     }
 }
 
+/// A colour behind part of the text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
     pub bytes: Range<usize>,
@@ -135,6 +139,7 @@ impl Plugin {
         self
     }
 
+    /// Marks everything that's the same as what's selected.
     pub fn matches(color: Color) -> Plugin {
         Plugin::new("matches").marks(move |writing| {
             let (selected, wanted) = (writing.selected(), writing.selected_text());
@@ -146,6 +151,7 @@ impl Plugin {
         })
     }
 
+    /// Marks the bracket beside the cursor and its other half.
     pub fn brackets(color: Color) -> Plugin {
         Plugin::new("brackets").marks(move |writing| {
             let Some((anchor, caret)) = writing.cursors.first() else { return Vec::new() };
@@ -154,6 +160,7 @@ impl Plugin {
         })
     }
 
+    /// Types the other half of a bracket or quote.
     pub fn close_pairs() -> Plugin {
         Plugin::new("close_pairs").typing(|writing, typed| {
             let [(anchor, caret)] = writing.cursors[..] else { return None };

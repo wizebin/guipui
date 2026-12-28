@@ -1,3 +1,5 @@
+//! `Point`, `Size`, `Rect` and `Insets`, in logical pixels with y going down.
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
     pub x: f32,

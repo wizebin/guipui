@@ -1,3 +1,5 @@
+//! Bevy's input, as events for an interface.
+
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::system::{Local, Res};

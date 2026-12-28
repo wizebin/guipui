@@ -1,3 +1,5 @@
+//! Game controllers.
+
 use guipui::event::{Direction, Event};
 use guipui::geometry::Point;
 

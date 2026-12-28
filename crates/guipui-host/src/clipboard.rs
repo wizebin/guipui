@@ -1,3 +1,5 @@
+//! The system's clipboard.
+
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -34,6 +36,7 @@ fn ask<Answer>(question: impl FnOnce(&mut Clipboard) -> Result<Answer, arboard::
     question(kept.as_mut()?).ok()
 }
 
+/// The same clipboard the interface uses, for an application to read and write itself.
 pub struct SystemClipboard;
 
 impl Platform for SystemClipboard {

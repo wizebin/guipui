@@ -1,3 +1,5 @@
+//! A menu bar, for where the system has none.
+
 use guipui::access::Role;
 use guipui::command::Command;
 use guipui::component::{Cx, component};
@@ -102,6 +104,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &MenuBarProps<M>
     row().role(Role::Toolbar).label(words.menus.clone()).gap(2).align(Align::Center).children(titles)
 }
 
+/// Draws the same menus the system would, where `NATIVE_MENUS` is false.
 pub fn menu_bar<M: Clone + Send + Sync + 'static>(props: MenuBarProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

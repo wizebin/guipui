@@ -1,3 +1,5 @@
+//! Interfaces in a scene, on the screen or in the world.
+
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};

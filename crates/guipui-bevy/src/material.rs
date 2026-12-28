@@ -1,3 +1,5 @@
+//! The materials that draw an interface.
+
 use bevy::asset::{Asset, Handle};
 use bevy::image::Image;
 use bevy::mesh::{Mesh, MeshVertexAttribute, MeshVertexBufferLayoutRef, VertexFormat};

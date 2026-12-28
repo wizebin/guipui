@@ -1,3 +1,5 @@
+//! A page for changing what keys do.
+
 use std::sync::Arc;
 
 use guipui::command::CommandInfo;
@@ -178,6 +180,7 @@ fn clash<M: Clone + Send + Sync + 'static>(
     )
 }
 
+/// Every command with its keys, to press others for. The changed `Keymap` is told to the application.
 pub fn shortcuts<M: Clone + Send + Sync + 'static>(props: ShortcutsProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

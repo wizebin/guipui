@@ -7,6 +7,7 @@ use guipui_widgets::theme::{Tint, theme};
 
 use crate::app::Msg;
 use guipui_widgets::badge::{badge, count_badge};
+use guipui_widgets::toast::banner;
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -14,6 +15,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let waiting = cx.state("waiting", || 3usize);
     rsx! {
         <column gap=16>
+            {banner(&theme, "There's no connection, so changes stay on this computer.", Tint::Warning)
+                .child(button(&theme, "Try again", Tone::Quiet).key("again"))}
             <wrap gap=8>
                 {badge(&theme, "Draft", Tint::Neutral)}
                 {badge(&theme, "New", Tint::Info)}

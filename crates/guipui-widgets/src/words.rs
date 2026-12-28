@@ -1,3 +1,5 @@
+//! What the widgets say, to change or translate.
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -40,6 +42,9 @@ pub struct Words {
     pub underline: Phrase,
     pub strike: Phrase,
     pub plain: Phrase,
+    pub hue: Phrase,
+    pub saturation_and_brightness: Phrase,
+    pub color_code: Phrase,
 }
 
 impl Default for Words {
@@ -73,6 +78,9 @@ impl Default for Words {
             underline: "Underline".into(),
             strike: "Strike out".into(),
             plain: "Plain".into(),
+            hue: "Hue".into(),
+            saturation_and_brightness: "Saturation and brightness".into(),
+            color_code: "Hex code".into(),
         }
     }
 }

@@ -21,7 +21,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         }
     });
     let save = button(&theme, if working { "Saving" } else { "Save" }, Tone::Primary).key("save");
-    let save = if working { save.child(spinner(&theme, 16.0)) } else { save.on_press(busy.set(true)) };
+    let save = if working { save.child(spinner(&theme, 16.0, "Working")) } else { save.on_press(busy.set(true)) };
     rsx! {
         <column gap=14>
             <wrap gap=10>

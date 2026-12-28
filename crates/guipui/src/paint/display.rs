@@ -1,3 +1,5 @@
+//! The list of things to draw that a renderer is given.
+
 use crate::element::{MotionInput, Shading, TextContent};
 use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::id::NodeId;

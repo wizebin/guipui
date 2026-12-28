@@ -357,7 +357,7 @@ pub const GROUPS: &[Group] = &[
             ),
             entry!(
                 badges from widget badge,
-                "Badges",
+                "Badges and banners",
                 "A state in a word, and a count of what's waiting.",
                 "tag chip label status pill count"
             ),

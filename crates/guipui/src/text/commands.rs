@@ -1,3 +1,5 @@
+//! What keys do in text, by name.
+
 use std::sync::{Arc, LazyLock};
 
 use crate::command::{Command, CommandInfo};

@@ -1,3 +1,5 @@
+//! Sizes and places: `Length`, `Align`, `Justify` and `Float`.
+
 use crate::geometry::{Insets, Point, Rect, Size};
 
 pub trait Number {
@@ -28,6 +30,7 @@ impl<Across: Number, Down: Number> From<(Across, Down)> for Insets {
     }
 }
 
+/// How long a side is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Length {
     Px(f32),
@@ -44,6 +47,7 @@ impl<N: Number> From<N> for Length {
     }
 }
 
+/// Where something goes across the line it's in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -53,6 +57,7 @@ pub enum Align {
     Stretch,
 }
 
+/// Where things go along the line they're in, when there's room to spare.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Justify {
     #[default]
@@ -81,6 +86,7 @@ pub enum Anchor {
     At(Point),
 }
 
+/// Where something that floats goes. With no room there it goes to the other side, and it stays in the window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Float {
     pub anchor: Anchor,
@@ -111,10 +117,12 @@ impl Float {
         Float::new(Anchor::Left)
     }
 
+    /// On top of its parent.
     pub const fn over() -> Float {
         Float::new(Anchor::Over)
     }
 
+    /// Covers the window.
     pub const fn screen() -> Float {
         Float::new(Anchor::Screen)
     }

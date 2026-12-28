@@ -1,3 +1,5 @@
+//! What the interface needs of the system: a clipboard, `Preferences`, and the pointer's `Cursor`.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 #[cfg(target_arch = "wasm32")]
@@ -31,6 +33,7 @@ pub struct Preferences {
     pub double_click: Option<Duration>,
 }
 
+/// The system's clipboard, or something standing in for it.
 pub trait Platform: Send + Sync {
     fn read_clipboard(&mut self) -> Option<String> {
         None
@@ -62,6 +65,7 @@ pub trait Platform: Send + Sync {
     }
 }
 
+/// No clipboard at all.
 pub struct NoPlatform;
 
 impl Platform for NoPlatform {}
@@ -73,6 +77,7 @@ struct Held {
     kinds: HashMap<String, Vec<u8>>,
 }
 
+/// A clipboard for tests. Copies of it hold the same things.
 #[derive(Clone, Default)]
 pub struct MemoryClipboard(Arc<Mutex<Held>>);
 
@@ -115,6 +120,7 @@ impl Platform for MemoryClipboard {
     }
 }
 
+/// What the mouse's pointer looks like.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Cursor {

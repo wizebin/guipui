@@ -1,3 +1,5 @@
+//! Panels side by side and in tabs, which people can arrange.
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -21,6 +23,7 @@ const THINNEST: f32 = 0.06;
 const NUDGE: f32 = 0.04;
 const EDGE: f32 = 0.28;
 
+/// How panels are arranged. It's only data, to be kept and saved by the application.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dock {
     Tabs { panels: Vec<Arc<str>>, shown: usize },
@@ -112,6 +115,7 @@ impl Dock {
         }
     }
 
+    /// Brings a panel's tab to the front of its group.
     pub fn show(&self, panel: &str) -> Dock {
         let mut next = self.clone();
         next.each_group(&mut |panels, shown| {
@@ -221,6 +225,7 @@ impl<M> Panel<M> {
         Panel { id: id.into(), title: title.into(), body: Arc::new(body), closes: false }
     }
 
+    /// Gives its tab a button to close it.
     pub fn closes(self) -> Panel<M> {
         Panel { closes: true, ..self }
     }
@@ -625,6 +630,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DockProps<M>) -
     }
 }
 
+/// Panels in the arrangement they're in, with tabs to drag and edges to resize.
 pub fn dock<M: Clone + Send + Sync + 'static>(props: DockProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

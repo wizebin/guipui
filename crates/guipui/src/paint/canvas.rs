@@ -1,3 +1,5 @@
+//! Pictures an application draws itself, with a `Painter` and `Path`s.
+
 use std::any::Any;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};

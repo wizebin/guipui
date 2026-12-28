@@ -1,3 +1,5 @@
+//! A box over the page that has to be answered.
+
 use guipui::access::Role;
 use guipui::component::IntoAction;
 use guipui::element::{Element, IntoChildren, column, scroll, text};

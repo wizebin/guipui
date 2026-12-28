@@ -1,3 +1,5 @@
+//! A square, a strip of hues and a code.
+
 use guipui::access::Role;
 use guipui::component::{Callback, Cx, component};
 use guipui::element::{Element, column, painted, row, stack};
@@ -12,6 +14,7 @@ use guipui::style::Align;
 use crate::controls::field;
 use crate::hsv::{Hsv, hex, parse_hex};
 use crate::theme::{Theme, theme};
+use crate::words::words;
 
 const SQUARE: Size = Size::new(232.0, 140.0);
 const STRIP: Size = Size::new(232.0, 16.0);
@@ -117,6 +120,7 @@ pub fn color_picker<M: Clone + Send + Sync + 'static>(props: ColorPickerProps<M>
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ColorPickerProps<M>) -> Element<M> {
     let ColorPickerProps { name, value, on_change } = props.clone();
     let theme = theme(cx);
+    let said = words(cx);
     // Kept here as well as in `value`, since grey and black have no hue of their own to come back from.
     let shade = cx.state("shade", || Hsv::from(value));
     let typed = cx.state("typed", || None::<String>);
@@ -138,7 +142,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ColorPickerProp
     let square = holder(&theme, SQUARE)
         .key(format!("{name}-square"))
         .role(Role::Slider)
-        .label("Saturation and brightness")
+        .label(said.saturation_and_brightness.to_string())
         .value(shade.saturation)
         .on_pointer(move |event| {
             within(event).map(|(across, down)| picked(Hsv { saturation: across, value: 1.0 - down, ..shade }))
@@ -149,7 +153,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ColorPickerProp
     let strip = holder(&theme, STRIP)
         .key(format!("{name}-hue"))
         .role(Role::Slider)
-        .label("Hue")
+        .label(said.hue.to_string())
         .value(shade.hue)
         .on_pointer(move |event| within(event).map(|(across, _)| slid(Hsv { hue: across.min(0.9999), ..shade })))
         .on_nav(move |direction| {
@@ -168,7 +172,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ColorPickerProp
     let code = typed.get().clone().unwrap_or_else(|| hex(value));
     let entry = field(&theme, code)
         .key(format!("{name}-hex"))
-        .label("Hex code")
+        .label(said.color_code.to_string())
         .expand(1)
         .on_change(move |text| {
             let color = parse_hex(text).map(|color| wrote(Hsv::from(color)));

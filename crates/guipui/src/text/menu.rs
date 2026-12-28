@@ -1,3 +1,5 @@
+//! The menu that text shows on a right click.
+
 use crate::access::Role;
 use crate::element::{Element, column, row, spacer, text};
 use crate::geometry::{Insets, Point};

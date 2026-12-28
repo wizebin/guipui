@@ -1,3 +1,5 @@
+//! Windows beside the main one.
+
 use guipui::element::Element;
 use guipui::geometry::{Rect, Size};
 use guipui::paint::image::ImageId;
@@ -80,6 +82,7 @@ impl<M: Clone> Windows<M> {
         self.panes.iter_mut().find(|pane| pane.name == name)
     }
 
+    /// Opens one by this name, or gives the open one a new root.
     pub fn open(&mut self, name: &str, window: Window, root: Element<M>) -> &mut Ui<M> {
         let place = self.panes.iter().position(|pane| pane.name == name);
         let place = place.unwrap_or(self.panes.len());
@@ -91,6 +94,7 @@ impl<M: Clone> Windows<M> {
         &mut self.panes[place].ui
     }
 
+    /// Sent when the user closes it, which then does nothing else. Close it in answer.
     pub fn on_close(&mut self, name: &str, message: M) {
         if let Some(pane) = self.pane(name) {
             pane.on_close = Some(message);

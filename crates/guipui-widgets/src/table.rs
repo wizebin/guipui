@@ -1,3 +1,5 @@
+//! Headings over any number of rows.
+
 use std::sync::Arc;
 
 use guipui::access::Role;
@@ -22,6 +24,7 @@ pub struct Column {
     pub numeric: bool,
 }
 
+/// What's in each cell, by row and column. It's asked only for those near the view.
 #[derive(Clone, PartialEq)]
 pub struct Cells(Function<(usize, usize), String>);
 
@@ -200,6 +203,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &TableProps<M>) 
         .paint(Paint { border: Some(outline), radius: theme.radius, ..Paint::default() })
 }
 
+/// Any number of rows, with headings that stay put and can be dragged wider.
 pub fn table<M: Clone + Send + Sync + 'static>(props: TableProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

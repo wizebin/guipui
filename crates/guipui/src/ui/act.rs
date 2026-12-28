@@ -66,6 +66,7 @@ impl<M: Clone> Ui<M> {
             || (!typing && self.presses(typed).iter().any(|pressed| self.key_needs_confirmation(pressed)))
     }
 
+    /// Every command on offer now, from what's on screen.
     pub fn commands(&mut self) -> Vec<CommandInfo> {
         self.refresh();
         self.commands_over(self.scope())
@@ -173,6 +174,7 @@ impl<M: Clone> Ui<M> {
         self.run_command(name, &Value::empty()).map_or_else(|_| Response::ignored(), |(response, _)| response)
     }
 
+    /// Runs a command by name, as a menu or a test does. `Pending` has its answer.
     pub fn run_command(&mut self, name: &str, arguments: &Value) -> Result<(Response<M>, Pending), CommandError> {
         let found = self.commands();
         self.run_one_of(found, name, arguments)
@@ -198,6 +200,7 @@ impl<M: Clone> Ui<M> {
         Ok((Response { messages, consumed: true }, pending))
     }
 
+    /// Which of Shift, Control, Alt and Command are held now.
     pub fn modifiers(&self) -> Modifiers {
         self.modifiers
     }
@@ -520,6 +523,7 @@ impl<M: Clone> Ui<M> {
         Ok(self.replace(index, &content, start, end, &written))
     }
 
+    /// As if the keys had been pressed.
     pub fn press_shortcut(&mut self, shortcut: &Shortcut) -> Response<M> {
         let held = self.modifiers;
         self.set_modifiers(shortcut.modifiers);

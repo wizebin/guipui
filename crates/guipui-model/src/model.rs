@@ -1,3 +1,5 @@
+//! A model read from a `.glb` file.
+
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;

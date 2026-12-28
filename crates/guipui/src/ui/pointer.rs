@@ -665,6 +665,7 @@ impl<M: Clone> Ui<M> {
         self.layout.nodes[index].handlers.as_ref()?.carry.as_ref().map(|files| files())
     }
 
+    /// Whether something at this point would take a press, or it belongs to what's behind the interface.
     pub fn claims(&mut self, point: Point) -> bool {
         self.refresh();
         self.hit(point, Node::claims_pointer).is_some()

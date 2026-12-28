@@ -1,3 +1,5 @@
+//! Badges, counts and people's initials.
+
 use crate::theme::{Theme, Tint, ink_on};
 use guipui::access::Role;
 use guipui::element::{Element, row, stack, text};
@@ -38,7 +40,7 @@ pub fn count_badge<M>(theme: &Theme, count: usize) -> Option<Element<M>> {
             .background(theme.danger)
             .align(Align::Center)
             .justify(Justify::Center)
-            .label(format!("{count} waiting"))
+            .label(count.to_string())
             .role(Role::Label)
             .child(text(words).font_size(theme.text_size - 3.0).weight(600).color(theme.on_accent))
     })
@@ -69,6 +71,7 @@ pub fn avatar<M>(name: &str, side: f32) -> Element<M> {
         .child(text(initials(name)).font_size(side * 0.38).weight(600).color(ink_on(fill)))
 }
 
+/// An `avatar` with a dot in its corner. `status` is what a screen reader says of it.
 pub fn avatar_with_status<M>(theme: &Theme, name: &str, side: f32, tint: Tint, status: &str) -> Element<M> {
     let dot = (side * 0.3).max(8.0);
     let ring = Border { width: 2.0, colors: Sides::all(theme.surface) };
@@ -86,6 +89,7 @@ pub fn avatar_with_status<M>(theme: &Theme, name: &str, side: f32, tint: Tint, s
         }))
 }
 
+/// Overlapping, and with how many more there are once there are `most`.
 pub fn avatar_group<M>(theme: &Theme, names: &[&str], side: f32, most: usize) -> Element<M> {
     let ring = Border { width: 2.0, colors: Sides::all(theme.surface) };
     let ringed = |place: usize, inside: Element<M>| {

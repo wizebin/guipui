@@ -1,3 +1,5 @@
+//! Measuring, styling and editing text.
+
 pub mod commands;
 pub(crate) mod copied;
 pub mod fonts;

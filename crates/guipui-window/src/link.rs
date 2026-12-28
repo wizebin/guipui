@@ -1,3 +1,5 @@
+//! Links into an application.
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter, Write};
@@ -18,11 +20,13 @@ impl Link {
         Link { segments, ..Link::default() }
     }
 
+    /// Adds to the query.
     pub fn with(mut self, key: impl Into<String>, value: impl Display) -> Link {
         self.query.push((key.into(), value.to_string()));
         self
     }
 
+    /// Adds the fragment, which is what's after `#`.
     pub fn at(mut self, fragment: impl Into<String>) -> Link {
         self.fragment = Some(fragment.into()).filter(|fragment| !fragment.is_empty());
         self
@@ -51,6 +55,7 @@ impl Link {
         }
     }
 
+    /// The parts of the path.
     pub fn segments(&self) -> impl ExactSizeIterator<Item = &str> {
         self.segments.iter().map(String::as_str)
     }

@@ -1,3 +1,5 @@
+//! What elements are and can do, for screen readers, tests and AI clients.
+
 use std::sync::Arc;
 
 use crate::element::{Handlers, NamedAction};

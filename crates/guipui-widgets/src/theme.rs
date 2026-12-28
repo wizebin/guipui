@@ -1,7 +1,10 @@
+//! The colours and sizes that widgets take.
+
 use guipui::component::Cx;
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::platform::Preferences;
 
+/// Give one to the root with `.provide(theme)`. Any of it can be changed: `Theme { accent: mine, ..Theme::DARK }`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub background: Color,
@@ -64,6 +67,7 @@ impl Theme {
         if preferences.more_contrast { theme.sharper() } else { theme }
     }
 
+    /// With more contrast, for when the system asks for that.
     pub fn sharper(&self) -> Theme {
         Theme { line: self.line.mix(self.text, 0.5), muted: self.muted.mix(self.text, 0.6), ..*self }
     }
@@ -72,6 +76,7 @@ impl Theme {
         brightness(self.surface) < 0.25
     }
 
+    /// A fill and an edge, with the theme's corners.
     pub fn boxed(&self, fill: Color, edge: Color) -> Paint {
         Paint {
             background: Some(fill),

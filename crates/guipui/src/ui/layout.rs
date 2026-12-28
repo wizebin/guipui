@@ -1,3 +1,5 @@
+//! Everything on screen in the order it's painted, with where it is.
+
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError};
 

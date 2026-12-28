@@ -1,3 +1,5 @@
+//! An editor for styled text, with buttons.
+
 use std::sync::Arc;
 
 use guipui::access::Role;

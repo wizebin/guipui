@@ -15,6 +15,7 @@ const LONGEST_SPRING: f32 = 10.0;
 const NEAR: f32 = 1.0e-3;
 const SLOW: f32 = 1.0e-2;
 
+/// How a spring moves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Feel {
     pub stiffness: f32,

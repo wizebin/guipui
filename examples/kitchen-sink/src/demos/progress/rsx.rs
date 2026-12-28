@@ -29,7 +29,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
             {level_meter(&theme, at, "Volume")}
             <row gap=20 align={Align::Center}>
                 {progress_ring(&theme, at, 64.0, "Copying")}
-                {spinner(&theme, 28.0)}
+                {spinner(&theme, 28.0, "Working")}
                 {button(&theme, if on { "Pause" } else { "Start" }, Tone::Primary).key("start").on_press(going.toggle())}
                 {button(&theme, "Start over", Tone::Quiet).key("over").on_press(done.set(0.0))}
             </row>

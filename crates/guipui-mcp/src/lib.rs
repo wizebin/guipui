@@ -59,6 +59,7 @@ pub struct Status {
     pub finished: bool,
 }
 
+/// Opens and closes attaching while the application runs.
 #[derive(Clone, Default)]
 pub struct Control {
     open: Arc<AtomicBool>,
@@ -126,6 +127,7 @@ impl<M: Clone + 'static> Mcp<M> {
         self
     }
 
+    /// What a client is told of the application as it connects.
     pub fn instructions(mut self, words: impl Into<String>) -> Self {
         self.instructions = words.into();
         self
@@ -156,6 +158,7 @@ impl<M: Clone + 'static> Mcp<M> {
         self
     }
 
+    /// Told who is connected, whenever that changes.
     pub fn on_change(mut self, change: impl Fn(Status) -> M + Send + Sync + 'static) -> Self {
         self.on_change = Some(Box::new(change));
         self
@@ -165,6 +168,7 @@ impl<M: Clone + 'static> Mcp<M> {
         self.control.clone()
     }
 
+    /// What's given back goes in `App::incoming`. `wake` is called when there's something in it.
     pub fn start(self, wake: impl Fn() + Send + Sync + 'static) -> Incoming<M> {
         let launched = std::env::args_os().skip(1).any(|argument| argument == ARGUMENT);
         let (server, shared) = self.served(wake);

@@ -1,3 +1,5 @@
+//! `Color`, `Paint` and `Transform`: how an element looks.
+
 pub mod canvas;
 pub mod display;
 pub mod frost;
@@ -40,6 +42,7 @@ impl Color {
         Color { red, green, blue, alpha }
     }
 
+    /// As in `Color::hex(0x2f_6fed)`.
     pub const fn hex(value: u32) -> Color {
         Color::srgb(
             ((value >> 16) & 0xff) as f32 / 255.0,
@@ -52,6 +55,7 @@ impl Color {
         Color { alpha, ..self }
     }
 
+    /// From this at 0 to `other` at 1.
     pub fn mix(self, other: Color, amount: f32) -> Color {
         let lerp = |from: f32, to: f32| from + (to - from) * amount;
         Color::srgba(
@@ -178,6 +182,7 @@ pub struct Outline {
     pub color: Color,
 }
 
+/// How a box looks. Each part that's None is left as it was.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub background: Option<Color>,
@@ -300,6 +305,7 @@ impl Paint {
         self.corners.unwrap_or(Corners::all(self.radius))
     }
 
+    /// Part of the way to `other`, from 0 to 1.
     pub fn toward(&self, other: &Paint, amount: f32) -> Paint {
         if amount >= 1.0 {
             return *other;
@@ -410,6 +416,7 @@ impl Look {
     }
 }
 
+/// Moves, sizes and turns an element with everything in it, once it's been laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub translate: Point,

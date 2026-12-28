@@ -14,6 +14,7 @@ use crate::ui::{Fade, Ui};
 use std::iter::successors;
 
 impl<M: Clone> Ui<M> {
+    /// What to draw now. Pictures made by `painted` are only places in it, for the renderer to have filled.
     pub fn display_list(&mut self) -> Vec<DrawCommand> {
         self.refresh();
         self.show_caret();
@@ -43,6 +44,7 @@ impl<M: Clone> Ui<M> {
         self.shades && (self.overlay.is_some() || self.layout.nodes.iter().any(|node| node.effect.is_some()))
     }
 
+    /// A shader over everything the window shows.
     pub fn set_overlay(&mut self, overlay: Option<Overlay>) {
         self.overlay = overlay;
         self.undrawn = true;
@@ -100,6 +102,7 @@ impl<M: Clone> Ui<M> {
         })
     }
 
+    /// A picture of the whole interface, drawn on the CPU.
     pub fn render(&mut self, scale: f32, fonts: &Fonts, textures: &Textures) -> Pixmap {
         let commands = self.display_list();
         rasterize(&commands, self.size, scale, fonts, textures)
@@ -132,6 +135,7 @@ impl<M: Clone> Ui<M> {
         self.pixel_snap
     }
 
+    /// Puts every edge on a whole pixel of a screen at this scale, so thin lines stay sharp.
     pub fn set_pixel_snap(&mut self, scale: Option<f32>) {
         if self.pixel_snap != scale {
             self.pixel_snap = scale;

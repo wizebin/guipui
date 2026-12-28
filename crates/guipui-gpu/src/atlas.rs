@@ -1,3 +1,5 @@
+//! Letters and pictures, packed into textures.
+
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -1,3 +1,5 @@
+//! What a second copy of an application was started with.
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::env;
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,3 +1,5 @@
+//! Picking one from a list that opens.
+
 use std::sync::Arc;
 
 use guipui::access::Role;
@@ -88,6 +90,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &SelectProps<M>)
         .child(open.get().then_some(list))
 }
 
+/// A button that says what's chosen, and opens a list to choose from.
 pub fn select<M: Clone + Send + Sync + 'static>(props: SelectProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

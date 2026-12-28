@@ -1,3 +1,5 @@
+//! Buttons, fields, ticks, sliders and tabs.
+
 use guipui::access::{Live, Role};
 use guipui::component::{Action, IntoCallback};
 use guipui::element::{Element, column, input, row, stack, text};
@@ -10,6 +12,7 @@ use guipui::text::words::IntoText;
 use crate::icons::check;
 use crate::theme::Theme;
 
+/// How much a button asks to be pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Plain,
@@ -20,6 +23,7 @@ pub enum Tone {
 
 const NUDGE: f32 = 0.05;
 
+/// Give it an `on_press`.
 pub fn button<M, Words>(theme: &Theme, label: impl IntoText<Words>, tone: Tone) -> Element<M> {
     let theme = *theme;
     let (face, ink, edge) = match tone {
@@ -84,6 +88,7 @@ pub fn form_row<M>(theme: &Theme, name: &str, field: Element<M>, problem: Option
     column().gap(4).child(caption(&theme, name)).child(field).child(wrong)
 }
 
+/// A box around an `input`, which takes everything an `input` does. Give it a `label`, or put it in a `form_row`.
 pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
     let theme = *theme;
     input(value)
@@ -96,6 +101,7 @@ pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
         .transition(theme.ease)
 }
 
+/// `on_press` is where to change it.
 pub fn checkbox<M, Words>(theme: &Theme, checked: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let (fill, edge) = if checked { (theme.accent, theme.accent) } else { (theme.background, theme.line) };
@@ -109,6 +115,7 @@ pub fn checkbox<M, Words>(theme: &Theme, checked: bool, label: impl IntoText<Wor
     labelled(&theme, tick, label).role(Role::Checkbox).checked(checked)
 }
 
+/// `on_press` is where to change it.
 pub fn switch<M, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let track = row()
@@ -236,6 +243,7 @@ fn slid<M: 'static>(
         )
 }
 
+/// Told which is pressed. Show what belongs to `selected` under it yourself.
 pub fn tabs<M: 'static, Marker>(
     theme: &Theme,
     labels: &[&str],
@@ -269,6 +277,7 @@ pub fn tabs<M: 'static, Marker>(
     row().gap(2).role(Role::TabList).children(labels.iter().enumerate().map(tab))
 }
 
+/// A `column` with a background and an edge.
 pub fn panel<M>(theme: &Theme) -> Element<M> {
     column().pad(16).gap(12).paint(Paint { radius: theme.radius * 1.5, ..theme.boxed(theme.surface, theme.line) })
 }

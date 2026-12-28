@@ -1,3 +1,5 @@
+//! Simple icons, drawn at whatever size they're shown.
+
 use std::f32::consts::TAU;
 
 use guipui::element::{Element, painted};

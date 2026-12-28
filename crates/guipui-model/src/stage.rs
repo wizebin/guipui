@@ -1,3 +1,5 @@
+//! Drawing a model with a light and a shadow.
+
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 

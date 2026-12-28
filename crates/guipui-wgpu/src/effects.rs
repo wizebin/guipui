@@ -1,3 +1,5 @@
+//! Running shaders over elements and the window.
+
 use std::collections::HashMap;
 
 use guipui::paint::shader::Shader;

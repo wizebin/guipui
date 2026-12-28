@@ -1,3 +1,5 @@
+//! A display list as triangles.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

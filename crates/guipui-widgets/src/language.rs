@@ -1,3 +1,5 @@
+//! What a code editor colours.
+
 use std::collections::HashSet;
 use std::fmt::{Debug, Formatter};
 use std::ops::Range;
@@ -8,6 +10,7 @@ use guipui::text::rich::{TextSpan, TextStyle};
 
 use crate::theme::Theme;
 
+/// What a piece of code is, which says its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
     Plain,
@@ -121,6 +124,7 @@ impl Language {
         self.with(|words| words.types.extend(set(types)))
     }
 
+    /// Takes any word with a capital letter for a type.
     pub fn capital_types(self) -> Language {
         self.with(|words| words.capital_types = true)
     }
@@ -216,6 +220,7 @@ impl Language {
         JSON.clone()
     }
 
+    /// What each piece that isn't plain is, in order.
     pub fn parts(&self, source: &str) -> Parts {
         match &self.reader {
             Reader::Words(words) => words.parts(source, self.line_comment.as_deref()),
@@ -223,6 +228,7 @@ impl Language {
         }
     }
 
+    /// The same as colours, for showing code in a `rich` text.
     pub fn tinted(&self, source: &str, theme: &Theme) -> Vec<TextSpan> {
         let parts = self.parts(source).into_iter();
         parts.map(|(part, bytes)| TextSpan::new(bytes, TextStyle::new().color(part.color(theme)))).collect()
