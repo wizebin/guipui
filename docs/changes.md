@@ -2,6 +2,11 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.4.1
+
+Nothing to change. In 0.4.0 a page in a browser forgot the address it was opened at and showed its first page. It now opens where the
+address says, also when it's loaded again.
+
 ## 0.4.0
 
 ### What to change

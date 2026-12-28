@@ -244,7 +244,35 @@ pub fn run_app<Own: App>(
     })
 }
 
+/// Whatever is heard first opens the application, at the link it was started with.
+struct Opening<First> {
+    opened: Cell<bool>,
+    first: First,
+}
+
+impl<First: Fn() -> Option<Link>> Opening<First> {
+    /// Whether it wasn't open yet.
+    fn open<Own: App>(&self, app: &mut Own, ui: &mut Ui<Own::Message>) -> bool {
+        let opens = !self.opened.replace(true);
+        if opens {
+            app.opened(ui);
+            if let Some(link) = (self.first)() {
+                app.link(&link, ui);
+            }
+        }
+        opens
+    }
+}
+
 pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message>) -> Parts<Own::Message> {
+    parts_from(app, sent, || Address::default().first())
+}
+
+fn parts_from<Own: App>(
+    app: Rc<RefCell<Own>>,
+    sent: Receiver<Own::Message>,
+    first: impl Fn() -> Option<Link> + 'static,
+) -> Parts<Own::Message> {
     let root = app.borrow().view();
     let viewports = app.borrow_mut().viewports();
     let own = || app.clone();
@@ -253,20 +281,14 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
     #[cfg(feature = "tray")]
     let tray = own();
     let (linked, again, ticking, seeing, fitted) = (own(), own(), own(), own(), own());
-    let opened = Rc::new(Cell::new(false));
-    let (idled, reopened, shown, sized) = (opened.clone(), opened.clone(), opened.clone(), opened.clone());
+    let opening = Rc::new(Opening { opened: Cell::new(false), first });
+    let (idled, reopened, shown, sized) = (opening.clone(), opening.clone(), opening.clone(), opening.clone());
     let mut address = Address::default();
     let hooks = Hooks {
         each_frame: None,
         idle: Some(Box::new(move |ui| {
             let mut app = idling.borrow_mut();
-            let first = !idled.replace(true);
-            if first {
-                app.opened(ui);
-                if let Some(link) = address.first() {
-                    app.link(&link, ui);
-                }
-            }
+            let first = idled.open(&mut *app, ui);
             if app.idle(ui) || first {
                 app.show(ui);
             }
@@ -309,7 +331,7 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
         preferences: Some(Box::new(move |now| preferred.borrow_mut().preferences(now))),
         link: Some(Box::new(move |ui, link| {
             let mut app = linked.borrow_mut();
-            if !opened.replace(true) {
+            if !opening.opened.replace(true) {
                 app.opened(ui);
             }
             app.link(link, ui);
@@ -317,18 +339,13 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
         })),
         started_again: Some(Box::new(move |ui, started| {
             let mut app = again.borrow_mut();
-            if !reopened.replace(true) {
-                app.opened(ui);
-            }
+            reopened.open(&mut *app, ui);
             app.started_again(started, ui);
             app.show(ui);
         })),
         resized: Some(Box::new(move |ui, size| {
             let mut app = fitted.borrow_mut();
-            let first = !sized.replace(true);
-            if first {
-                app.opened(ui);
-            }
+            let first = sized.open(&mut *app, ui);
             let shows = app.resized(size, ui) || first;
             if shows {
                 app.show(ui);
@@ -337,9 +354,7 @@ pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message
         })),
         showing: Some(Box::new(move |ui, showing| {
             let mut app = seeing.borrow_mut();
-            if !shown.replace(true) {
-                app.opened(ui);
-            }
+            shown.open(&mut *app, ui);
             app.showing(showing, ui);
             app.show(ui);
         })),
@@ -363,8 +378,10 @@ mod tests {
     use guipui::geometry::Size;
     use guipui::ui::Ui;
 
-    use super::{App, Handle, parts};
+    use super::{App, Handle, parts, parts_from};
     use crate::link::Link;
+    use crate::started::Started;
+    use crate::{Hooks, Showing};
 
     #[derive(Clone)]
     enum Msg {
@@ -415,6 +432,29 @@ mod tests {
         assert_eq!(ui.visible_texts(), ["7 true"]);
         made.hooks.idle.as_mut().unwrap()(&mut ui);
         assert_eq!(ui.visible_texts(), ["7 true"]);
+    }
+
+    #[test]
+    fn it_opens_at_the_link_it_started_with_whatever_is_heard_first() {
+        let size = Size::new(100.0, 100.0);
+        type Hears = fn(&mut Hooks<Msg>, &mut Ui<Msg>);
+        let first: [Hears; 4] = [
+            |hooks, ui| hooks.idle.as_mut().unwrap()(ui),
+            |hooks, ui| assert!(hooks.resized.as_mut().unwrap()(ui, Size::new(100.0, 100.0))),
+            |hooks, ui| hooks.showing.as_mut().unwrap()(ui, Showing::AT_FIRST),
+            |hooks, ui| hooks.started_again.as_mut().unwrap()(ui, &Started::default()),
+        ];
+        for hears in first {
+            let (_handle, sent) = Handle::apart();
+            let app = Rc::new(RefCell::new(Counter { count: 1, watched: false }));
+            let mut made = parts_from(app, sent, || Some(Link::new("count/7")));
+            let mut ui = Ui::new(size, made.root);
+            hears(&mut made.hooks, &mut ui);
+            assert_eq!(ui.visible_texts(), ["7 true"]);
+            (made.on_message)(&mut ui, Msg::Add(1));
+            made.hooks.idle.as_mut().unwrap()(&mut ui);
+            assert_eq!(ui.visible_texts(), ["8 true"], "it's only followed once");
+        }
     }
 
     #[test]
