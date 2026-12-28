@@ -104,8 +104,8 @@ Mcp::new("drawing")
     .on_change(Msg::Clients)
 ```
 
-- **`.approve(..)`** hears of everything that would change something before it's done, with `proposal.what` in words. It isn't
-  asked about reading, pictures, scrolling and commands that say they read. `Verdict::Ask` raises a message: show a
+- **`.approve(..)`** hears of everything that would change something before it's done, with `proposal.what` in words and, for a
+  command, its name and arguments in `proposal.command`, so a dialog can say it in words of its own. It isn't asked about reading, pictures, scrolling and commands that say they read. `Verdict::Ask` raises a message: show a
   dialog, then call `allow()` or `refuse()` and close the dialog in the same update. No answer in two minutes is a no, or in as long as `answer_within(..)` says.
   While it's open no client can press anything, so none can answer for the person.
 - **A yes** is to one thing. When several keys are asked for at once it covers the first, and the rest are refused if what

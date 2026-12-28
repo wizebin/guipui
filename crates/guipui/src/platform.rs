@@ -48,6 +48,11 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
+    /// Copies files, to be pasted in a file manager. False where that can't be done, as in a browser.
+    fn write_files(&mut self, _files: &[PathBuf]) -> bool {
+        false
+    }
+
     fn read_kind(&mut self, _kind: &str) -> Option<Vec<u8>> {
         None
     }
@@ -79,11 +84,6 @@ impl MemoryClipboard {
     pub fn contents(&self) -> Option<String> {
         self.held().text.clone()
     }
-
-    pub fn write_files(&self, files: Vec<PathBuf>) {
-        let names: Vec<String> = files.iter().map(|path| path.display().to_string()).collect();
-        *self.held() = Held { text: Some(names.join("\n")), files, kinds: HashMap::new() };
-    }
 }
 
 impl Platform for MemoryClipboard {
@@ -97,6 +97,12 @@ impl Platform for MemoryClipboard {
 
     fn read_files(&mut self) -> Vec<PathBuf> {
         self.held().files.clone()
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) -> bool {
+        let names: Vec<String> = files.iter().map(|path| path.display().to_string()).collect();
+        *self.held() = Held { text: Some(names.join("\n")), files: files.to_vec(), kinds: HashMap::new() };
+        true
     }
 
     fn read_kind(&mut self, kind: &str) -> Option<Vec<u8>> {

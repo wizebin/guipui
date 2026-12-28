@@ -5,6 +5,7 @@ use guipui::event::{Direction, PointerEvent, PointerPhase};
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Justify, Length};
+use guipui::text::words::IntoText;
 
 use crate::icons::check;
 use crate::theme::Theme;
@@ -19,7 +20,7 @@ pub enum Tone {
 
 const NUDGE: f32 = 0.05;
 
-pub fn button<M>(theme: &Theme, label: impl Into<String>, tone: Tone) -> Element<M> {
+pub fn button<M, Words>(theme: &Theme, label: impl IntoText<Words>, tone: Tone) -> Element<M> {
     let theme = *theme;
     let (face, ink, edge) = match tone {
         Tone::Plain => (theme.surface, theme.text, theme.line),
@@ -42,6 +43,7 @@ pub fn button<M>(theme: &Theme, label: impl Into<String>, tone: Tone) -> Element
         .cursor(Cursor::Pointer)
         .focusable(true)
         .role(Role::Button)
+        .shrink(0)
         .child(text(label).font_size(theme.text_size).color(ink))
 }
 
@@ -68,7 +70,7 @@ pub fn icon_button<M>(theme: &Theme, name: &str, icon: Element<M>) -> Element<M>
 }
 
 /// Smaller, fainter words, as go under or beside something.
-pub fn caption<M>(theme: &Theme, words: impl Into<String>) -> Element<M> {
+pub fn caption<M, Words>(theme: &Theme, words: impl IntoText<Words>) -> Element<M> {
     text(words).font_size(theme.text_size - 1.0).color(theme.muted)
 }
 
@@ -94,7 +96,7 @@ pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
         .transition(theme.ease)
 }
 
-pub fn checkbox<M>(theme: &Theme, checked: bool, label: impl Into<String>) -> Element<M> {
+pub fn checkbox<M, Words>(theme: &Theme, checked: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let (fill, edge) = if checked { (theme.accent, theme.accent) } else { (theme.background, theme.line) };
     let tick = column()
@@ -107,7 +109,7 @@ pub fn checkbox<M>(theme: &Theme, checked: bool, label: impl Into<String>) -> El
     labelled(&theme, tick, label).role(Role::Checkbox).checked(checked)
 }
 
-pub fn switch<M>(theme: &Theme, on: bool, label: impl Into<String>) -> Element<M> {
+pub fn switch<M, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let track = row()
         .size(36, 20)
@@ -120,7 +122,7 @@ pub fn switch<M>(theme: &Theme, on: bool, label: impl Into<String>) -> Element<M
     labelled(&theme, track, label).role(Role::Switch).checked(on)
 }
 
-fn labelled<M>(theme: &Theme, control: Element<M>, label: impl Into<String>) -> Element<M> {
+fn labelled<M, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let clear = Border { width: 2.0, colors: Sides::all(theme.focus.with_alpha(0.0)) };
     row()
@@ -201,6 +203,7 @@ pub fn tabs<M: 'static, Marker>(
             .key(format!("tab-{place}"))
             .pad_xy(12, 0)
             .height(theme.control)
+            .shrink(0)
             .align(Align::Center)
             .paint(Paint { border: Some(edge), ..Paint::default() })
             .focused(|paint| Paint { background: Some(theme.raised), ..paint })

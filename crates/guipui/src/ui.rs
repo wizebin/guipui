@@ -375,6 +375,11 @@ impl<M: Clone> Ui<M> {
         self
     }
 
+    /// What it measures text with, for working out sizes before anything is shown.
+    pub fn measure(&self) -> &dyn TextMeasure {
+        &*self.measure
+    }
+
     pub fn set_hinting(&self, hinting: bool) {
         self.measure.set_hinting(hinting);
     }

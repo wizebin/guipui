@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+use guipui::command::Value;
+
 type Told = Box<dyn Fn() + Send + Sync>;
 
 struct Decision {
@@ -26,6 +28,13 @@ impl Drop for Asked {
     }
 }
 
+/// The command that a client wants to run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskedCommand {
+    pub name: Arc<str>,
+    pub arguments: Value,
+}
+
 /// Something a client wants to do. It can travel in a message to a dialog that asks a person.
 ///
 /// If every copy is dropped with no answer given, the answer is no.
@@ -34,14 +43,22 @@ pub struct Proposal {
     pub client: String,
     pub what: String,
     pub risky: bool,
+    /// None when it's a press, typing or the like.
+    pub command: Option<AskedCommand>,
     asked: Arc<Asked>,
 }
 
 impl Proposal {
-    pub(crate) fn new(client: String, what: String, risky: bool, told: Told) -> (Proposal, Answer) {
+    pub(crate) fn new(
+        client: String,
+        what: String,
+        risky: bool,
+        command: Option<AskedCommand>,
+        told: Told,
+    ) -> (Proposal, Answer) {
         let decision = Arc::new(Decision { answer: Mutex::new(None), told });
         let answer = Answer(decision.clone());
-        (Proposal { client, what, risky, asked: Arc::new(Asked(decision)) }, answer)
+        (Proposal { client, what, risky, command, asked: Arc::new(Asked(decision)) }, answer)
     }
 
     pub fn is_waiting(&self) -> bool {

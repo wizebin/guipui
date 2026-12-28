@@ -300,6 +300,8 @@ pub enum Request {
     Drag,
     /// Opens a web page in the browser, or begins a letter with `mailto:`. In a browser it leaves for it.
     Visit(String),
+    /// Opens the file manager with this file picked out. Nothing happens in a browser.
+    ShowFile(PathBuf),
     Menus(Vec<Menu>),
     #[cfg(feature = "tray")]
     Tray(Option<Tray>),

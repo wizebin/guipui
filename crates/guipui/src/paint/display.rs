@@ -1,11 +1,11 @@
 use crate::element::{MotionInput, Shading, TextContent};
-use crate::geometry::{Axis, Point, Rect};
+use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::id::NodeId;
 use crate::paint::image::ImageSource;
 use crate::paint::layers::{extent, reaches_corner};
 use crate::paint::projection::Projection;
 use crate::paint::shader::Effect;
-use crate::paint::{Blend, Border, Color, Corners, Gradient, Paint, Pose};
+use crate::paint::{Blend, Border, Color, Corners, Gradient, Paint, Pose, Sides};
 use crate::text::rich::Spans;
 use crate::ui::layout::{Content, EVERYWHERE, Layout, Node, ScrollInfo};
 
@@ -277,6 +277,7 @@ struct Outside {
 #[derive(Clone, Copy)]
 struct Open {
     index: usize,
+    outline: Option<(Rect, Corners, Border)>,
     transformed: Option<Outside>,
     faded: Option<(usize, Outside)>,
     affected: Option<Outside>,
@@ -352,6 +353,11 @@ impl Painter {
     fn close<M>(&mut self, node: &Node<M>, open: Open, interaction: &Interaction) {
         if let Some(rounded) = open.rounded {
             self.close_layer(rounded);
+        }
+        if let Some((rect, radius, border)) = open.outline {
+            self.clip_to(node.own_clip());
+            let fill = Color::TRANSPARENT;
+            self.commands.push(DrawCommand::Rect { rect, fill, radius, border: Some(border) });
         }
         if let Some(style) = interaction.scrollbars.filter(|_| !node.bare) {
             for info in node.tracks() {
@@ -562,7 +568,20 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
             let layered = Layered { area: Rect::ZERO, shape, opacity: 1.0, blend: Blend::Normal };
             painter.open_layer(clip.intersect(&cut), layered)
         });
-        open.push(Open { index, transformed, faded, affected, rounded });
+        let outline = paint.outline.filter(|_| !within && !private).map(|outline| {
+            let reach = outline.gap + outline.width;
+            let rounding = paint.rounding();
+            let around = |corner: f32| if corner > 0.0 { (corner + reach).max(0.0) } else { 0.0 };
+            let corners = Corners {
+                top_left: around(rounding.top_left),
+                top_right: around(rounding.top_right),
+                bottom_right: around(rounding.bottom_right),
+                bottom_left: around(rounding.bottom_left),
+            };
+            let border = Border { width: outline.width, colors: Sides::all(outline.color) };
+            (node.rect.inset(Insets::all(-reach)), corners, border)
+        });
+        open.push(Open { index, outline, transformed, faded, affected, rounded });
     }
     while let Some(last) = open.pop() {
         painter.close(&layout.nodes[last.index], last, interaction);

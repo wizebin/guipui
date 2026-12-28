@@ -169,6 +169,15 @@ impl Gradient {
     }
 }
 
+/// A line around something, drawn over what's in it and what's beside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outline {
+    pub width: f32,
+    /// From the edges out to the line.
+    pub gap: f32,
+    pub color: Color,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paint {
     pub background: Option<Color>,
@@ -181,6 +190,7 @@ pub struct Paint {
     pub selection: Option<Color>,
     pub shadow: Option<Shadow>,
     pub box_shadow: Option<Shadow>,
+    pub outline: Option<Outline>,
     /// How solid it is with everything in it, taken as one thing.
     pub opacity: f32,
     pub blend: Blend,
@@ -221,6 +231,7 @@ impl Default for Paint {
             selection: None,
             shadow: None,
             box_shadow: None,
+            outline: None,
             opacity: 1.0,
             blend: Blend::Normal,
             backdrop_blur: 0.0,
@@ -275,6 +286,12 @@ impl Paint {
         Paint { box_shadow: Some(shadow), ..self }
     }
 
+    /// See `Element::outline`.
+    pub fn outline(self, width: impl Number, color: Color) -> Paint {
+        let gap = self.outline.map_or(0.0, |outline| outline.gap);
+        Paint { outline: Some(Outline { width: width.to_f32(), gap, color }), ..self }
+    }
+
     pub fn selection(self, color: Color) -> Paint {
         Paint { selection: Some(color), ..self }
     }
@@ -322,6 +339,16 @@ impl Paint {
             selection: other.selection,
             shadow: between(self.shadow, other.shadow, clear, |from, to| from.toward(to, amount)),
             box_shadow: between(self.box_shadow, other.box_shadow, clear, |from, to| from.toward(to, amount)),
+            outline: between(
+                self.outline,
+                other.outline,
+                |outline| Outline { color: fade(outline.color), ..outline },
+                |from, to| Outline {
+                    width: blend(from.width, to.width, amount),
+                    gap: blend(from.gap, to.gap, amount),
+                    color: from.color.mix(to.color, amount),
+                },
+            ),
             opacity: blend(self.opacity, other.opacity, amount),
             blend: other.blend,
             backdrop_blur: blend(self.backdrop_blur, other.backdrop_blur, amount),
@@ -375,6 +402,7 @@ impl Look {
             selection: pick(from.selection, to.selection, paint.selection),
             shadow: pick(from.shadow, to.shadow, paint.shadow),
             box_shadow: pick(from.box_shadow, to.box_shadow, paint.box_shadow),
+            outline: pick(from.outline, to.outline, paint.outline),
             opacity: pick(from.opacity, to.opacity, paint.opacity),
             blend: pick(from.blend, to.blend, paint.blend),
             backdrop_blur: pick(from.backdrop_blur, to.backdrop_blur, paint.backdrop_blur),

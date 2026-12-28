@@ -6,6 +6,7 @@ pub mod menu;
 pub mod plugin;
 pub(crate) mod recent;
 pub mod rich;
+pub mod words;
 
 use std::borrow::Cow;
 use std::ops::Range;

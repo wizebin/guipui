@@ -60,6 +60,13 @@ impl Platform for SystemClipboard {
         }
     }
 
+    fn write_files(&mut self, files: &[PathBuf]) -> bool {
+        match lock(&PROVIDED).as_mut() {
+            Some(provided) => provided.write_files(files),
+            None => ask(|clipboard| clipboard.set().file_list(files)).is_some(),
+        }
+    }
+
     fn read_kind(&mut self, kind: &str) -> Option<Vec<u8>> {
         match lock(&PROVIDED).as_mut() {
             Some(provided) => provided.read_kind(kind),

@@ -1,7 +1,19 @@
-#[cfg(target_arch = "wasm32")]
-use crate::web;
+#[cfg(windows)]
+use std::ffi::OsString;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread;
+
+#[cfg(target_os = "linux")]
+use crate::system::portal;
+#[cfg(target_arch = "wasm32")]
+use crate::web;
 
 /// Only for pages and mail, and with nothing in it that a program it's handed to could take for something else.
 fn is_safe(address: &str) -> bool {
@@ -36,11 +48,56 @@ fn open(address: &str) {
         ("xdg-open", &[])
     };
     let mut command = Command::new(program);
-    command.args(first).arg(address).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    match command.spawn() {
-        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(problem) => log::warn!("{address} couldn't be opened: {problem}"),
+    command.args(first).arg(address);
+    begin(command, address);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn begin(mut command: Command, what: &str) {
+    match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        Ok(mut child) => drop(thread::spawn(move || child.wait())),
+        Err(problem) => log::warn!("{what} couldn't be opened: {problem}"),
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn show_file(_path: &Path) {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn show_file(path: &Path) {
+    match std::path::absolute(path) {
+        Ok(path) if path.exists() => pick_out(path),
+        _ => log::warn!("there's no {} to show", path.display()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn pick_out(path: PathBuf) {
+    let mut command = Command::new("/usr/bin/open");
+    command.arg("-R").arg(&path);
+    begin(command, &path.display().to_string());
+}
+
+#[cfg(windows)]
+fn pick_out(path: PathBuf) {
+    let mut asked = OsString::from("/select,\"");
+    asked.push(&path);
+    asked.push("\"");
+    let mut command = Command::new("explorer.exe");
+    // It reads its own quotes, only around the path.
+    command.raw_arg(asked);
+    begin(command, &path.display().to_string());
+}
+
+#[cfg(target_os = "linux")]
+fn pick_out(path: PathBuf) {
+    thread::spawn(move || {
+        if portal::pick_out(&path).is_err() {
+            let mut command = Command::new("xdg-open");
+            command.arg(path.parent().unwrap_or(&path));
+            begin(command, &path.display().to_string());
+        }
+    });
 }
 
 #[cfg(test)]

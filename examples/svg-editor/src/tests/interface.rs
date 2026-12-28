@@ -317,7 +317,7 @@ fn files_and_pictures_copied_elsewhere_are_pasted() {
     let path = folder.0.join("drawing.svg");
     std::fs::write(&path, TWO).expect("it's written");
     let mut bench = Bench::new();
-    bench.clipboard.write_files(vec![path]);
+    bench.clipboard.write_files(&[path]);
     bench.chord('v', COMMAND);
     assert_eq!(bench.app.scene.items.len(), 5, "a file copied in a file manager comes in as dropping it does");
     let mut bench = Bench::new();

@@ -473,3 +473,25 @@ fn a_long_select_scrolls_to_what_is_chosen() {
     assert!(chosen.y >= menu.y && chosen.bottom() <= menu.bottom(), "{chosen:?} in {menu:?}");
     assert!(chosen.height > 25.0);
 }
+
+#[test]
+fn a_button_keeps_its_label_whole_beside_long_words() {
+    let label = "Remove it";
+    let words = text("a rather long piece of text that has to wrap").expand(1);
+    let root = row().width(140).child(words).child(button::<(), _>(&Theme::DARK, label, Tone::Plain).key("remove"));
+    let mut ui = Ui::new(Size::new(140.0, 400.0), root);
+    let alone =
+        Ui::new(Size::new(400.0, 400.0), row().child(button::<(), _>(&Theme::DARK, label, Tone::Plain).key("remove")))
+            .find("remove")
+            .map(|node| node.rect.width);
+    assert_eq!(ui.find("remove").map(|node| node.rect.width), alone);
+}
+
+#[test]
+fn a_dialog_fits_a_window_narrower_than_itself() {
+    for (wide, expected) in [(300.0, 276.0), (900.0, Theme::DARK.dialog_width)] {
+        let mut ui = Ui::new(Size::new(wide, 500.0), dialog::<(), _, _>(&Theme::DARK, "Sure?", text("Really?"), ()));
+        let window = ui.find("dialog").unwrap().rect;
+        assert_eq!((window.width, window.x), (expected, (wide - expected) / 2.0));
+    }
+}

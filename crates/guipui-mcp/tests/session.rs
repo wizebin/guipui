@@ -607,7 +607,12 @@ fn agreeable(root: fn(&[String]) -> Element<Risk>, thinking: Duration) -> (Sessi
                 match message {
                     Risk::Did(what) => doing.lock().unwrap().push(what.to_owned()),
                     Risk::Asked(proposal) => {
-                        asking.lock().unwrap().push(proposal.what.clone());
+                        let command = proposal
+                            .command
+                            .iter()
+                            .map(|command| format!("[{} {:?}]", command.name, command.arguments));
+                        let told = command.fold(proposal.what.clone(), |told, command| told + &command);
+                        asking.lock().unwrap().push(told);
                         thread::spawn(move || {
                             thread::sleep(thinking);
                             proposal.allow();
@@ -692,6 +697,7 @@ fn a_question_shows_everything_that_was_given_however_long_one_part_is() {
     assert_eq!(*done.lock().unwrap(), ["everything"]);
     let asked = asked.lock().unwrap();
     assert!(asked[0].contains(r#""target": "everything""#) && asked[0].contains("600 letters"), "{asked:?}");
+    assert!(asked[0].contains(r#"[wipe Record([("note""#) && asked[0].contains(r#""target", Text("everything")"#));
 }
 
 #[test]

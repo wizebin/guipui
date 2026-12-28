@@ -62,7 +62,7 @@ use crate::tray::system::{self, Shown as ShownTray};
 #[cfg(feature = "tray")]
 use crate::tray::{OnTray, Tray, TrayEvent};
 use crate::viewport::Shown;
-use crate::visit::visit;
+use crate::visit::{show_file, visit};
 #[cfg(target_arch = "wasm32")]
 use crate::web::typing::{Typed, follow, typed};
 use crate::{
@@ -762,6 +762,7 @@ impl<M: Clone> Host<M> {
                 window.drag_window().ok();
             }
             Request::Visit(address) => visit(&address),
+            Request::ShowFile(path) => show_file(&path),
             Request::Menus(_) | Request::Close => {}
             #[cfg(feature = "tray")]
             Request::Tray(_) | Request::PressTray => {}

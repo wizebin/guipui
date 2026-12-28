@@ -1,5 +1,6 @@
 //! Preferences on Linux, which the desktop's settings portal tells over D-Bus. A desktop without one has none.
 
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -11,6 +12,7 @@ use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::Wake;
+use crate::system::wayland::address_of;
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
 /// Long enough for most desktops to answer before anything is drawn in the wrong colours.
@@ -31,6 +33,14 @@ pub fn listen(proxy: EventLoopProxy<Wake>) {
 
 fn wait(answered: &Receiver<()>) {
     answered.recv_timeout(PATIENCE).ok();
+}
+
+/// Asks the desktop's file manager to show a file, picked out in its folder.
+pub fn pick_out(path: &Path) -> zbus::Result<()> {
+    let connection = Connection::session()?;
+    let name = "org.freedesktop.FileManager1";
+    let manager = Proxy::new(&connection, name, "/org/freedesktop/FileManager1", name)?;
+    manager.call::<_, _, ()>("ShowItems", &(vec![address_of(path)], ""))
 }
 
 fn number(value: &Value) -> Option<u32> {

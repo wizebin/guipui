@@ -876,10 +876,12 @@ clipboard.write_kinds(&svg, &[("image/svg+xml", svg.as_bytes())]);
 ```
 
 - Look for files first: the text beside a copied file is only its name.
+- `write_files` copies files, to be pasted in a file manager. `Request::ShowFile(path)` shows one there, picked out in its
+  folder.
 - `write_kinds` gives text along with richer kinds, named by MIME type, so whatever is pasted into can choose.
 - Hold it as a `Box<dyn Platform>`, and tests can use `MemoryClipboard` instead.
 
-All of it works on macOS, Windows and Wayland. X11 has text and files but no other kinds.
+All of it works on macOS, Windows and Wayland. X11 has text and files but no other kinds, and a browser only text.
 
 An element takes files dragged from other applications with `.on_drop`, and `.on_files_over` says when they're over it:
 

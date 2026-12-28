@@ -12,7 +12,7 @@ use guipui::profile;
 use guipui::ui::Ui;
 use serde_json::{Value as Json, json};
 
-use crate::approval::{Answer, Proposal, Verdict};
+use crate::approval::{Answer, AskedCommand, Proposal, Verdict};
 use crate::json::{arguments, base64, from_value, plainly, quoted, schema, spelled, told};
 use crate::outline::{Outline, difference, named, outline, title, unsupported};
 use crate::tools::{
@@ -721,7 +721,13 @@ impl<M: Clone> Server<M> {
         let known = self.links.iter().find(|linked| linked.link.number == link.number);
         let client = known.map(|linked| linked.name.clone()).unwrap_or_default();
         let shared = self.shared.clone();
-        let (proposal, answer) = Proposal::new(client, what, risky, Box::new(move || shared.wake()));
+        let command = match &plan.work {
+            Work::Command { name, given, .. } => {
+                Some(AskedCommand { name: name.as_str().into(), arguments: given.clone() })
+            }
+            Work::Steps(_) => None,
+        };
+        let (proposal, answer) = Proposal::new(client, what, risky, command, Box::new(move || shared.wake()));
         match approve(&proposal) {
             Verdict::Allow => self.start(plan, risky, ui, messages),
             Verdict::Refuse(why) => Err(format!("the application refused: {why}")),

@@ -14,13 +14,16 @@ use crate::group::Group;
 use crate::paint::canvas::{Canvas, Painter};
 use crate::paint::image::{ImageId, ImageSource, Svg};
 use crate::paint::shader::Effect;
-use crate::paint::{Blend, Border, Color, Corners, Gradient, Look, Paint, Pose, Shadow, Sides, StatePaint, Transform};
+use crate::paint::{
+    Blend, Border, Color, Corners, Gradient, Look, Outline, Paint, Pose, Shadow, Sides, StatePaint, Transform,
+};
 use crate::platform::Cursor;
 use crate::style::{Align, Float, Justify, Length, Number, Style, TextAlign};
 use crate::text::commands::SeenKey;
 use crate::text::line::TextLine;
 use crate::text::plugin::{Edits, Plugin};
 use crate::text::rich::{HOLE, RichText, Selected, Spans, TextSpan, TextStyle};
+use crate::text::words::IntoText;
 use crate::tracks::Tracks;
 use crate::ui::layout::Place;
 
@@ -536,8 +539,8 @@ pub fn grid<M>(
 }
 
 /// Words that wrap to the room they have. `.truncate()` keeps them to a line. `rich` is for several styles.
-pub fn text<M>(text: impl Into<String>) -> Element<M> {
-    Element::from_kind(Kind::Text(TextContent::new(text.into())))
+pub fn text<M, Words>(text: impl IntoText<Words>) -> Element<M> {
+    Element::from_kind(Kind::Text(TextContent::new(text.into_text())))
 }
 
 /// Text whose parts look different from each other.
@@ -1669,6 +1672,19 @@ impl<M> Element<M> {
 
     pub fn border(mut self, width: impl Number, color: Color) -> Self {
         self.paint.border = Some(Border { width: width.to_f32(), colors: Sides::all(color) });
+        self
+    }
+
+    /// A line around the outside that takes no room and is drawn over what's inside, unlike a border.
+    pub fn outline(mut self, width: impl Number, color: Color) -> Self {
+        self.paint = self.paint.outline(width, color);
+        self
+    }
+
+    /// How far off its edges the outline is. Less than nothing is inside them.
+    pub fn outline_gap(mut self, gap: impl Number) -> Self {
+        let outline = self.paint.outline.unwrap_or(Outline { width: 0.0, gap: 0.0, color: Color::TRANSPARENT });
+        self.paint.outline = Some(Outline { gap: gap.to_f32(), ..outline });
         self
     }
 

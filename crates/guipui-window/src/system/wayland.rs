@@ -36,6 +36,7 @@ use smithay_client_toolkit::reexports::client::{Connection, Dispatch, EventQueue
 use crate::system::carry::{Carried, takes};
 
 const FILES: &str = "text/uri-list";
+const COPIED: &str = "x-special/gnome-copied-files";
 const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 /// How long an application that has stopped answering can hold a paste up.
 const PATIENCE: Timespec = Timespec { tv_sec: 1, tv_nsec: 0 };
@@ -101,6 +102,21 @@ fn paths(list: &[u8]) -> Vec<PathBuf> {
     let files = list.lines().filter_map(|line| line.trim_end().strip_prefix("file://"));
     let after_computer = files.filter_map(|rest| rest.find('/').map(|start| &rest[start..]));
     after_computer.map(|path| PathBuf::from(OsString::from_vec(decoded(path)))).collect()
+}
+
+pub fn address_of(file: &Path) -> String {
+    let mut address = "file://".to_owned();
+    for byte in file.as_os_str().as_bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' | b'~' => address.push(*byte as char),
+            other => address.push_str(&format!("%{other:02X}")),
+        }
+    }
+    address
+}
+
+fn uri_list(files: &[PathBuf]) -> String {
+    files.iter().map(|file| format!("{}\r\n", address_of(file))).collect()
 }
 
 fn read_all(pipe: ReadPipe) -> Option<Vec<u8>> {
@@ -377,6 +393,15 @@ impl Platform for Clipboard {
         self.read(&[FILES]).map(|list| paths(&list)).unwrap_or_default()
     }
 
+    fn write_files(&mut self, files: &[PathBuf]) -> bool {
+        let list = uri_list(files);
+        let names: Vec<String> = files.iter().map(|path| path.display().to_string()).collect();
+        // GNOME's file manager takes no other.
+        let known = format!("copy\n{}", list.trim_end().replace("\r\n", "\n"));
+        self.write_kinds(&names.join("\n"), &[(FILES, list.as_bytes()), (COPIED, known.as_bytes())]);
+        true
+    }
+
     fn read_kind(&mut self, kind: &str) -> Option<Vec<u8>> {
         self.read(&[kind])
     }
@@ -474,6 +499,8 @@ mod tests {
         let list =
             "# copied\r\nfile:///home/me/a%20b.svg\r\nfile://computer/tmp/caf%C3%A9.svg\r\nhttps://example.com/c\r\n";
         assert_eq!(paths(list.as_bytes()), [PathBuf::from("/home/me/a b.svg"), PathBuf::from("/tmp/café.svg")]);
+        let odd = [PathBuf::from("/home/me/a b%20#\u{e9}.svg"), PathBuf::from("/tmp/plain")];
+        assert_eq!(paths(uri_list(&odd).as_bytes()), odd);
         assert_eq!(paths(b"copy\nfile:///tmp/100%.svg"), [PathBuf::from("/tmp/100%.svg")]);
         assert!(paths(b"").is_empty());
     }

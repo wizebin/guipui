@@ -156,7 +156,7 @@ fn a_dialog_taller_than_the_window_scrolls() {
     assert_eq!(small.center(), Point::new(400.0, 200.0));
     assert_eq!(ui.click(Point::new(10.0, 10.0)).messages, [99], "pressing beside it closes it");
     ui.set_root(page(20));
-    assert_eq!(ui.rect("dialog").y, 0.0);
+    assert_eq!(ui.rect("dialog").y, 12.0);
     ui.focus_key("b19");
     let last = ui.rect("b19");
     assert!(last.y > 0.0 && last.y + last.height <= 400.0, "{last:?}");
