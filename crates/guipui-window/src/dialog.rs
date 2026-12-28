@@ -16,6 +16,8 @@ use web_sys::{Blob, Event, HtmlAnchorElement, HtmlInputElement, Url};
 use crate::Waker;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{document, hear, read_files};
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+use crate::{Asked, Wakes};
 
 /// Ask from the main thread, and in a browser as something is pressed, or it may refuse. The answer comes later, on
 /// another thread, so send it to wherever `Hooks::incoming` looks. The window is woken after.
@@ -76,56 +78,82 @@ impl Dialog {
         self.kinds.iter().fold(dialog, |dialog, (name, ends)| dialog.add_filter(name, ends))
     }
 
-    fn pick(self, waker: &Waker, many: bool, done: impl FnOnce(Vec<File>) + Send + 'static) {
-        let files = |handles: Vec<FileHandle>| handles.iter().map(|handle| File::at(handle.path())).collect();
-        let (dialog, waker) = (self.made(), waker.clone());
-        // macOS makes it on this thread, and it's waited for on another so that the window stays alive.
-        if many {
-            let answer = dialog.pick_files();
-            std::thread::spawn(move || {
-                done(files(pollster::block_on(answer).unwrap_or_default()));
-                waker.wake();
-            });
-        } else {
-            let answer = dialog.pick_file();
-            std::thread::spawn(move || {
-                done(files(pollster::block_on(answer).into_iter().collect()));
-                waker.wake();
-            });
+    /// macOS makes it on this thread, and it's waited for on another so that the window stays alive.
+    fn ask(self, waker: &Waker, wants: Wants, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
+        #[cfg(feature = "testing")]
+        if let Wakes::Bench(asked) = &waker.0 {
+            let Dialog { title, name, .. } = self;
+            asked.send(Asked::Dialog(DialogAsked { wants, title, name, done: Box::new(done) })).ok();
+            return;
+        }
+        let dialog = self.made();
+        match wants {
+            Wants::File => answer(waker, one(dialog.pick_file()), done),
+            Wants::Folder => answer(waker, one(dialog.pick_folder()), done),
+            Wants::Place => answer(waker, one(dialog.save_file()), done),
+            Wants::Files => answer(waker, dialog.pick_files(), done),
         }
     }
 
-    fn place(
-        waker: &Waker,
-        answer: impl Future<Output = Option<FileHandle>> + Send + 'static,
-        done: impl FnOnce(Option<PathBuf>) + Send + 'static,
-    ) {
-        let waker = waker.clone();
-        std::thread::spawn(move || {
-            done(pollster::block_on(answer).map(|handle| handle.path().to_owned()));
-            waker.wake();
-        });
+    fn pick(self, waker: &Waker, many: bool, done: impl FnOnce(Vec<File>) + Send + 'static) {
+        let wants = if many { Wants::Files } else { Wants::File };
+        self.ask(waker, wants, |paths| done(paths.iter().map(File::at).collect()));
     }
 
     /// Not in a browser, which shows no folders.
     pub fn open_folder(self, waker: &Waker, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
-        Dialog::place(waker, self.made().pick_folder(), done);
+        self.ask(waker, Wants::Folder, |paths| done(paths.into_iter().next()));
     }
 
     /// Asks where to save and writes nothing, for what's written later or by something else. Not in a browser.
     pub fn save_place(self, waker: &Waker, done: impl FnOnce(Option<PathBuf>) + Send + 'static) {
-        Dialog::place(waker, self.made().save_file(), done);
+        self.ask(waker, Wants::Place, |paths| done(paths.into_iter().next()));
     }
 
     pub fn save(self, waker: &Waker, contents: Vec<u8>, done: impl FnOnce(io::Result<Option<File>>) + Send + 'static) {
-        let (answer, waker) = (self.made().save_file(), waker.clone());
-        std::thread::spawn(move || {
-            let written = pollster::block_on(answer)
-                .map(|handle| std::fs::write(handle.path(), &contents).map(|()| File::at(handle.path())));
-            done(written.transpose());
-            waker.wake();
+        self.ask(waker, Wants::Place, move |paths| {
+            let place = paths.into_iter().next();
+            done(place.map(|place| std::fs::write(&place, &contents).map(|()| File::at(&place))).transpose());
         });
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn answer<Chosen: IntoIterator<Item = FileHandle>>(
+    waker: &Waker,
+    asked: impl Future<Output = Option<Chosen>> + Send + 'static,
+    done: impl FnOnce(Vec<PathBuf>) + Send + 'static,
+) {
+    let waker = waker.clone();
+    std::thread::spawn(move || {
+        let chosen = pollster::block_on(asked).into_iter().flatten();
+        done(chosen.map(|handle| handle.path().to_owned()).collect());
+        waker.wake();
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn one(asked: impl Future<Output = Option<FileHandle>>) -> Option<Vec<FileHandle>> {
+    asked.await.map(|handle| vec![handle])
+}
+
+/// What a dialog is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wants {
+    File,
+    Files,
+    Folder,
+    /// Where to save something.
+    Place,
+}
+
+/// A dialog that was opened in a test, where none is shown. `Bench::choose` answers it.
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+pub struct DialogAsked {
+    pub wants: Wants,
+    pub title: Option<String>,
+    pub name: Option<String>,
+    pub(crate) done: Box<dyn FnOnce(Vec<PathBuf>) + Send>,
 }
 
 #[cfg(target_arch = "wasm32")]

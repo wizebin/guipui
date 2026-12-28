@@ -242,3 +242,12 @@ fn what_is_selected_outside_a_field_is_the_selection() {
     assert_eq!(ui.selection(), ui.marked_text());
     assert_eq!(ui.selections().first().cloned(), ui.marked_text());
 }
+
+#[test]
+fn what_is_placed_in_a_stack_is_no_larger_than_what_is_in_it() {
+    let tip = || column().key("tip").absolute().margin(20).child(column().size(24, 10));
+    for around in [stack().fill().pad(5), column().fill().pad(5), row().fill().pad(5)] {
+        let mut ui: Ui<()> = shown(around.child(tip()));
+        assert_eq!(ui.rect("tip"), Rect::new(20.0, 20.0, 24.0, 10.0));
+    }
+}

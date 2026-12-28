@@ -2,6 +2,10 @@
 //! asks of its window all happen as they would.
 
 use std::cell::{Ref, RefCell, RefMut};
+#[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+use std::collections::VecDeque;
+#[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -13,12 +17,16 @@ use guipui::geometry::Size;
 use guipui::ui::Ui;
 
 use crate::app::{App, Handle, parts};
+#[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+use crate::dialog::DialogAsked;
 use crate::link::Link;
 use crate::started::Started;
-use crate::{Closing, Parts, Request, Waker, Wakes, Window};
+use crate::{Asked, Closing, Parts, Request, Waker, Wakes, Window};
 
 const FRAME: f32 = 1.0 / 60.0;
 const PATIENCE: Duration = Duration::from_secs(10);
+/// How many times what an interface says of itself may change it before it's taken to go on for ever.
+const MOST_ROUNDS: usize = 100;
 
 /// ```
 /// use guipui::element::{Element, row, text};
@@ -54,7 +62,10 @@ pub struct Bench<Own: App> {
     pub window: Window,
     app: Rc<RefCell<Own>>,
     parts: Parts<Own::Message>,
-    asked: Receiver<Request>,
+    asked: Receiver<Asked>,
+    requests: Vec<Request>,
+    #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+    dialogs: VecDeque<DialogAsked>,
 }
 
 impl<Own: App> Bench<Own> {
@@ -66,7 +77,16 @@ impl<Own: App> Bench<Own> {
         let app = Rc::new(RefCell::new(make(handle, &mut window)));
         let parts = parts(app.clone(), sent);
         let ui = Ui::new(size, parts.root.clone());
-        let mut bench = Bench { ui, window, app, parts, asked };
+        let mut bench = Bench {
+            ui,
+            window,
+            app,
+            parts,
+            asked,
+            requests: Vec::new(),
+            #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+            dialogs: VecDeque::new(),
+        };
         bench.settle();
         bench
     }
@@ -95,12 +115,13 @@ impl<Own: App> Bench<Own> {
 
     /// Lets it do what it does whenever anything has happened, and hear what it was sent, until there's no more.
     pub fn settle(&mut self) {
-        loop {
+        for _ in 0..MOST_ROUNDS {
             if let Some(idle) = &mut self.parts.hooks.idle {
                 idle(&mut self.ui);
             }
             let arrived = self.parts.hooks.incoming.as_mut().map(|incoming| incoming(&mut self.ui));
-            let arrived = arrived.unwrap_or_default();
+            let mut arrived = arrived.unwrap_or_default();
+            arrived.extend(self.ui.arrivals());
             if arrived.is_empty() {
                 return;
             }
@@ -135,7 +156,36 @@ impl<Own: App> Bench<Own> {
 
     /// What it has asked of its window since last asked, such as another title or to close.
     pub fn requests(&mut self) -> Vec<Request> {
-        self.asked.try_iter().collect()
+        self.sort_asked();
+        std::mem::take(&mut self.requests)
+    }
+
+    fn sort_asked(&mut self) {
+        for asked in self.asked.try_iter() {
+            match asked {
+                Asked::Window(request) => self.requests.push(request),
+                #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+                Asked::Dialog(dialog) => self.dialogs.push_back(dialog),
+            }
+        }
+    }
+
+    /// The system's dialog that's open, if there is one. None is shown in a test.
+    #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+    pub fn dialog(&mut self) -> Option<&DialogAsked> {
+        self.sort_asked();
+        self.dialogs.front()
+    }
+
+    /// Answers the dialog that's open with these, or with nothing as when it's cancelled. One for saving does write to
+    /// the place it's given. Panics if none is open.
+    #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+    #[track_caller]
+    pub fn choose<Place: Into<PathBuf>>(&mut self, places: impl IntoIterator<Item = Place>) {
+        self.sort_asked();
+        let dialog = self.dialogs.pop_front().expect("no dialog is open");
+        (dialog.done)(places.into_iter().map(Into::into).collect());
+        self.settle();
     }
 
     /// As when the user closes the window. Returns whether it closed.
@@ -177,11 +227,15 @@ mod tests {
     use std::time::Duration;
 
     use guipui::element::{Element, column, text};
+    #[cfg(feature = "dialogs")]
+    use guipui::file::File;
     use guipui::geometry::Size;
     use guipui::ui::Ui;
 
     use super::Bench;
     use crate::app::{App, Handle};
+    #[cfg(feature = "dialogs")]
+    use crate::dialog::{Dialog, Wants};
     use crate::link::Link;
     use crate::started::Started;
     use crate::{Closing, Request, Window};
@@ -258,5 +312,70 @@ mod tests {
         assert_eq!(bench.ui.visible_texts(), ["opened asked saved page there"]);
         assert!(bench.close(Closing::Quit));
         assert_eq!(bench.app().did.last().map(String::as_str), Some("closed"));
+    }
+
+    /// Keeps how wide its page is, and what was chosen.
+    struct Files {
+        handle: Handle<Told>,
+        wide: Vec<f32>,
+        chosen: Option<String>,
+    }
+
+    #[derive(Clone)]
+    enum Told {
+        Wide(f32),
+        Open,
+        Chosen(Option<String>),
+    }
+
+    impl App for Files {
+        type Message = Told;
+
+        fn view(&self) -> Element<Told> {
+            column()
+                .fill()
+                .on_layout(|rect| Told::Wide(rect.width))
+                .child(text("Open").key("open").on_press(Told::Open))
+        }
+
+        fn update(&mut self, message: Told, _ui: &mut Ui<Told>) {
+            match message {
+                Told::Wide(wide) => self.wide.push(wide),
+                Told::Chosen(chosen) => self.chosen = chosen,
+                Told::Open => {
+                    let handle = self.handle.clone();
+                    #[cfg(feature = "dialogs")]
+                    if let Some(waker) = self.handle.waker() {
+                        let done = move |file: Option<File>| {
+                            handle.send(Told::Chosen(file.map(|file| file.name().to_owned())))
+                        };
+                        Dialog::new().title("Which one?").open(waker, done);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn it_has_heard_of_its_first_layout() {
+        let bench = Bench::new(Size::new(400.0, 200.0), |handle, _| Files { handle, wide: Vec::new(), chosen: None });
+        assert_eq!(bench.app().wide, [400.0]);
+    }
+
+    #[cfg(feature = "dialogs")]
+    #[test]
+    fn a_dialog_is_answered_by_the_test() {
+        let mut bench =
+            Bench::new(Size::new(400.0, 200.0), |handle, _| Files { handle, wide: Vec::new(), chosen: None });
+        assert!(bench.dialog().is_none());
+        bench.act(|ui| ui.click_key("open"));
+        let asked = bench.dialog().unwrap();
+        assert_eq!((asked.wants, asked.title.as_deref()), (Wants::File, Some("Which one?")));
+        bench.choose(["/somewhere/notes.txt"]);
+        assert_eq!(bench.app().chosen.as_deref(), Some("notes.txt"));
+        bench.act(|ui| ui.click_key("open"));
+        bench.choose::<PathBuf>([]);
+        assert_eq!(bench.app().chosen, None);
+        assert!(bench.dialog().is_none());
     }
 }

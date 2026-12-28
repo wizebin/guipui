@@ -46,7 +46,7 @@ impl Theme {
     pub const LIGHT: Theme = Theme {
         background: Color::hex(0xf4_f5f7),
         surface: Color::WHITE,
-        raised: Color::WHITE,
+        raised: Color::hex(0xfa_fbfd),
         line: Color::hex(0xd5_d9e2),
         text: Color::hex(0x1a_2030),
         muted: Color::hex(0x67_7087),

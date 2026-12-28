@@ -799,6 +799,14 @@ impl<M: Clone> Ui<M> {
         }
     }
 
+    /// What `on_layout`, `on_hover` and the like have to say of an interface that has just been set. `handle` and `tick`
+    /// say it too, so only a host that does neither, such as a test, has to ask.
+    pub fn arrivals(&mut self) -> Vec<M> {
+        let mut messages = Vec::new();
+        self.report(&mut messages);
+        messages
+    }
+
     /// Moves time on, and returns the messages of whatever was waiting for it.
     pub fn tick(&mut self, seconds: f32) -> Vec<M> {
         if !seconds.is_finite() || seconds <= 0.0 {

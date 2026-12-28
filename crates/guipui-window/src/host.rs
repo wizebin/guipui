@@ -1099,6 +1099,8 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             self.ticked = self.ticked.min(now + every.max(SOONEST));
             waits.push(self.ticked.duration_since(now));
         }
+        let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
+        waits.extend(panes.filter_map(|pane| pane.draws_in(now)).filter(|wait| !wait.is_zero()));
         let next = waits.into_iter().min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, |wait| ControlFlow::WaitUntil(now + wait)));
         self.arrange(event_loop);
@@ -1107,12 +1109,13 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         }
         for pane in std::iter::once(&mut self.main).chain(&mut self.windows.panes) {
             let due = pane.due_in(now).is_some_and(|due| due.is_zero());
+            let draws = pane.draws_in(now).is_some_and(|wait| wait.is_zero());
             let Some(open) = &pane.open else { continue };
             // Windows can resize a window without asking for a redraw, as when its display changes.
             let size = open.window.inner_size();
             let shown = size.width > 0 && size.height > 0;
             let resized = shown && pane.inner != (size.width, size.height);
-            if resized || due || (shown && pane.ui.needs_frame()) {
+            if resized || due || draws {
                 open.window.request_redraw();
                 pane.asked_at.get_or_insert(now);
             }

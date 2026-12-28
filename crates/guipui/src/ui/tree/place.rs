@@ -69,10 +69,11 @@ impl<M: Clone> Tree<M> {
             Kind::Stack => {
                 for child in self.at(index).children.clone() {
                     let below = self.at(child);
-                    if !matches!(below.kind, Kind::Hole) && below.style.float.is_none() {
+                    if !matches!(below.kind, Kind::Hole) && below.style.float.is_none() && !below.style.absolute {
                         self.place_overlaid(child, area.inner, style.align, pass);
                     }
                 }
+                self.place_absolute(index, area, pass);
             }
             Kind::List { rows: Rows::Fitted, .. } => self.place_uneven(index, area, pass),
             Kind::List { .. } => self.place_list(index, area, pass),

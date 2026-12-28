@@ -47,6 +47,10 @@ use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
 use crate::{Request, Wake, Window};
 
 const SHOT_FRAME: u32 = 30;
+/// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
+const USUAL_PACE: Duration = Duration::from_micros(16_667);
+/// It looks how often the display shows a frame once in so many, as the window may be on another by then.
+const LOOKS_AT_RATE: u32 = 64;
 const WINDOW_NODE: u64 = 1;
 
 pub struct Open {
@@ -87,6 +91,9 @@ pub struct Pane<M: Clone> {
     pub last_frame: Instant,
     /// When a frame was asked for that hasn't come.
     pub asked_at: Option<Instant>,
+    /// Something that isn't in the interface wants another frame.
+    again: bool,
+    pace: Duration,
     /// Frames in a row the GPU gave nothing to draw into.
     pub misses: u32,
     sought: HashSet<Arc<str>>,
@@ -152,6 +159,8 @@ impl<M: Clone> Pane<M> {
             modifiers: Modifiers::NONE,
             last_frame: Instant::now(),
             asked_at: None,
+            again: false,
+            pace: USUAL_PACE,
             refused: false,
             misses: 0,
             sought: HashSet::new(),
@@ -328,6 +337,20 @@ impl<M: Clone> Pane<M> {
         }
     }
 
+    /// How long until it can draw what has changed. None if nothing has. A screen drawn to by the GPU makes it wait by
+    /// itself, and one that isn't would be drawn to thousands of times a second.
+    pub fn draws_in(&mut self, now: Instant) -> Option<Duration> {
+        let shown = self.open.as_ref().is_some_and(|open| {
+            let size = open.window.inner_size();
+            size.width > 0 && size.height > 0
+        });
+        if !shown || !(self.again || self.ui.needs_frame()) {
+            return None;
+        }
+        let paced = self.open.as_ref().is_some_and(|open| matches!(open.screen, Screen::Cpu { .. }));
+        Some(if paced { self.pace.saturating_sub(now.duration_since(self.last_frame)) } else { Duration::ZERO })
+    }
+
     pub fn due_in(&mut self, now: Instant) -> Option<Duration> {
         self.open.as_ref()?;
         let due = Duration::try_from_secs_f32(self.ui.next_timer()?).ok()?;
@@ -450,6 +473,11 @@ impl<M: Clone> Pane<M> {
             #[cfg(not(target_arch = "wasm32"))]
             Screen::Lost => {}
             Screen::Cpu { surface, picture, textures } => {
+                if self.frames % LOOKS_AT_RATE == 1 {
+                    let rate = open.window.current_monitor().and_then(|display| display.refresh_rate_millihertz());
+                    self.pace =
+                        rate.map_or(USUAL_PACE, |rate| Duration::from_secs_f64(1000.0 / f64::from(rate.max(1000))));
+                }
                 self.ui.set_shades(false);
                 if (picture.width, picture.height) != (width, height) {
                     *picture = Pixmap::new(width, height);
@@ -478,8 +506,9 @@ impl<M: Clone> Pane<M> {
             }
         }
         profile::end_frame();
-        if self.ui.needs_frame() || always || moving || shooting {
-            open.window.request_redraw();
+        self.again = always || moving || shooting;
+        if self.draws_in(Instant::now()).is_some_and(|wait| wait.is_zero()) {
+            self.redraw();
         }
         self.announce();
     }

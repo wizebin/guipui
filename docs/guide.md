@@ -735,7 +735,7 @@ fn started_again(&mut self, started: &Started, _ui: &mut Ui<Msg>) {
 
 The second copy hands over what it was started with and returns from `run`, and the first comes to the front. A link still
 goes to `link`. Each user of the computer has a copy of their own. On Linux it needs `XDG_RUNTIME_DIR`, which a desktop sets, and
-without it another copy opens.
+without it another copy opens, with a warning in the log.
 
 ### Several windows
 
@@ -1099,7 +1099,8 @@ start();
 ```
 
 
-- It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page.
+- It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page. The canvas
+  it makes itself stays as large as the screen when the window is made smaller, and only what's in sight is laid out and shown.
 - `wasm-bindgen` has to be exactly the version in your `Cargo.lock`: `cargo install wasm-bindgen-cli --version ...`.
 - A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `guipui_window::web::INTER` is there to give
   along with yours, first if it's what the interface is written in. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,

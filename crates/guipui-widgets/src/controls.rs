@@ -48,7 +48,7 @@ pub fn button<M, Words>(theme: &Theme, label: impl IntoText<Words>, tone: Tone) 
         .focusable(true)
         .role(Role::Button)
         .shrink(0)
-        .child(text(label).font_size(theme.text_size).color(ink))
+        .child(text(label).truncate().font_size(theme.text_size).color(ink))
 }
 
 /// A square button that's only a picture. `name` says what it does, to a screen reader and as a hint.
@@ -96,6 +96,20 @@ pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
         .font_size(theme.text_size)
         .height(theme.control)
         .pad_xy(10, 0)
+        .paint(theme.boxed(theme.background, theme.line))
+        .focused(|paint| theme.focused(paint))
+        .transition(theme.ease)
+}
+
+/// A field for several lines, as tall as they are and never less than three. For one that scrolls, give it a `height`.
+pub fn text_area<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
+    let theme = *theme;
+    input(value)
+        .multiline()
+        .placeholder_color(theme.muted)
+        .font_size(theme.text_size)
+        .min_height(theme.text_size * 1.25 * 3.0 + 16.0)
+        .pad_xy(10, 8)
         .paint(theme.boxed(theme.background, theme.line))
         .focused(|paint| theme.focused(paint))
         .transition(theme.ease)

@@ -60,6 +60,8 @@ use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 
+#[cfg(all(feature = "testing", feature = "dialogs", not(target_arch = "wasm32")))]
+use crate::dialog::DialogAsked;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::handover::first;
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
@@ -256,11 +258,19 @@ pub type Incoming<M> = Box<dyn FnMut(&mut Ui<M>) -> Vec<M>>;
 #[derive(Clone)]
 pub struct Waker(Wakes);
 
+/// What an application in a test asks of the system.
+#[cfg(feature = "testing")]
+enum Asked {
+    Window(Request),
+    #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
+    Dialog(DialogAsked),
+}
+
 #[derive(Clone)]
 enum Wakes {
     Window(EventLoopProxy<Wake>),
     #[cfg(feature = "testing")]
-    Bench(Sender<Request>),
+    Bench(Sender<Asked>),
 }
 
 impl Waker {
@@ -276,7 +286,7 @@ impl Waker {
         match &self.0 {
             Wakes::Window(window) => drop(window.send_event(Wake::Do(request))),
             #[cfg(feature = "testing")]
-            Wakes::Bench(asked) => drop(asked.send(request)),
+            Wakes::Bench(asked) => drop(asked.send(Asked::Window(request))),
         }
     }
 }
