@@ -13,21 +13,18 @@ use crate::geometry::{Point, Rect, Size};
 use crate::paint::Color;
 use crate::style::TextAlign;
 use crate::text::line::{Letter, TextLine};
-use crate::text::recent::{LONG, Recent};
+use crate::text::recent::{Kept, LONG, Recent};
 use crate::text::rich::{Shaping as SpanShaping, Spans, TextSpan};
-use crate::text::{TextMeasure, paragraphs, plain_breaks};
+use crate::text::{TextMeasure, paragraphs};
 
 pub const LINE_SPACING: f32 = 1.2;
-
-fn leading(font_size: f32) -> f32 {
-    font_size * (LINE_SPACING - 1.0)
-}
 
 const WRAP_SLACK: f32 = 0.5;
 
 const MEASURE_CACHE_LIMIT: usize = 16_384;
 const SHAPED_CACHE_LIMIT: usize = 4_096;
 const SHAPED_GLYPHS_LIMIT: usize = 250_000;
+const BLOCKS_LIMIT: usize = 250_000;
 const MASK_CACHE_LIMIT: usize = 16_384;
 
 pub struct GlyphMask {
@@ -53,9 +50,37 @@ pub struct PlacedText {
     pub over: Vec<(Rect, Option<Color>)>,
 }
 
-type MeasureKey = (Arc<str>, u32, Option<Arc<str>>, u32, Truncate, u16, Option<Arc<[SpanShaping]>>);
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MeasureKey {
+    text: Arc<str>,
+    size: u32,
+    font: Option<Arc<str>>,
+    width: u32,
+    truncate: Truncate,
+    weight: u16,
+    line_height: Option<u32>,
+    paragraph_space: u32,
+    shaping: Option<Arc<[SpanShaping]>>,
+}
+
+/// One line of a paragraph, with everything about it counted from where the paragraph starts.
+struct BlockLine {
+    glyphs: Range<usize>,
+    line: TextLine,
+    /// How much further it is to the next line than the letters are tall.
+    leading: f32,
+}
+
+/// A paragraph laid out. An edit makes only the one it's in afresh.
+struct Block {
+    glyphs: Vec<LayoutGlyph>,
+    lines: Vec<BlockLine>,
+    width: f32,
+    height: f32,
+}
 
 struct ShapedLine {
+    block: Arc<Block>,
     glyphs: Range<usize>,
     /// Where its paragraph starts in the whole text, which the glyphs count from.
     start: usize,
@@ -63,7 +88,6 @@ struct ShapedLine {
 }
 
 struct Shaped {
-    glyphs: Vec<LayoutGlyph>,
     shaped: Vec<ShapedLine>,
     lines: Arc<[TextLine]>,
 }
@@ -79,6 +103,7 @@ struct Inner {
     fitted: Recent<MeasureKey, Cut>,
     shaped: Recent<(MeasureKey, TextAlign), Arc<Shaped>>,
     shaped_glyphs: usize,
+    blocks: Kept<(MeasureKey, TextAlign), Arc<Block>>,
     told: bool,
     masks: HashMap<CacheKey, Option<(i32, i32, Arc<GlyphMask>)>>,
 }
@@ -89,19 +114,22 @@ impl Inner {
         self.fitted.clear();
         self.shaped.clear();
         self.shaped_glyphs = 0;
+        self.blocks.clear();
     }
 }
 
 fn measure_key(content: &TextContent, width: f32) -> MeasureKey {
-    (
-        content.text.clone(),
-        content.size.to_bits(),
-        content.font.clone(),
-        width.to_bits(),
-        content.truncate,
-        content.weight,
-        content.spans.as_ref().and_then(Spans::shaping).cloned(),
-    )
+    MeasureKey {
+        text: content.text.clone(),
+        size: content.size.to_bits(),
+        font: content.font.clone(),
+        width: width.to_bits(),
+        truncate: content.truncate,
+        weight: content.weight,
+        line_height: content.line_height.map(f32::to_bits),
+        paragraph_space: content.paragraph_space.to_bits(),
+        shaping: content.spans.as_ref().and_then(Spans::shaping).cloned(),
+    }
 }
 
 /// A variable font is listed at one weight only, and cosmic-text leaves the family for any font with the exact weight
@@ -135,15 +163,21 @@ impl Default for Fonts {
 }
 
 /// The shaper panics on a size of nothing, and never finishes with one below it.
-fn metrics(size: f32) -> Metrics {
+fn metrics(size: f32, spacing: f32) -> Metrics {
     let size = if size.is_finite() { size.max(STAND_IN_SIZE) } else { STAND_IN_SIZE };
-    Metrics::new(size, size * LINE_SPACING)
+    Metrics::new(size, size * spacing)
+}
+
+/// How far it is from line to line, as so many times the size of the letters.
+fn spacing(content: &TextContent) -> f32 {
+    content.line_height.filter(|height| height.is_finite()).map_or(LINE_SPACING, |height| height.max(TIGHTEST))
 }
 
 /// The library knows nothing of elements among the words, so each is a letter too small to see with room after it. A
 /// line can break on either side of this one, and any font has it.
 const STAND_IN: &str = "\u{2014}";
 const STAND_IN_SIZE: f32 = 0.01;
+const TIGHTEST: f32 = 0.1;
 const IS_ROOM: usize = 1;
 
 fn attributes<'a>(content: &'a TextContent, shaping: Option<&'a SpanShaping>, hinting: bool) -> Attrs<'a> {
@@ -161,7 +195,7 @@ fn attributes<'a>(content: &'a TextContent, shaping: Option<&'a SpanShaping>, hi
             .metadata(IS_ROOM)
             .metrics(Metrics::new(STAND_IN_SIZE, room.height * LINE_SPACING))
             .letter_spacing(room.width / STAND_IN_SIZE),
-        None => attrs.metrics(metrics(shaping.size().unwrap_or(content.size))),
+        None => attrs.metrics(metrics(shaping.size().unwrap_or(content.size), spacing(content))),
     }
 }
 
@@ -174,11 +208,13 @@ fn has_none(inner: &mut Inner) -> bool {
     none
 }
 
-fn buffer(inner: &mut Inner, content: &TextContent, max_width: f32) -> Buffer {
-    let text = if has_none(inner) { "" } else { &*content.text };
+/// Lays out one paragraph, which is `part` of the text.
+fn buffer(inner: &mut Inner, content: &TextContent, part: &Range<usize>, max_width: f32) -> Buffer {
+    let text = if has_none(inner) { "" } else { &content.text[part.clone()] };
     let Inner { system, hinting, .. } = inner;
     let hinting = *hinting;
-    let mut buffer = Buffer::new(system, metrics(content.size));
+    let size = metrics(content.size, spacing(content));
+    let mut buffer = Buffer::new(system, size);
     // A box snapped to pixels can be a hair narrower than its text measured.
     buffer.set_size(system, max_width.is_finite().then_some(max_width + WRAP_SLACK), None);
     let align = match content.align {
@@ -187,32 +223,111 @@ fn buffer(inner: &mut Inner, content: &TextContent, max_width: f32) -> Buffer {
         TextAlign::End => Some(Align::End),
     };
     let plain = attributes(content, None, hinting);
-    match content.spans.as_ref().and_then(Spans::shaping) {
-        None => buffer.set_text(system, &plain_breaks(text, ""), &plain, Shaping::Advanced, align),
-        Some(shaping) => {
-            // A line is only as tall as what says how tall it is.
-            let plain = plain.metrics(metrics(content.size));
-            let whole = |at: usize| text.floor_char_boundary(at.min(text.len()));
-            let (mut parts, mut done) = (Vec::with_capacity(shaping.len() * 2 + 1), 0);
-            for shaping in shaping.iter() {
-                let (from, to) = (whole(shaping.part.start).max(done), whole(shaping.part.end));
-                if to <= from {
-                    continue;
-                }
-                parts.push((plain_breaks(&text[done..from], &text[from..]), plain.clone()));
-                let shown = plain_breaks(&text[from..to], &text[to..]);
-                let shown = if shaping.room().is_some() { STAND_IN.into() } else { shown };
-                parts.push((shown, attributes(content, Some(shaping), hinting)));
-                done = to;
+    let shaping = content.spans.as_ref().and_then(Spans::shaping).map_or(&[][..], |shaping| shaped_in(shaping, part));
+    if shaping.is_empty() {
+        buffer.set_text(system, text, &plain, Shaping::Advanced, align);
+    } else {
+        // A line is only as tall as what says how tall it is.
+        let plain = plain.metrics(size);
+        let whole = |at: usize| text.floor_char_boundary(at.saturating_sub(part.start).min(text.len()));
+        let (mut parts, mut done) = (Vec::with_capacity(shaping.len() * 2 + 1), 0);
+        for shaping in shaping {
+            let (from, to) = (whole(shaping.part.start).max(done), whole(shaping.part.end));
+            if to <= from {
+                continue;
             }
-            parts.push((plain_breaks(&text[done..], ""), plain.clone()));
-            parts.retain(|(part, _)| !part.is_empty());
-            let parts = parts.iter().map(|(part, attributes)| (&**part, attributes.clone()));
-            buffer.set_rich_text(system, parts, &plain, Shaping::Advanced, align);
+            parts.push((&text[done..from], plain.clone()));
+            let shown = if shaping.room().is_some() { STAND_IN } else { &text[from..to] };
+            parts.push((shown, attributes(content, Some(shaping), hinting)));
+            done = to;
         }
+        parts.push((&text[done..], plain.clone()));
+        parts.retain(|(part, _)| !part.is_empty());
+        buffer.set_rich_text(system, parts, &plain, Shaping::Advanced, align);
     }
     buffer.shape_until_scroll(system, false);
     buffer
+}
+
+/// Those that touch `part`, of what's in order.
+fn shaped_in<'shaping>(shaping: &'shaping [SpanShaping], part: &Range<usize>) -> &'shaping [SpanShaping] {
+    let first = shaping.partition_point(|shaping| shaping.part.end <= part.start);
+    let last = shaping.partition_point(|shaping| shaping.part.start < part.end);
+    &shaping[first..last.max(first)]
+}
+
+fn block(inner: &mut Inner, content: &TextContent, part: &Range<usize>, width: f32) -> Block {
+    let buffer = buffer(inner, content, part, width);
+    let (text, spacing) = (&content.text[part.clone()], spacing(content));
+    let mut block = Block { glyphs: Vec::new(), lines: Vec::new(), width: 0.0, height: 0.0 };
+    for run in buffer.layout_runs() {
+        let tall = |glyph: &LayoutGlyph| match (glyph.metadata, glyph.line_height_opt) {
+            (IS_ROOM, Some(height)) => height / LINE_SPACING,
+            (_, Some(height)) => height / spacing,
+            (_, None) => content.size,
+        };
+        let height = run.glyphs.iter().map(tall).reduce(f32::max).unwrap_or(content.size);
+        let first = run.glyphs.iter().map(|glyph| glyph.start).min().unwrap_or(0);
+        let last = run.glyphs.iter().map(|glyph| glyph.end).max().unwrap_or(0);
+        let empty_at = match (content.align, width.is_finite()) {
+            (TextAlign::Center, true) => width * 0.5,
+            (TextAlign::End, true) => width,
+            _ => 0.0,
+        };
+        let line = TextLine {
+            part: first..last,
+            top: run.line_top,
+            height,
+            baseline: run.line_y,
+            letters: letters(text, run.glyphs, content.size),
+            leftward: run.rtl,
+            empty_at,
+        };
+        let glyphs = block.glyphs.len()..block.glyphs.len() + run.glyphs.len();
+        block.lines.push(BlockLine { glyphs, line, leading: run.line_height - height });
+        block.glyphs.extend_from_slice(run.glyphs);
+        block.width = block.width.max(run.line_w);
+        block.height += run.line_height;
+    }
+    if block.lines.is_empty() {
+        let size = content.size;
+        let line = TextLine {
+            part: 0..0,
+            top: 0.0,
+            height: size,
+            baseline: size * (0.8 + (spacing - 1.0) * 0.5),
+            letters: Vec::new(),
+            leftward: false,
+            empty_at: 0.0,
+        };
+        block.lines.push(BlockLine { glyphs: 0..0, line, leading: size * (spacing - 1.0) });
+        block.height = size * spacing;
+    }
+    block
+}
+
+/// Each paragraph, and where it starts.
+fn blocks(inner: &mut Inner, content: &TextContent, width: f32) -> Vec<(usize, Arc<Block>)> {
+    let parts = paragraphs(&content.text);
+    if let [part] = &parts[..] {
+        return vec![(part.start, Arc::new(block(inner, content, part, width)))];
+    }
+    let most = BLOCKS_LIMIT.max(content.text.len() * 2);
+    let kept = |part: Range<usize>| {
+        let text = &content.text[part.clone()];
+        let shaping = content.spans.as_ref().and_then(Spans::shaping).map(|shaping| shaped_in(shaping, &part));
+        let shaping = shaping.filter(|shaping| !shaping.is_empty());
+        let own = |shaping: &[SpanShaping]| shaping.iter().map(|shaping| shaping.within(&part)).collect();
+        let key = MeasureKey { text: text.into(), shaping: shaping.map(own), ..measure_key(content, width) };
+        let key = (key, content.align);
+        if let Some(block) = inner.blocks.get(&key) {
+            return (part.start, block);
+        }
+        let block = Arc::new(block(inner, content, &part, width));
+        inner.blocks.insert(key, block.glyphs.len().max(1), block.clone(), most);
+        (part.start, block)
+    };
+    parts.into_iter().map(kept).collect()
 }
 
 fn rasterize(system: &mut FontSystem, swash: &mut SwashCache, key: CacheKey) -> Option<(i32, i32, Arc<GlyphMask>)> {
@@ -247,6 +362,7 @@ impl Fonts {
                 fitted: Recent::new(MEASURE_CACHE_LIMIT),
                 shaped: Recent::new(SHAPED_CACHE_LIMIT),
                 shaped_glyphs: 0,
+                blocks: Kept::new(),
                 told: false,
                 masks: HashMap::new(),
             })),
@@ -323,7 +439,7 @@ impl Fonts {
         });
         let mut placed = PlacedText::default();
         for (line, shaped) in text.lines[first..last.max(first)].iter().zip(&text.shaped[first..last.max(first)]) {
-            for glyph in &text.glyphs[shaped.glyphs.clone()] {
+            for glyph in &shaped.block.glyphs[shaped.glyphs.clone()] {
                 if glyph.metadata == IS_ROOM {
                     continue;
                 }
@@ -378,10 +494,10 @@ fn decorate(placed: &mut PlacedText, spans: &[TextSpan], line: &TextLine, origin
 }
 
 /// The glyphs of a line as letters. Several can make up one, and one can be several, as `fi` often is.
-fn letters(text: &str, start: usize, glyphs: &[LayoutGlyph], base: f32) -> Vec<Letter> {
+fn letters(text: &str, glyphs: &[LayoutGlyph], base: f32) -> Vec<Letter> {
     let mut letters: Vec<Letter> = Vec::with_capacity(glyphs.len());
     for glyph in glyphs {
-        let (part, leftward) = (start + glyph.start..start + glyph.end, glyph.level.is_rtl());
+        let (part, leftward) = (glyph.start..glyph.end, glyph.level.is_rtl());
         if let Some(last) = letters.last_mut().filter(|last| last.part.start <= part.start && part.end <= last.part.end)
         {
             last.width = (glyph.x + glyph.w - last.left).max(last.width);
@@ -415,59 +531,33 @@ fn shape(inner: &mut Inner, content: &TextContent, width: f32) -> Arc<Shaped> {
     if let Some(shaped) = inner.shaped.get(&key, length) {
         return shaped.clone();
     }
-    let buffer = buffer(inner, content, width);
-    let starts = paragraphs(&content.text);
-    let varied = content.spans.as_ref().is_some_and(|spans| spans.shaping().is_some());
-    let (mut glyphs, mut shaped, mut lines) = (Vec::new(), Vec::new(), Vec::new());
-    let mut raised = None;
-    for run in buffer.layout_runs() {
-        let start = starts.get(run.line_i).map_or(0, |part| part.start);
-        let own = if varied { run.line_height / LINE_SPACING } else { content.size };
-        let raised = *raised.get_or_insert(leading(own) * 0.5);
-        let baseline = run.line_y - raised;
-        let letters = letters(&content.text, start, run.glyphs, content.size);
-        let part =
-            match (run.glyphs.iter().map(|glyph| glyph.start).min(), run.glyphs.iter().map(|glyph| glyph.end).max()) {
-                (Some(first), Some(last)) => start + first..start + last,
-                _ => start..start,
-            };
-        let empty_at = match (content.align, width.is_finite()) {
-            (TextAlign::Center, true) => width * 0.5,
-            (TextAlign::End, true) => width,
-            _ => 0.0,
-        };
-        lines.push(TextLine {
-            part,
-            top: run.line_top + if varied { leading(own) * 0.5 - raised } else { 0.0 },
-            height: own,
-            baseline,
-            letters,
-            leftward: run.rtl,
-            empty_at,
-        });
-        shaped.push(ShapedLine { glyphs: glyphs.len()..glyphs.len() + run.glyphs.len(), start, baseline });
-        glyphs.extend_from_slice(run.glyphs);
+    let blocks = blocks(inner, content, width);
+    let (mut shaped, mut lines, mut down) = (Vec::new(), Vec::new(), 0.0);
+    // The first line has nothing over it.
+    let raised = blocks[0].1.lines[0].leading * 0.5;
+    for (start, block) in blocks {
+        for BlockLine { glyphs, line, leading } in &block.lines {
+            let baseline = down + line.baseline - raised;
+            let moved =
+                |letter: &Letter| Letter { part: start + letter.part.start..start + letter.part.end, ..letter.clone() };
+            lines.push(TextLine {
+                part: start + line.part.start..start + line.part.end,
+                top: down + line.top + leading * 0.5 - raised,
+                baseline,
+                letters: line.letters.iter().map(moved).collect(),
+                ..*line
+            });
+            shaped.push(ShapedLine { block: block.clone(), glyphs: glyphs.clone(), start, baseline });
+        }
+        down += block.height + content.paragraph_space;
     }
-    if lines.is_empty() {
-        let size = content.size;
-        lines.push(TextLine {
-            part: 0..0,
-            top: 0.0,
-            height: size,
-            baseline: size * 0.8,
-            letters: Vec::new(),
-            leftward: false,
-            empty_at: 0.0,
-        });
-        shaped.push(ShapedLine { glyphs: 0..0, start: 0, baseline: size * 0.8 });
-    }
-    let counted = if length < LONG { glyphs.len() } else { 0 };
+    let counted = if length < LONG { length } else { 0 };
     if inner.shaped_glyphs + counted > SHAPED_GLYPHS_LIMIT {
         inner.shaped.clear_short();
         inner.shaped_glyphs = 0;
     }
     inner.shaped_glyphs += counted;
-    let done = Arc::new(Shaped { glyphs, shaped, lines: lines.into() });
+    let done = Arc::new(Shaped { shaped, lines: lines.into() });
     inner.shaped.insert(key, length, done.clone());
     done
 }
@@ -578,22 +668,14 @@ impl TextMeasure for Fonts {
             Truncate::None => (content, max_width),
             _ => (&fitted.0, f32::INFINITY),
         };
-        let buffer = buffer(&mut inner, content, max_width);
-        let varied = content.spans.as_ref().is_some_and(|spans| spans.shaping().is_some());
-        let (mut width, mut tall, mut lines) = (0.0f32, 0.0, 0usize);
-        let (mut first, mut last) = (None, 0.0);
-        for run in buffer.layout_runs() {
-            width = width.max(run.line_w);
-            tall += run.line_height;
-            lines += 1;
-            last = run.line_height;
-            first.get_or_insert(last);
-        }
-        let height = match first.filter(|_| varied) {
-            Some(first) => tall - (first + last) * 0.5 * (1.0 - 1.0 / LINE_SPACING),
-            None => lines.max(1) as f32 * content.size * LINE_SPACING - leading(content.size),
-        };
-        let size = Size::new(width.ceil(), height);
+        let blocks = blocks(&mut inner, content, max_width);
+        let width = blocks.iter().map(|(_, block)| block.width).fold(0.0, f32::max);
+        let tall: f32 = blocks.iter().map(|(_, block)| block.height).sum();
+        let mut lines = blocks.iter().flat_map(|(_, block)| &block.lines);
+        let first = lines.next().map_or(0.0, |line| line.leading);
+        let last = lines.next_back().map_or(first, |line| line.leading);
+        let between = (blocks.len() - 1) as f32 * content.paragraph_space;
+        let size = Size::new(width.ceil(), tall + between - (first + last) * 0.5);
         inner.measured.insert(key, length, size);
         size
     }

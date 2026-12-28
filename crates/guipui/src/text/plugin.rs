@@ -39,8 +39,10 @@ pub struct Mark {
     pub color: Color,
 }
 
+/// Changes to a text, and where they leave the cursors. A plugin asks for these, and `on_edit` tells of them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edits {
+    /// The bytes replaced, counted in the text as it was, and what's there instead.
     pub replace: Vec<(Range<usize>, String)>,
     /// An anchor and a caret for each cursor, in the text as it will be. None keeps them where they are.
     pub cursors: Option<Vec<(usize, usize)>>,
@@ -49,6 +51,15 @@ pub struct Edits {
 impl Edits {
     pub fn replace(bytes: Range<usize>, with: impl Into<String>) -> Edits {
         Edits { replace: vec![(bytes, with.into())], cursors: None }
+    }
+
+    /// Where a place in the text as it was has gone, as for a bookmark or a comment. One where something is typed goes
+    /// after it, and one in what's taken out goes to the end of what replaced it.
+    pub fn carried(&self, at: usize) -> usize {
+        let before = self.replace.iter().filter(|(part, _)| part.start <= at);
+        let (added, gone) = before
+            .fold((0, 0), |(added, gone), (part, with)| (added + with.len(), gone + part.end.min(at) - part.start));
+        at + added - gone
     }
 
     pub fn cursors(mut self, cursors: impl Into<Vec<(usize, usize)>>) -> Edits {

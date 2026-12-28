@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::element::{InputContent, TextContent};
-use crate::event::{Key, Response, Shortcut};
+use crate::event::{Key, Modifiers, Response, Shortcut};
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::paint::Color;
@@ -16,6 +16,7 @@ use crate::paint::display::Editing;
 use crate::platform::Cursor;
 use crate::style::TextAlign;
 use crate::text::commands::{Motion, TextCommand};
+use crate::text::copied;
 use crate::text::line::{TextLine, has_leftward};
 use crate::text::plain_breaks;
 use crate::text::plugin::{Edits, Mark, Plugin, PluginCommand, Writing};
@@ -268,7 +269,9 @@ impl View {
     }
 
     fn line_at(&self, down: f32) -> usize {
-        let below = self.lines.iter().position(|line| down < line.top + line.height);
+        // Between two lines it's the nearer one.
+        let middle = |pair: &[TextLine]| (pair[0].top + pair[0].height + pair[1].top) * 0.5;
+        let below = self.lines.windows(2).position(|pair| down < middle(pair));
         below.unwrap_or(self.lines.len().saturating_sub(1))
     }
 
@@ -655,7 +658,7 @@ impl<M: Clone> Ui<M> {
     ) -> Response<M> {
         self.unlink();
         let parts = vec![Part { start, end, with: with.to_owned() }];
-        self.change_all(vec![Work { index, content: content.clone(), parts, after: None }])
+        self.change_all(vec![Work { index, content: content.clone(), parts, after: None, styled: None }])
     }
 
     pub(super) fn replace_each(
@@ -665,7 +668,7 @@ impl<M: Clone> Ui<M> {
     ) -> Response<M> {
         let work = |(index, content): (usize, InputContent)| {
             let parts = self.spans_at(index, &content).iter().map(|span| part(&content, span)).collect();
-            Work { index, content, parts, after: None }
+            Work { index, content, parts, after: None, styled: None }
         };
         let works = sites.into_iter().map(work).collect();
         self.change_all(works)
@@ -741,7 +744,8 @@ impl<M: Clone> Ui<M> {
             }
         }
         let submit = self.layout.nodes[index].handlers.as_ref().and_then(|handlers| handlers.submit.clone());
-        let submits = key == Key::Enter && (!content.multiline || modifiers.control || modifiers.meta);
+        let alone = content.enter_submits && modifiers == Modifiers::NONE;
+        let submits = key == Key::Enter && (!content.multiline || alone || modifiers.control || modifiers.meta);
         if let Some(submit) = submit.filter(|_| submits) {
             let mut messages = Vec::new();
             self.act(submit, &mut messages);
@@ -815,7 +819,7 @@ impl<M: Clone> Ui<M> {
         let asked = edits.cursors.filter(|cursors| !cursors.is_empty());
         let spans = asked.map(|cursors| cursors.into_iter().map(|(anchor, caret)| Span::new(anchor, caret)).collect());
         let after = Some(spans.unwrap_or_else(kept));
-        Work { index, parts, after, content }
+        Work { index, parts, after, content, styled: None }
     }
 
     pub(super) fn under_text(&self, index: usize) -> Vec<(Rect, Color)> {
@@ -942,7 +946,7 @@ impl<M: Clone> Ui<M> {
                 Part::over(&Span::new(span.caret, to), "")
             };
             let parts = self.spans_at(index, &content).iter().map(part).collect();
-            Work { index, parts, after: None, content }
+            Work { index, parts, after: None, content, styled: None }
         };
         let works = sites.into_iter().map(work).collect();
         self.change_all(works)
@@ -982,7 +986,9 @@ impl<M: Clone> Ui<M> {
             TextCommand::Copy => self.copy(&sites),
             TextCommand::Paste => {
                 let pasted = self.platform.read_clipboard().unwrap_or_default();
-                let works = self.paste_works(sites, &pasted);
+                let styled =
+                    sites.iter().any(|(_, content)| content.rich).then(|| self.copied_styles(&pasted)).flatten();
+                let works = self.paste_works(sites, &pasted, styled);
                 return self.change_all(works);
             }
             TextCommand::SelectAll => {
@@ -1018,9 +1024,43 @@ impl<M: Clone> Ui<M> {
 
     fn copy(&mut self, sites: &[(usize, InputContent)]) {
         let picked = self.picked_text(sites);
-        if !picked.is_empty() && sites.iter().all(|(_, content)| !content.masked) {
-            self.platform.write_clipboard(&picked);
+        if picked.is_empty() || sites.iter().any(|(_, content)| content.masked) {
+            return;
         }
+        match self.picked_styles(sites).filter(|styled| !styled.spans().is_empty()) {
+            Some(styled) => {
+                let (written, html) = (copied::written(&styled), copied::html(&styled));
+                self.platform
+                    .write_kinds(&picked, &[(copied::KIND, written.as_bytes()), (copied::HTML, html.as_bytes())]);
+            }
+            None => self.platform.write_clipboard(&picked),
+        }
+    }
+
+    /// What was copied from a field like this one, if that's still what's on the clipboard.
+    fn copied_styles(&mut self, pasted: &str) -> Option<RichText> {
+        let written = String::from_utf8(self.platform.read_kind(copied::KIND)?).ok()?;
+        copied::read_back(&written).filter(|styled| plain_breaks(styled.text(), "") == plain_breaks(pasted, ""))
+    }
+
+    /// Selects a part of a field, by the bytes of its text, and focuses it. In text that's only for reading it's marked.
+    /// To select in a value that's only now being set, call this once the interface has it.
+    pub fn select(&mut self, key: &str, part: Range<usize>) -> bool {
+        self.refresh();
+        let Some(node) = self.layout.find(key).filter(|node| !node.disabled) else { return false };
+        let id = node.id;
+        if let Content::Input(content) = &node.content {
+            let text = content.text.text.clone();
+            let (start, end) = (settle(&text, part.start), settle(&text, part.end.max(part.start)));
+            self.set_focus(Some(id));
+            self.place_caret(id, end, start);
+            self.reveals_caret = true;
+            return true;
+        }
+        let Some(text) = node.text().filter(|_| node.selectable) else { return false };
+        let (start, end) = (settle(text, part.start), settle(text, part.end.max(part.start)));
+        self.mark(id, start, end);
+        true
     }
 
     fn leans(&self, id: NodeId, caret: usize) -> bool {

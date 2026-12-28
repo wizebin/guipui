@@ -7,6 +7,7 @@ use crate::element::InputContent;
 use crate::event::Response;
 use crate::geometry::Rect;
 use crate::id::NodeId;
+use crate::text::plugin::Edits;
 use crate::text::rich::{Restyle, RichText, Selected, TextStyle};
 use crate::ui::Ui;
 use crate::ui::edit::{Was, cleaned, word_round, words};
@@ -111,6 +112,34 @@ pub(super) struct Work {
     pub content: InputContent,
     pub parts: Vec<Part>,
     pub after: Option<Vec<Span>>,
+    /// How what's put in looks, where it's just this text.
+    pub styled: Option<RichText>,
+}
+
+fn told(parts: &[Part], after: &[Span]) -> Edits {
+    let mut order: Vec<&Part> = parts.iter().filter(|part| part.does_something()).collect();
+    order.sort_by_key(|part| (part.start, part.end));
+    let mut done = 0;
+    let replaced = order.into_iter().map(|part| {
+        let start = part.start.max(done);
+        done = part.end.max(start);
+        (start..done, part.with.clone())
+    });
+    let replace = replaced.collect();
+    Edits { replace, cursors: Some(after.iter().map(|span| (span.anchor, span.caret)).collect()) }
+}
+
+/// What turns one text into the other, as one replacement.
+fn difference(from: &str, to: &str) -> Part {
+    let same = |one: &str, other: &str| {
+        let alike = one.chars().zip(other.chars()).take_while(|(one, other)| one == other);
+        alike.map(|(letter, _)| letter.len_utf8()).sum::<usize>()
+    };
+    let start = same(from, to);
+    let (rest, other) = (from[start..].chars().rev(), to[start..].chars().rev());
+    let back: usize =
+        rest.zip(other).take_while(|(one, other)| one == other).map(|(letter, _)| letter.len_utf8()).sum();
+    Part { start, end: from.len() - back, with: to[start..to.len() - back].to_owned() }
 }
 
 fn applied(text: &str, parts: &[Part]) -> (String, Vec<Span>) {
@@ -130,7 +159,7 @@ fn applied(text: &str, parts: &[Part]) -> (String, Vec<Span>) {
     (changed, after)
 }
 
-fn restyled(words: &RichText, parts: &[Part], next: Option<&TextStyle>) -> RichText {
+fn restyled(words: &RichText, parts: &[Part], next: Option<&TextStyle>, styled: Option<&RichText>) -> RichText {
     let mut words = words.clone();
     let mut order: Vec<&Part> = parts.iter().collect();
     order.sort_by_key(|part| (part.start, part.end));
@@ -142,6 +171,9 @@ fn restyled(words: &RichText, parts: &[Part], next: Option<&TextStyle>) -> RichT
         words.replace(at..end + added - gone, &part.with);
         if let Some(next) = next {
             words.restyle(at..at + part.with.len(), |style| *style = next.clone());
+        }
+        if let Some(styled) = styled.filter(|styled| styled.text() == part.with) {
+            words.restyle_as(at, styled);
         }
         (done, added, gone) = (end, added + part.with.len(), gone + end - start);
     }
@@ -436,7 +468,7 @@ impl<M: Clone> Ui<M> {
         let step = self.edit_step;
         let mut messages = Vec::new();
         self.reveals_caret |= !works.is_empty();
-        for Work { index, content, parts, after: ends } in works {
+        for Work { index, content, parts, after: ends, styled } in works {
             let node = &self.layout.nodes[index];
             let id = node.id;
             let change = node.handlers.as_ref().and_then(|handlers| handlers.change.clone());
@@ -446,12 +478,15 @@ impl<M: Clone> Ui<M> {
             let (changed, after) = applied(text, &parts);
             let rich = node.handlers.as_ref().and_then(|handlers| handlers.rich.clone()).filter(|_| content.rich);
             let next = self.edits.get(&id).and_then(|edit| edit.next.clone());
-            let rich = rich.map(|rich| (rich, restyled(&was.words, &parts, next.as_ref())));
+            let rich = rich.map(|rich| (rich, restyled(&was.words, &parts, next.as_ref(), styled.as_ref())));
+            let edited = node.handlers.as_ref().and_then(|handlers| handlers.edited.clone());
             let edit = self.edit_mut(id);
             if changed != **text {
                 edit.try_out(text, was.spans.clone());
             }
-            let edit = self.place_edited(id, ends.unwrap_or(after));
+            let after = joined(ends.unwrap_or(after));
+            let edits = edited.map(|edited| (edited, told(&parts, &after)));
+            let edit = self.place_edited(id, after);
             if !goes_on {
                 edit.undone.push(was);
                 edit.shorten(UNDO_DEPTH);
@@ -459,6 +494,9 @@ impl<M: Clone> Ui<M> {
             edit.redone.clear();
             edit.typed_to = typing.then_some(edit.caret);
             edit.offer(text, &changed);
+            if let Some((edited, edits)) = edits {
+                self.act(edited(&edits), &mut messages);
+            }
             if let Some(change) = change {
                 self.act(change(&changed), &mut messages);
             }
@@ -551,6 +589,7 @@ impl<M: Clone> Ui<M> {
         let Content::Input(content) = &node.content else { return };
         let id = node.id;
         let change = node.handlers.as_ref().and_then(|handlers| handlers.change.clone());
+        let edited = node.handlers.as_ref().and_then(|handlers| handlers.edited.clone());
         let rich = node.handlers.as_ref().and_then(|handlers| handlers.rich.clone()).filter(|_| content.rich);
         let words = RichText::of(&content.text.text, content.text.spans.as_ref().filter(|_| content.rich));
         let text = content.text.text.to_string();
@@ -561,8 +600,13 @@ impl<M: Clone> Ui<M> {
         let Some(was) = from.pop() else { return };
         onto.push(Was { words, spans, step: was.step });
         edit.offer(&text, was.words.text());
+        let edits = edited.filter(|_| text != was.words.text());
+        let edits = edits.map(|edited| (edited, told(&[difference(&text, was.words.text())], &was.spans)));
         self.place_all(id, was.spans);
         self.reveals_caret = true;
+        if let Some((edited, edits)) = edits {
+            self.act(edited(&edits), messages);
+        }
         if let Some(change) = change {
             self.act(change(was.words.text()), messages);
         }
@@ -586,7 +630,36 @@ impl<M: Clone> Ui<M> {
         pieces.join("\n")
     }
 
-    pub(super) fn paste_works(&self, sites: Vec<(usize, InputContent)>, pasted: &str) -> Vec<Work> {
+    /// The same with its styles, for as long as all of it is from fields that have any.
+    pub(super) fn picked_styles(&self, sites: &[(usize, InputContent)]) -> Option<RichText> {
+        if sites.iter().any(|(_, content)| !content.rich) {
+            return None;
+        }
+        let picked = self.in_order(sites).into_iter().filter(|(_, _, span)| !span.is_empty());
+        let mut all: Option<RichText> = None;
+        for (site, _, span) in picked {
+            let content = &sites[site].1.text;
+            let piece = RichText::of(&content.text, content.spans.as_ref()).slice(span.start()..span.end());
+            all = Some(match all {
+                Some(before) => {
+                    let mut words = before.and("\n");
+                    let start = words.text().len();
+                    words = words.and(piece.text());
+                    words.restyle_as(start, &piece);
+                    words
+                }
+                None => piece,
+            });
+        }
+        all
+    }
+
+    pub(super) fn paste_works(
+        &self,
+        sites: Vec<(usize, InputContent)>,
+        pasted: &str,
+        styled: Option<RichText>,
+    ) -> Vec<Work> {
         let order = self.in_order(&sites);
         let lines: Vec<&str> = pasted.lines().collect();
         let shared = order.len() > 1 && lines.len() == order.len();
@@ -598,7 +671,7 @@ impl<M: Clone> Ui<M> {
                 Part::over(&span, &cleaned(with, &content))
             };
             let parts = self.spans_at(index, &content).into_iter().enumerate().map(part).collect();
-            works.push(Work { index, content, parts, after: None });
+            works.push(Work { index, content, parts, after: None, styled: styled.clone() });
         }
         works
     }
@@ -633,7 +706,7 @@ impl<M: Clone> Ui<M> {
         let work = |(index, content): (usize, InputContent)| {
             let spans = self.spans_at(index, &content);
             let parts = spans.into_iter().map(|span| part(&content.text.text, span)).collect();
-            Work { index, content, parts, after: None }
+            Work { index, content, parts, after: None, styled: None }
         };
         Some(self.sites(index, content).into_iter().map(work).collect())
     }

@@ -224,7 +224,7 @@ impl<M: Clone> Ui<M> {
                 }
                 _ => continue,
             };
-            works.push(Work { index, parts, after, content });
+            works.push(Work { index, parts, after, content, styled: None });
         }
         match works.is_empty() {
             true => Response::ignored(),

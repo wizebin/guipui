@@ -240,6 +240,12 @@ impl Shaping {
         self.size.map(f32::from_bits)
     }
 
+    /// The same, counted from the start of `part` and no longer than it.
+    pub fn within(&self, part: &Range<usize>) -> Shaping {
+        let own = |at: usize| at.clamp(part.start, part.end) - part.start;
+        Shaping { part: own(self.part.start)..own(self.part.end), ..self.clone() }
+    }
+
     pub fn room(&self) -> Option<Size> {
         self.room.map(|(width, height)| Size::new(f32::from_bits(width), f32::from_bits(height)))
     }
@@ -443,6 +449,15 @@ impl RichText {
         &self.spans
     }
 
+    /// Only `part` of it.
+    pub fn slice(&self, part: Range<usize>) -> RichText {
+        let part = self.within(part);
+        let near = self.spans.iter().filter(|span| span.part.start < part.end && span.part.end > part.start);
+        let own = |at: usize| at.clamp(part.start, part.end) - part.start;
+        let spans = near.map(|span| TextSpan::new(own(span.part.start)..own(span.part.end), span.style.clone()));
+        RichText { text: self.text[part.clone()].to_owned(), spans: spans.collect() }
+    }
+
     fn within(&self, part: Range<usize>) -> Range<usize> {
         let whole = |at: usize| (0..=at.min(self.text.len())).rev().find(|at| self.text.is_char_boundary(*at));
         let start = whole(part.start).unwrap_or(0);
@@ -454,6 +469,14 @@ impl RichText {
         let part = self.within(part);
         self.spans = apart(moved(&self.spans, &part, with.len()));
         self.text.replace_range(part, with);
+    }
+
+    /// Has what's from `start` on look as `like` does and nothing else.
+    pub(crate) fn restyle_as(&mut self, start: usize, like: &RichText) {
+        self.restyle(start..start + like.text.len(), |style| *style = TextStyle::default());
+        let moved = |span: &TextSpan| TextSpan::new(start + span.part.start..start + span.part.end, span.style.clone());
+        self.spans.extend(like.spans.iter().map(moved));
+        self.spans = apart(std::mem::take(&mut self.spans));
     }
 
     /// Changes `part` to look like `style`, leaving what `style` doesn't mention.

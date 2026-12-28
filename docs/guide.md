@@ -692,7 +692,22 @@ text.delete_to_line_start = cmd+backspace
 text.select_next = ctrl+d
 ```
 
-To have them in `guipui_widgets::shortcuts` beside your own, add `TextCommand::infos()` to its commands. `.on_keys(..)` on an
+`ui.select("field", 4..9)` focuses a field and selects those bytes of its text, as for the next thing found. A field whose value is
+set from outside keeps its cursor where it was, or at the end of what's shorter, so call it after the new value is there.
+
+`.line_height(1.6)` says how far apart lines are, as so many times the size of the letters, and `.paragraph_space(8)` leaves room
+between paragraphs. Both are for fields as well as `text` and `rich`.
+
+`.multiline().enter_submits()` is for writing messages: Enter does what `on_submit` says, and Shift+Enter starts a line.
+
+`.on_edit(..)` hears what each edit did, as `Edits`: which bytes went, what replaced them and where the cursors are. To have
+something of yours stay with a place in the text, as a bookmark or a comment does, give its place to `carried`:
+
+```rust
+Msg::Edited(edits) => self.bookmarks.iter_mut().for_each(|bookmark| *bookmark = edits.carried(*bookmark)),
+```
+
+To have the commands in `guipui_widgets::shortcuts` beside your own, add `TextCommand::infos()` to its commands. `.on_keys(..)` on an
 element hears each key and the command it ran, as the kitchen sink's Text keys page shows.
 
 While it's typed in, text has first go at a key that's also a command of yours. The code editor takes more than a field does, such
@@ -747,7 +762,8 @@ text("Press ").child(keycap("Ctrl")).child(" and ").child(text("hold").weight(70
 ```
 
 `rich_input` edits a `RichText` as `input` does a `String`. `on_rich_change` is told what it would become after each edit, and
-undoing brings styles back too. `rich_editor` in `guipui_widgets::rich` is one with buttons. For buttons of your own, press a
+undoing brings styles back too. What's copied keeps its styles, in another field like it and in other applications.
+`rich_editor` in `guipui_widgets::rich` is one with buttons. For buttons of your own, press a
 `Restyle`, which goes to whatever is selected:
 
 ```rust

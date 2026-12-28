@@ -1,4 +1,5 @@
 pub mod commands;
+pub(crate) mod copied;
 pub mod fonts;
 pub mod line;
 pub mod menu;
@@ -79,6 +80,7 @@ struct FixedLine {
     start: usize,
     end: usize,
     width: f32,
+    ends_paragraph: bool,
 }
 
 fn fixed_letter(content: &TextContent, at: usize) -> Size {
@@ -102,6 +104,12 @@ fn fixed_height(content: &TextContent, line: &FixedLine) -> f32 {
     letters.map(|(at, _)| fixed_letter(content, line.start + at).height).fold(0.0, f32::max)
 }
 
+/// How far below a line the next one starts.
+fn fixed_gap(content: &TextContent, line: &FixedLine) -> f32 {
+    let between = content.line_height.map_or(0.0, |height| (height - LINE_HEIGHT) * fixed_height(content, line));
+    between + if line.ends_paragraph { content.paragraph_space } else { 0.0 }
+}
+
 fn fixed_lines(content: &TextContent, max_width: f32) -> Vec<FixedLine> {
     let mut lines = Vec::new();
     for Range { start: paragraph_start, end } in paragraphs(&content.text) {
@@ -115,13 +123,13 @@ fn fixed_lines(content: &TextContent, max_width: f32) -> Vec<FixedLine> {
                 && fixed_width(content, line_start, word_end) > max_width;
             if wraps {
                 let width = fixed_width(content, line_start, line_end);
-                lines.push(FixedLine { start: line_start, end: word_start, width });
+                lines.push(FixedLine { start: line_start, end: word_start, width, ends_paragraph: false });
                 line_start = word_start;
             }
             (line_end, at) = (word_end, word_end);
         }
         let width = fixed_width(content, line_start, line_end);
-        lines.push(FixedLine { start: line_start, end: line_end, width });
+        lines.push(FixedLine { start: line_start, end: line_end, width, ends_paragraph: true });
     }
     lines
 }
@@ -147,7 +155,7 @@ impl TextMeasure for FixedMeasure {
             };
             let letters = within.char_indices().map(letter).collect();
             let (above, part) = (top, line.start..line.end);
-            top += height * LINE_HEIGHT;
+            top += height * LINE_HEIGHT + fixed_gap(content, line);
             let height = height * LINE_HEIGHT;
             TextLine {
                 part,
@@ -169,6 +177,8 @@ impl TextMeasure for FixedMeasure {
         }
         let lines = fixed_lines(content, max_width);
         let widest = lines.iter().map(|line| line.width).fold(0.0, f32::max);
-        Size::new(widest, lines.iter().map(|line| fixed_height(content, line)).sum::<f32>() * LINE_HEIGHT)
+        let gaps = lines[1..].iter().zip(&lines).map(|(_, above)| fixed_gap(content, above));
+        let tall = lines.iter().map(|line| fixed_height(content, line)).sum::<f32>() * LINE_HEIGHT;
+        Size::new(widest, tall + gaps.sum::<f32>())
     }
 }

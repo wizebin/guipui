@@ -158,7 +158,7 @@ Control or Alt, Shift to select, select all, a press to place the caret, a drag 
 and a triple for everything. Cut, copy and paste go through the `Platform` the host sets with `ui.set_platform`.
 Control+Z undoes and Control+Y or Control+Shift+Z does again, a run of typing counting as one step.
 `.multiline()` lets it hold several lines: the text wraps to the box, which grows with it, Enter starts a line
-(and `on_submit` is Control and Enter), Up and Down move between lines and are left for moving focus at the first
+(and `on_submit` is Control and Enter, or with `.enter_submits()` Enter alone and Shift and Enter starts a line), Up and Down move between lines and are left for moving focus at the first
 and last, and a selection runs across lines. An input method's text shows in place, underlined, while it's being
 composed (`Event::Compose`).
 There can be several cursors. Cmd or Ctrl and D picks the word at the caret and then adds the next match each time, with

@@ -53,9 +53,59 @@ impl<K: Hash + Eq, V> Recent<K, V> {
     }
 }
 
+/// What was worked out lately, up to a weight. What's still asked for outlives what isn't.
+pub struct Kept<K, V> {
+    now: HashMap<K, (V, usize)>,
+    before: HashMap<K, (V, usize)>,
+    weight: usize,
+}
+
+impl<K: Hash + Eq, V: Clone> Kept<K, V> {
+    pub fn new() -> Kept<K, V> {
+        Kept { now: HashMap::new(), before: HashMap::new(), weight: 0 }
+    }
+
+    pub fn get(&mut self, key: &K) -> Option<V> {
+        if let Some((value, _)) = self.now.get(key) {
+            return Some(value.clone());
+        }
+        let (key, (value, weight)) = self.before.remove_entry(key)?;
+        self.weight += weight;
+        self.now.insert(key, (value.clone(), weight));
+        Some(value)
+    }
+
+    /// Up to twice `most` is kept.
+    pub fn insert(&mut self, key: K, weight: usize, value: V, most: usize) {
+        if self.weight + weight > most {
+            self.before = std::mem::take(&mut self.now);
+            self.weight = 0;
+        }
+        self.weight += weight;
+        self.now.insert(key, (value, weight));
+    }
+
+    pub fn clear(&mut self) {
+        self.now.clear();
+        self.before.clear();
+        self.weight = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LONG, LONG_KEPT, Recent};
+    use super::{Kept, LONG, LONG_KEPT, Recent};
+
+    #[test]
+    fn what_is_asked_for_outlives_what_is_not() {
+        let mut kept = Kept::new();
+        for number in 0..100 {
+            kept.insert(number, 1, number, 10);
+            assert_eq!(kept.get(&0), Some(0));
+        }
+        assert_eq!(kept.get(&50), None);
+        assert!(kept.now.len() + kept.before.len() <= 20);
+    }
 
     #[test]
     fn long_texts_are_kept_only_up_to_a_size() {

@@ -19,7 +19,7 @@ use crate::platform::Cursor;
 use crate::style::{Align, Float, Justify, Length, Number, Style, TextAlign};
 use crate::text::commands::SeenKey;
 use crate::text::line::TextLine;
-use crate::text::plugin::Plugin;
+use crate::text::plugin::{Edits, Plugin};
 use crate::text::rich::{HOLE, RichText, Selected, Spans, TextSpan, TextStyle};
 use crate::tracks::Tracks;
 use crate::ui::layout::Place;
@@ -75,6 +75,9 @@ pub struct TextContent {
     pub weight: u16,
     pub align: TextAlign,
     pub truncate: Truncate,
+    /// None is the usual, which is 1.2.
+    pub line_height: Option<f32>,
+    pub paragraph_space: f32,
     pub spans: Option<Spans>,
 }
 
@@ -87,6 +90,8 @@ impl TextContent {
             weight: 400,
             align: TextAlign::Start,
             truncate: Truncate::None,
+            line_height: None,
+            paragraph_space: 0.0,
             spans: None,
         }
     }
@@ -115,6 +120,7 @@ pub struct InputContent {
     pub code: Option<Code>,
     /// Its styles are edited along with its text.
     pub rich: bool,
+    pub enter_submits: bool,
 }
 
 impl fmt::Debug for InputContent {
@@ -123,7 +129,7 @@ impl fmt::Debug for InputContent {
         let mut shown = words.debug_struct("InputContent");
         shown.field("text", text).field("placeholder", &self.placeholder).field("masked", &self.masked);
         shown.field("multiline", &self.multiline).field("group", &self.group).field("code", &self.code);
-        shown.field("rich", &self.rich).finish()
+        shown.field("rich", &self.rich).field("enter_submits", &self.enter_submits).finish()
     }
 }
 
@@ -261,6 +267,7 @@ pub struct Handlers<M> {
     pub(crate) keys: Option<KeysSeen<M>>,
     pub(crate) plugins: Vec<Plugin>,
     pub(crate) link: Option<Changed<M>>,
+    pub(crate) edited: Option<Told<Edits, M>>,
     pub(crate) rich: Option<Told<RichText, M>>,
     pub(crate) selected: Option<Told<Selected, M>>,
     pub(crate) compose: Option<Changed<M>>,
@@ -339,6 +346,7 @@ impl<M: Clone> Handlers<M> {
             shortcut: self.shortcut.clone().or_else(|| inner.shortcut.clone()),
             keys: self.keys.clone().or_else(|| inner.keys.clone()),
             link: self.link.clone().or_else(|| inner.link.clone()),
+            edited: self.edited.clone().or_else(|| inner.edited.clone()),
             rich: self.rich.clone().or_else(|| inner.rich.clone()),
             selected: self.selected.clone().or_else(|| inner.selected.clone()),
             compose: self.compose.clone().or_else(|| inner.compose.clone()),
@@ -389,6 +397,7 @@ impl<M> Default for Handlers<M> {
             keys: None,
             plugins: Vec::new(),
             link: None,
+            edited: None,
             rich: None,
             selected: None,
             compose: None,
@@ -512,6 +521,7 @@ pub fn input<M>(value: impl Into<String>) -> Element<M> {
         group: None,
         code: None,
         rich: false,
+        enter_submits: false,
     };
     let mut element = Element::from_kind(Kind::Input(content));
     element.focusable = true;
@@ -1102,6 +1112,17 @@ impl<M> Element<M> {
         self
     }
 
+    /// Told what each edit to a field does, before `on_change` or `on_rich_change` has the whole text: which bytes go, what
+    /// replaces them, and where the cursors are after. `Edits::carried` has a place in the text follow along. A change of
+    /// looks alone isn't an edit.
+    pub fn on_edit<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        edited: impl Fn(&Edits) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().edited = Some(Arc::new(move |edits| edited(edits).into_action()));
+        self
+    }
+
     /// Told what a `rich_input` would become, styles and all, after each edit.
     pub fn on_rich_change<Marker, Done: IntoAction<M, Marker>>(
         mut self,
@@ -1152,6 +1173,15 @@ impl<M> Element<M> {
         replaced: impl Fn(&Replaced) -> Done + Send + Sync + 'static,
     ) -> Self {
         self.handlers_mut().replaced = Some(Arc::new(move |what| replaced(what).into_action()));
+        self
+    }
+
+    /// Has Enter do what `on_submit` says in a field of several lines, as for a message, where Shift and Enter still start
+    /// a line. Otherwise it takes Command or Control as well.
+    pub fn enter_submits(mut self) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.enter_submits = true;
+        }
         self
     }
 
@@ -1505,6 +1535,23 @@ impl<M> Element<M> {
         self
     }
 
+    /// How far it is from one line to the next, as so many times the size of the letters. It's 1.2 unless set. A text of
+    /// one line is as tall as ever.
+    pub fn line_height(mut self, times: impl Number) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.line_height = Some(times.to_f32());
+        }
+        self
+    }
+
+    /// Room between each paragraph and the next. A line break starts another paragraph.
+    pub fn paragraph_space(mut self, space: impl Number) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.paragraph_space = space.to_f32();
+        }
+        self
+    }
+
     pub fn font(mut self, family: impl Into<Arc<str>>) -> Self {
         if let Some(content) = self.text_mut() {
             content.font = Some(family.into());
@@ -1725,6 +1772,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 keys,
                 plugins,
                 link,
+                edited,
                 rich,
                 selected,
                 compose,
@@ -1787,6 +1835,8 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 keys: keys.map(|told| carrying!(map, KeysSeen<N>, move |seen: &SeenKey| told(seen).mapped(&map))),
                 plugins,
                 link: link.map(|link| carrying!(map, Changed<N>, move |to: &str| link(to).mapped(&map))),
+                edited: edited
+                    .map(|edited| carrying!(map, Told<Edits, N>, move |edits: &Edits| edited(edits).mapped(&map))),
                 rich: rich
                     .map(|rich| carrying!(map, Told<RichText, N>, move |words: &RichText| rich(words).mapped(&map))),
                 selected: selected.map(
