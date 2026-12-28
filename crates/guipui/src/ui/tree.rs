@@ -761,6 +761,15 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    /// Nothing for one that's pinned, and None where there's no such column.
+    pub(crate) fn column_span(&self, id: NodeId, column: usize) -> Option<Option<(f64, f32)>> {
+        let node = self.at(*self.index.get(&id)?);
+        let Kind::Grid { columns, pinned_columns, .. } = &node.kind else { return None };
+        let pinned = columns.start((*pinned_columns).min(columns.count()));
+        let span = || (columns.start(column) - pinned, columns.extent(column));
+        (column < columns.count()).then(|| (column >= *pinned_columns).then(span))
+    }
+
     pub(crate) fn needs_layout(&self, screen: Size) -> bool {
         self.root.is_some_and(|root| {
             let root = self.at(root);

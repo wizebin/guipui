@@ -5,12 +5,12 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use cosmic_text::{
-    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, LayoutGlyph, Metrics, Shaping, Style,
-    SwashCache, SwashContent, Weight, fontdb,
+    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FeatureTag, FontFeatures, FontSystem, LayoutGlyph, Metrics,
+    Shaping, Style, SwashCache, SwashContent, Weight, fontdb,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::element::{TextContent, Truncate};
+use crate::element::{Features, TextContent, Truncate};
 use crate::geometry::{Point, Rect, Size};
 use crate::paint::Color;
 use crate::style::TextAlign;
@@ -62,6 +62,7 @@ struct MeasureKey {
     weight: u16,
     line_height: Option<u32>,
     paragraph_space: u32,
+    features: Features,
     shaping: Option<Arc<[SpanShaping]>>,
 }
 
@@ -130,6 +131,7 @@ fn measure_key(content: &TextContent, width: f32) -> MeasureKey {
         weight: content.weight,
         line_height: content.line_height.map(f32::to_bits),
         paragraph_space: content.paragraph_space.to_bits(),
+        features: content.features.clone(),
         shaping: content.spans.as_ref().and_then(Spans::shaping).cloned(),
     }
 }
@@ -182,6 +184,14 @@ const STAND_IN_SIZE: f32 = 0.01;
 const TIGHTEST: f32 = 0.1;
 const IS_ROOM: usize = 1;
 
+fn features(content: &TextContent) -> FontFeatures {
+    let mut features = FontFeatures::new();
+    for (name, value) in content.features.iter() {
+        features.set(FeatureTag::new(&name), value);
+    }
+    features
+}
+
 fn attributes<'a>(content: &'a TextContent, shaping: Option<&'a SpanShaping>, hinting: bool) -> Attrs<'a> {
     let font = shaping.and_then(|shaping| shaping.font.as_ref()).or(content.font.as_ref());
     let attrs = match font {
@@ -189,6 +199,7 @@ fn attributes<'a>(content: &'a TextContent, shaping: Option<&'a SpanShaping>, hi
         None => Attrs::new(),
     }
     .weight(Weight(shaping.and_then(|shaping| shaping.weight).unwrap_or(content.weight)))
+    .font_features(features(content))
     .cache_key_flags(if hinting { CacheKeyFlags::empty() } else { CacheKeyFlags::DISABLE_HINTING });
     let Some(shaping) = shaping else { return attrs };
     let attrs = if shaping.italic == Some(true) { attrs.style(Style::Italic) } else { attrs };
@@ -427,9 +438,10 @@ impl Fonts {
         seen: Option<Rect>,
     ) -> PlacedText {
         let mut inner = self.lock();
-        let unwrapped = goes_on(content);
-        let content = &fitted(&mut inner, content, width).0;
-        let text = shape(&mut inner, content, if unwrapped { f32::INFINITY } else { width });
+        let shown = fitted(&mut inner, content, width).0;
+        let room = room_for(&mut inner, content, &shown, width);
+        let content = &shown;
+        let text = shape(&mut inner, content, room);
         let Inner { system, swash, masks, .. } = &mut *inner;
         if masks.len() >= MASK_CACHE_LIMIT {
             masks.clear();
@@ -568,9 +580,15 @@ fn shape(inner: &mut Inner, content: &TextContent, width: f32) -> Arc<Shaped> {
 
 const ELLIPSIS: &str = "\u{2026}";
 
-/// What was cut to fit is one line, however near the edge it comes.
-fn goes_on(content: &TextContent) -> bool {
-    content.truncate != Truncate::None && content.align == TextAlign::Start
+/// The room to lay out what `fitted` gives, as what was cut to fit is one line however near the edge it comes.
+fn room_for(inner: &mut Inner, content: &TextContent, shown: &TextContent, width: f32) -> f32 {
+    let one_line = match content.truncate {
+        Truncate::None => false,
+        _ if content.align == TextAlign::Start => true,
+        Truncate::Clip => shape(inner, shown, f32::INFINITY).lines[0].right() > width,
+        Truncate::End | Truncate::Middle => false,
+    };
+    if one_line { f32::INFINITY } else { width }
 }
 
 fn cut_to(content: &TextContent, line: &str, cut: &Cut) -> TextContent {
@@ -587,7 +605,7 @@ fn fitted(inner: &mut Inner, content: &TextContent, width: f32) -> (TextContent,
     }
     let line = &content.text[paragraphs(&content.text)[0].clone()];
     let whole = cut_to(content, line, &None);
-    if !width.is_finite() {
+    if !width.is_finite() || content.truncate == Truncate::Clip {
         return (whole, None);
     }
     let key = measure_key(content, width);
@@ -642,8 +660,8 @@ impl TextMeasure for Fonts {
             return shape(&mut inner, content, max_width).lines.clone();
         }
         let (shown, cut) = fitted(&mut inner, content, max_width);
-        let width = if goes_on(content) { f32::INFINITY } else { max_width };
-        let lines = shape(&mut inner, &shown, width).lines.clone();
+        let room = room_for(&mut inner, content, &shown, max_width);
+        let lines = shape(&mut inner, &shown, room).lines.clone();
         let Some(cut) = cut else { return lines };
         // The dots stand for all that was cut.
         let real = |at: usize, end: bool| match at {
@@ -668,9 +686,10 @@ impl TextMeasure for Fonts {
             return *size;
         }
         let fitted = fitted(&mut inner, content, max_width);
-        let (content, max_width) = match content.truncate {
-            Truncate::None => (content, max_width),
-            _ => (&fitted.0, f32::INFINITY),
+        let (content, max_width, most) = match content.truncate {
+            Truncate::None => (content, max_width, f32::INFINITY),
+            Truncate::Clip => (&fitted.0, f32::INFINITY, max_width),
+            Truncate::End | Truncate::Middle => (&fitted.0, f32::INFINITY, f32::INFINITY),
         };
         let blocks = blocks(&mut inner, content, max_width);
         let width = blocks.iter().map(|(_, block)| block.width).fold(0.0, f32::max);
@@ -679,7 +698,7 @@ impl TextMeasure for Fonts {
         let first = lines.next().map_or(0.0, |line| line.leading);
         let last = lines.next_back().map_or(first, |line| line.leading);
         let between = (blocks.len() - 1) as f32 * content.paragraph_space;
-        let size = Size::new(width.ceil(), tall + between - (first + last) * 0.5);
+        let size = Size::new(width.ceil().min(most), tall + between - (first + last) * 0.5);
         inner.measured.insert(key, length, size);
         size
     }

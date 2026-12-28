@@ -280,6 +280,26 @@ impl<M: Clone> Ui<M> {
         self.wish(Wish::Row(key.to_owned(), row))
     }
 
+    /// The same for a cell of a grid, both ways. A row or a column that's pinned is in view already.
+    pub fn scroll_to_cell(&mut self, key: &str, row: usize, column: usize) -> bool {
+        self.wish(Wish::Cell(key.to_owned(), row, column))
+    }
+
+    pub(super) fn scroll_to_column_now(&mut self, key: &str, column: usize) -> bool {
+        self.refresh();
+        let Some(node) = self.layout.find(key) else { return false };
+        let Some(span) = self.tree.column_span(node.id, column) else { return false };
+        let Some((start, extent)) = span else { return true };
+        let Some(info) = node.track(Axis::Horizontal) else { return true };
+        let track = (node.id, Axis::Horizontal);
+        let before = (start - info.offset) as f32;
+        let after = before + extent - info.viewport.width;
+        let shift = if before < 0.0 { before } else { after.max(0.0).min(before) };
+        self.scrolls.entry(track).or_default().velocity = 0.0;
+        self.scroll_region(track, f64::from(shift));
+        true
+    }
+
     pub(super) fn scroll_to_row_now(&mut self, key: &str, row: usize) -> bool {
         self.refresh();
         // How tall the rows on the way are may only be known once they're there.

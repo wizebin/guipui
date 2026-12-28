@@ -10,7 +10,8 @@ use crate::access::{Live, Range, Role, Semantics};
 use crate::command::Command;
 use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
 use crate::event::{
-    Direction, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent, ScrollEvent, Shortcut, Swipe, SwipeWay,
+    CellEvent, Direction, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent, ScrollEvent, Shortcut, Swipe,
+    SwipeWay,
 };
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
@@ -72,6 +73,25 @@ pub enum Truncate {
     None,
     End,
     Middle,
+    /// Without an ellipsis.
+    Clip,
+}
+
+type Feature = ([u8; 4], u32);
+
+/// What's asked of a font that can do more than draw its letters, each by its four letters in OpenType, such as `tnum`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Features(Option<Arc<[Feature]>>);
+
+impl Features {
+    pub fn with(&self, name: [u8; 4], value: u32) -> Features {
+        let kept = self.iter().filter(|(other, _)| *other != name);
+        Features(Some(kept.chain([(name, value)]).collect()))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ([u8; 4], u32)> {
+        self.0.iter().flat_map(|features| features.iter().copied())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +105,7 @@ pub struct TextContent {
     /// None is the usual, which is 1.2.
     pub line_height: Option<f32>,
     pub paragraph_space: f32,
+    pub features: Features,
     pub spans: Option<Spans>,
 }
 
@@ -99,6 +120,7 @@ impl TextContent {
             truncate: Truncate::None,
             line_height: None,
             paragraph_space: 0.0,
+            features: Features::default(),
             spans: None,
         }
     }
@@ -274,6 +296,7 @@ pub struct Handlers<M> {
     pub(crate) key_change: Option<KeyChanged<M>>,
     pub(crate) carry: Option<Carries>,
     pub(crate) item: Option<Arc<str>>,
+    pub(crate) cells: Option<Told<CellEvent, M>>,
     pub(crate) item_over: Option<ItemMoved<M>>,
     pub(crate) item_drop: Option<Told<ItemOver, M>>,
     pub(crate) pinch: Option<Told<Pinch, M>>,
@@ -364,6 +387,7 @@ impl<M: Clone> Handlers<M> {
             key_change: self.key_change.clone().or_else(|| inner.key_change.clone()),
             carry: self.carry.clone().or_else(|| inner.carry.clone()),
             item: self.item.clone().or_else(|| inner.item.clone()),
+            cells: self.cells.clone().or_else(|| inner.cells.clone()),
             item_over: self.item_over.clone().or_else(|| inner.item_over.clone()),
             item_drop: self.item_drop.clone().or_else(|| inner.item_drop.clone()),
             pinch: self.pinch.clone().or_else(|| inner.pinch.clone()),
@@ -416,6 +440,7 @@ impl<M> Default for Handlers<M> {
             key_change: None,
             carry: None,
             item: None,
+            cells: None,
             item_over: None,
             item_drop: None,
             pinch: None,
@@ -469,6 +494,7 @@ pub struct Element<M> {
     pub(crate) sticks: bool,
     pub(crate) culls: bool,
     pub(crate) selection_group: bool,
+    pub(crate) selection_column: Option<usize>,
     pub(crate) transition: Option<f32>,
     pub(crate) focus_scope: bool,
     pub(crate) autofocus: bool,
@@ -665,6 +691,7 @@ impl<M> Element<M> {
             sticks: false,
             culls: false,
             selection_group: false,
+            selection_column: None,
             transition: None,
             focus_scope: false,
             autofocus: false,
@@ -739,6 +766,7 @@ impl<M> Element<M> {
         let only = self.paint == plain
             && content.align == TextAlign::Start
             && content.truncate == Truncate::None
+            && content.features == Features::default()
             && self.children.is_empty()
             && self.key.is_none()
             && self.semantics.is_none()
@@ -751,6 +779,7 @@ impl<M> Element<M> {
             && self.provides.is_empty()
             && !(self.focusable || self.blocks_pointer || self.clips || self.selectable || self.bare || self.sticks)
             && !(self.culls || self.selection_group || self.focus_scope || self.autofocus)
+            && self.selection_column.is_none()
             && self.states.is_none()
             && self.handlers.is_none()
             && self.motion.is_none()
@@ -812,6 +841,7 @@ impl<M> Element<M> {
             sticks: outer.sticks || self.sticks,
             culls: outer.culls || self.culls,
             selection_group: outer.selection_group || self.selection_group,
+            selection_column: outer.selection_column.or(self.selection_column),
             transition: outer.transition.or(self.transition),
             focus_scope: outer.focus_scope || self.focus_scope,
             autofocus: outer.autofocus || self.autofocus,
@@ -1128,6 +1158,17 @@ impl<M> Element<M> {
     /// done from a keyboard.
     pub fn drag_item(mut self, item: impl Into<Arc<str>>) -> Self {
         self.handlers_mut().item = Some(item.into());
+        self
+    }
+
+    /// For selecting cells of a grid or rows of a list: hears a press on one, each that it's dragged to, and its end. Held
+    /// past an edge, it scrolls on. Do nothing for the press to have no more of it. A finger is only heard as it taps, and a
+    /// field in a cell keeps its own presses.
+    pub fn on_cells<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        told: impl Fn(&CellEvent) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().cells = Some(Arc::new(move |event| told(event).into_action()));
         self
     }
 
@@ -1527,6 +1568,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Which column of a `selection_group` this and what's in it are. What's selected from one stays in it, as for one side
+    /// of a comparison.
+    pub fn selection_column(mut self, column: usize) -> Self {
+        self.selection_column = Some(column);
+        self
+    }
+
     /// Leaves children far outside the view out of layout until they're scrolled near. They keep their state.
     pub fn cull(mut self) -> Self {
         self.culls = true;
@@ -1770,6 +1818,29 @@ impl<M> Element<M> {
         self
     }
 
+    /// Keeps text to one line, cut off at the edge where there's no room for it.
+    pub fn no_wrap(mut self) -> Self {
+        if let Kind::Text(content) = &mut self.kind {
+            content.truncate = Truncate::Clip;
+            self.clips = true;
+        }
+        self
+    }
+
+    /// Has every digit take as much room, in a font that can, so that numbers line up and stay still as they change.
+    pub fn even_digits(self) -> Self {
+        self.font_feature(*b"tnum", 1)
+    }
+
+    /// Turns on something a font can do, or with 0 turns it off: `*b"liga"` for the joining of letters, or `*b"zero"` for
+    /// a slash through zero. One that can't carries on as it was.
+    pub fn font_feature(mut self, name: [u8; 4], value: u32) -> Self {
+        if let Some(content) = self.text_mut() {
+            content.features = content.features.with(name, value);
+        }
+        self
+    }
+
     pub fn text_align(mut self, align: TextAlign) -> Self {
         if let Some(content) = self.text_mut() {
             content.align = align;
@@ -1955,6 +2026,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 key_change,
                 carry,
                 item,
+                cells,
                 item_over,
                 item_drop,
                 pinch,
@@ -2011,6 +2083,8 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                     .map(|told| carrying!(map, KeyChanged<N>, move |change: &KeyChange| told(change).mapped(&map))),
                 carry,
                 item,
+                cells: cells
+                    .map(|told| carrying!(map, Told<CellEvent, N>, move |over: &CellEvent| told(over).mapped(&map))),
                 item_over: item_over
                     .map(|told| carrying!(map, ItemMoved<N>, move |over: Option<&ItemOver>| told(over).mapped(&map))),
                 item_drop: item_drop
@@ -2087,6 +2161,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             sticks: self.sticks,
             culls: self.culls,
             selection_group: self.selection_group,
+            selection_column: self.selection_column,
             transition: self.transition,
             focus_scope: self.focus_scope,
             autofocus: self.autofocus,

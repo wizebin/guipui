@@ -1,6 +1,7 @@
 use guipui::element::{Element, column, row, text};
 use guipui::geometry::{Point, Rect, Size};
 use guipui::paint::Color;
+use guipui::style::TextAlign;
 use guipui::text::TextMeasure;
 use guipui::text::fonts::Fonts;
 use guipui::text::line::TextLine;
@@ -131,4 +132,38 @@ fn only_the_lines_in_view_are_placed_and_parts_keep_their_colours() {
     assert!(top[first].y > top[0].y && colored[first..first + 4].iter().all(|colored| *colored));
     let below = place(Some(Rect::new(0.0, 1000.0, 200.0, 30.0)));
     assert!(below.iter().any(|glyph| (1000..1030).contains(&glyph.y)));
+}
+
+fn inter() -> Fonts {
+    let fonts = Fonts::new();
+    fonts.load(include_bytes!("../../guipui-window/fonts/Inter.ttf").to_vec());
+    fonts
+}
+
+#[test]
+fn digits_are_even_when_asked_and_letters_stay_apart() {
+    let fonts = inter();
+    let width = |element: Element<()>| fonts.width(&content(element));
+    assert!((width(text("1111")) - width(text("0000"))).abs() > 1.0);
+    assert!((width(text("1111").even_digits()) - width(text("0000").even_digits())).abs() < 0.001);
+    let size = fonts.measure(&content(text("1111").even_digits()), f32::INFINITY);
+    assert_eq!(size.width, width(text("1111").even_digits()).ceil());
+}
+
+#[test]
+fn text_that_does_not_wrap_is_cut_off_at_its_edge() {
+    let fonts = inter();
+    for align in [TextAlign::Start, TextAlign::Center, TextAlign::End] {
+        let cut = content(text(NAME.repeat(8)).no_wrap().text_align(align));
+        let whole = fonts.width(&cut);
+        assert_eq!(fonts.lines(&cut, 60.0).len(), 1, "{align:?}");
+        assert_eq!(fonts.measure(&cut, 60.0).width, 60.0);
+        assert!(whole > 200.0 && fonts.measure(&cut, f32::INFINITY).width == whole.ceil());
+        assert!(!fonts.fitted_text(&cut, 60.0).contains('\u{2026}'));
+    }
+    let line = || text(NAME.repeat(8)).key("line").no_wrap();
+    let mut ui: Ui<()> =
+        Ui::new(Size::new(60.0, 100.0), column().child(row().width(60).child(line()).child(text("end").shrink(0))));
+    assert!(ui.rect("line").right() <= 60.0);
+    assert_eq!(ui.rect("line").height, 20.0);
 }

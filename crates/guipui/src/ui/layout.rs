@@ -95,6 +95,7 @@ pub struct Props<M> {
     pub sticks: bool,
     pub culls: bool,
     pub selection_group: bool,
+    pub selection_column: Option<usize>,
     pub transition: Option<f32>,
     pub focus_scope: bool,
     pub autofocus: bool,
@@ -217,6 +218,7 @@ impl<M> Node<M> {
                 || !handlers.buttons.is_empty()
                 || handlers.track.is_some()
                 || handlers.scroll.is_some()
+                || handlers.cells.is_some()
                 || !handlers.swipes.is_empty()
                 || handlers.hover.is_some()
         });

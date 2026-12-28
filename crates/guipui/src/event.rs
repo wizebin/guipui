@@ -173,6 +173,18 @@ pub enum SwipeWay {
     UpOrDown,
 }
 
+/// The main button pressed on a cell of a grid, or a row of a list, and dragged on over others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellEvent {
+    /// `Move` only comes as it gets to another cell.
+    pub phase: PointerPhase,
+    pub row: usize,
+    /// Always 0 in a list.
+    pub column: usize,
+    pub clicks: u32,
+    pub modifiers: Modifiers,
+}
+
 /// Something being dragged inside the window, over an element that takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemOver {

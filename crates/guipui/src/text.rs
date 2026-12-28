@@ -29,7 +29,13 @@ pub struct TextLayout {
 }
 
 pub trait TextMeasure: Send + Sync {
+    /// The room it's given when it's shown, which is a whole number of pixels wide. `width` isn't rounded.
     fn measure(&self, content: &TextContent, max_width: f32) -> Size;
+
+    /// How wide its widest line is if nothing wraps, as for how far apart the letters of a font of even width are.
+    fn width(&self, content: &TextContent) -> f32 {
+        self.lines(content, f32::INFINITY).iter().map(TextLine::right).fold(0.0, f32::max)
+    }
 
     /// There's always at least one, even with no text.
     fn lines(&self, content: &TextContent, max_width: f32) -> Arc<[TextLine]>;

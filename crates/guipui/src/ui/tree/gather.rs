@@ -13,11 +13,14 @@ pub(crate) struct Gathered<'a> {
     pub text: String,
     count: usize,
     joint: char,
+    /// The one column that's wanted, and the one that's being read.
+    only: Option<usize>,
+    column: Option<usize>,
 }
 
 impl<'a> Gathered<'a> {
-    pub(crate) fn new(from: (&'a Way, usize), to: (&'a Way, usize)) -> Gathered<'a> {
-        Gathered { from, to, text: String::new(), count: 0, joint: '\n' }
+    pub(crate) fn new(from: (&'a Way, usize), to: (&'a Way, usize), only: Option<usize>) -> Gathered<'a> {
+        Gathered { from, to, text: String::new(), count: 0, joint: '\n', only, column: None }
     }
 
     fn passes(&self, way: &Way) -> bool {
@@ -71,13 +74,15 @@ impl<M: Clone> Tree<M> {
         if apart || !gathered.passes(way) {
             return;
         }
+        let outside = gathered.column;
+        gathered.column = node.props.selection_column.or(outside);
         let before = gathered.count;
         let beside = matches!(node.kind, Kind::Line { axis } | Kind::Wrap { axis } if axis == Axis::Horizontal);
         let sideways = matches!(node.kind, Kind::List { axis: Axis::Horizontal, .. });
         let joint = if beside || sideways { '\t' } else { '\n' };
         match &node.kind {
             Kind::Text(content) => {
-                if node.props.selectable {
+                if node.props.selectable && (gathered.only.is_none() || gathered.only == gathered.column) {
                     gathered.take(way, &content.text);
                 }
             }
@@ -112,6 +117,7 @@ impl<M: Clone> Tree<M> {
                 }
             }
         }
+        gathered.column = outside;
     }
 
     fn gather_cell(&mut self, index: usize, cell: (usize, usize), way: &mut Way, gathered: &mut Gathered) {

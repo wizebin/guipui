@@ -42,6 +42,8 @@ pub(super) struct Together {
     /// What a double or triple press took, which stays selected however it's dragged on.
     picked: [End; 2],
     by: By,
+    /// The only one it's in, of a group that has them.
+    column: Option<usize>,
 }
 
 impl Together {
@@ -63,6 +65,12 @@ impl<M: Clone> Ui<M> {
         let nodes = &self.layout.nodes;
         let above = |at: &usize| nodes[*at].parent.filter(|_| !nodes[*at].floating);
         successors(Some(index), above).find(|at| nodes[*at].selection_group)
+    }
+
+    fn column_in(&self, group: usize, index: usize) -> Option<usize> {
+        let nodes = &self.layout.nodes;
+        let mut up = successors(Some(index), |at| nodes[*at].parent).take_while(|at| *at != group);
+        up.find_map(|at| nodes[at].selection_column)
     }
 
     fn way_in(&self, group: usize, index: usize) -> Way {
@@ -99,6 +107,9 @@ impl<M: Clone> Ui<M> {
         let node = &self.layout.nodes[index];
         let (Content::Text(content), true) = (&node.content, node.selectable) else { return None };
         let group = self.selection_around(index).filter(|group| self.layout.nodes[*group].id == together.group)?;
+        if together.column.is_some() && self.column_in(group, index) != together.column {
+            return None;
+        }
         let way = self.way_in(group, index);
         let [from, to] = together.ends();
         if way < from.way || way > to.way {
@@ -148,13 +159,15 @@ impl<M: Clone> Ui<M> {
         let (anchor, caret) = (self.end_at(group, index, anchor), self.end_at(group, index, caret));
         let by = if by_word { By::Word } else { By::Letter };
         let picked = [anchor.clone(), caret.clone()];
-        self.put_together(Together { group: self.layout.nodes[group].id, anchor, caret, picked, by });
+        let column = self.column_in(group, index);
+        self.put_together(Together { group: self.layout.nodes[group].id, anchor, caret, picked, by, column });
         true
     }
 
     pub(super) fn mark_group(&mut self, index: usize) -> bool {
         let Some(group) = self.selection_around(index) else { return false };
         let group = self.layout.nodes[group].id;
+        let column = self.together().filter(|together| together.group == group).and_then(|together| together.column);
         let from = End { id: None, way: Way::new(), byte: 0 };
         let to = End { id: None, way: vec![(usize::MAX, 0)], byte: usize::MAX };
         self.put_together(Together {
@@ -163,6 +176,7 @@ impl<M: Clone> Ui<M> {
             caret: to.clone(),
             picked: [from, to],
             by: By::Text,
+            column,
         });
         true
     }
@@ -180,11 +194,11 @@ impl<M: Clone> Ui<M> {
         let [from, to] = together.ends().map(End::clone);
         let (anchor, caret) = if first { (to, from) } else { (from, to) };
         let picked = [anchor.clone(), anchor.clone()];
-        self.put_together(Together { group: together.group, anchor, caret, picked, by: By::Letter });
+        self.put_together(Together { anchor, caret, picked, by: By::Letter, ..*together });
     }
 
     /// The text of a group nearest to somewhere, and where in it that is. On the same line comes before nearer by.
-    fn nearest_in(&self, group: usize, position: Point) -> Option<(usize, usize, View)> {
+    fn nearest_in(&self, group: usize, column: Option<usize>, position: Point) -> Option<(usize, usize, View)> {
         let apart = |at: f32, start: f32, end: f32| (start - at).max(at - end).max(0.0);
         let away = |index: usize| {
             let rect = self.layout.nodes[index].visible_rect();
@@ -192,7 +206,10 @@ impl<M: Clone> Ui<M> {
         };
         let nodes = &self.layout.nodes;
         let shown = (group..nodes.len()).filter(|index| nodes[*index].selectable && nodes[*index].is_visible());
-        let own = shown.filter(|index| self.selection_around(*index) == Some(group));
+        let own = shown.filter(|index| {
+            self.selection_around(*index) == Some(group)
+                && (column.is_none() || self.column_in(group, *index) == column)
+        });
         let nearest = own
             .map(|index| (away(index), index))
             .min_by(|(first, _), (second, _)| first.0.total_cmp(&second.0).then(first.1.total_cmp(&second.1)));
@@ -220,12 +237,14 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn press_together(&mut self, index: usize, position: Point) -> bool {
         let Some(group) = self.group_pressed(index) else { return false };
-        let Some((index, under, view)) = self.nearest_in(group, position) else { return false };
+        let Some((index, under, view)) = self.nearest_in(group, None, position) else { return false };
         let count = self.count_click(position);
         self.picked = None;
         let id = self.layout.nodes[group].id;
         let held = self.marked.take().and_then(|marked| marked.together).filter(|held| held.group == id);
         if let Some(held) = held.filter(|_| self.modifiers.shift && count == 1) {
+            let near = held.column.and_then(|_| self.nearest_in(group, held.column, position));
+            let (index, under) = near.map_or((index, under), |(index, under, _)| (index, under));
             let caret = self.end_at(group, index, under);
             let picked = [held.anchor.clone(), held.anchor.clone()];
             self.put_together(Together { caret, picked, by: By::Letter, ..*held });
@@ -238,14 +257,15 @@ impl<M: Clone> Ui<M> {
             _ => (By::Text, (0, text.len())),
         };
         let (anchor, caret) = (self.end_at(group, index, start), self.end_at(group, index, end));
-        self.put_together(Together { group: id, picked: [anchor.clone(), caret.clone()], anchor, caret, by });
+        let column = self.column_in(group, index);
+        self.put_together(Together { group: id, picked: [anchor.clone(), caret.clone()], anchor, caret, by, column });
         true
     }
 
     pub(super) fn drag_together(&mut self, position: Point) {
         let Some(together) = self.together() else { return };
         let Some(group) = self.layout.index.get(&together.group).copied() else { return };
-        let Some((index, under, view)) = self.nearest_in(group, position) else { return };
+        let Some((index, under, view)) = self.nearest_in(group, together.column, position) else { return };
         let text = &view.shown.text;
         let [first, last] = &together.picked;
         let here = self.end_at(group, index, under);
@@ -265,8 +285,8 @@ impl<M: Clone> Ui<M> {
         if same(&anchor, &together.anchor) && same(&caret, &together.caret) {
             return;
         }
-        let (group, picked, by) = (together.group, together.picked.clone(), together.by);
-        self.put_together(Together { group, anchor, caret, picked, by });
+        let (group, picked, by, column) = (together.group, together.picked.clone(), together.by, together.column);
+        self.put_together(Together { group, anchor, caret, picked, by, column });
     }
 
     pub(super) fn drags_together(&self, press: &Press) -> bool {
@@ -285,15 +305,21 @@ impl<M: Clone> Ui<M> {
         self.pulling = if pulls { self.pulling + seconds } else { 0.0 };
     }
 
-    /// The regions that scroll as a selection is held past their edges, and how fast.
+    /// The regions that scroll as a selection, of text or of cells, is held past their edges, and how fast.
     pub(super) fn pulled(&self) -> Option<(Point, Vec<(Track, f32)>)> {
-        let press = self.presses.iter().find(|press| self.drags_together(press))?;
+        let press = self.presses.iter().find(|press| press.celled.is_some() || self.drags_together(press))?;
         let edge = if press.kind == PointerKind::Touch { FINGER_EDGE } else { 0.0 };
         if (press.last - press.start).length() < DRAG_SLOP {
             return Some((press.last, Vec::new()));
         }
-        let group = self.layout.index.get(&self.together()?.group).copied()?;
-        let (index, ..) = self.nearest_in(group, press.last)?;
+        let index = match press.celled {
+            Some(celled) => self.layout.index.get(&celled.holder).copied()?,
+            None => {
+                let together = self.together()?;
+                let group = self.layout.index.get(&together.group).copied()?;
+                self.nearest_in(group, together.column, press.last)?.0
+            }
+        };
         let pull = |(region, info): (usize, crate::ui::layout::ScrollInfo)| {
             let at = info.axis.of(press.last);
             let (start, end) = (info.axis.start(&info.viewport) + edge, info.axis.end(&info.viewport) - edge);
@@ -305,21 +331,24 @@ impl<M: Clone> Ui<M> {
         Some((press.last, self.scroll_chain(index).into_iter().filter_map(pull).collect()))
     }
 
-    pub(super) fn pull_together(&mut self, seconds: f32) {
+    pub(super) fn pull_held(&mut self, seconds: f32, messages: &mut Vec<M>) {
         let Some((position, pulled)) = self.pulled() else { return };
         self.keep_pulling(!pulled.is_empty(), seconds);
         for (track, speed) in pulled {
             self.scroll_region(track, f64::from(speed * seconds));
         }
         self.refresh();
-        self.drag_together(position);
+        match self.presses.iter().position(|press| press.celled.is_some()) {
+            Some(place) => self.drag_cells(place, position, messages),
+            None => self.drag_together(position),
+        }
     }
 
     pub(super) fn text_together(&mut self) -> Option<String> {
         let marked = self.marked.as_ref()?;
         let together = marked.together.as_deref()?;
         let [from, to] = together.ends();
-        let mut gathered = Gathered::new(from.place(), to.place());
+        let mut gathered = Gathered::new(from.place(), to.place(), together.column);
         if !together.is_empty() {
             self.tree.gather(together.group, &mut gathered);
         }

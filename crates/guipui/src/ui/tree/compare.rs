@@ -37,6 +37,7 @@ pub(super) fn props_of<M: Clone>(element: &Element<M>) -> Props<M> {
         sticks: element.sticks,
         culls: element.culls,
         selection_group: element.selection_group,
+        selection_column: element.selection_column,
         transition: element.transition,
         focus_scope: element.focus_scope,
         autofocus: element.autofocus,
@@ -81,6 +82,7 @@ pub(super) fn same_props<M>(props: &Props<M>, element: &Element<M>) -> bool {
         && props.sticks == element.sticks
         && props.culls == element.culls
         && props.selection_group == element.selection_group
+        && props.selection_column == element.selection_column
         && props.transition == element.transition
         && props.focus_scope == element.focus_scope
         && props.autofocus == element.autofocus

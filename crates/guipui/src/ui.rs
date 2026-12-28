@@ -1,6 +1,7 @@
 //! The interface as it runs: give it a root and events, and draw what it says.
 
 mod act;
+mod cells;
 mod code;
 mod cursors;
 mod draw;
@@ -44,6 +45,7 @@ use crate::profile::{self, Phase};
 use crate::text::menu::TextMenu;
 use crate::text::rich::Selected;
 use crate::text::{FixedMeasure, TextMeasure};
+use crate::ui::cells::Celled;
 use crate::ui::edit::{Edit, Marked};
 use crate::ui::layout::{Layout, Node, ScrollInfo};
 use crate::ui::lift::Lifted;
@@ -164,8 +166,10 @@ struct Presses {
     count: u32,
 }
 
+#[derive(Clone, Copy)]
 struct Press {
     clicks: u32,
+    celled: Option<Celled>,
     pointer: PointerId,
     start: Point,
     last: Point,
@@ -856,7 +860,6 @@ impl<M: Clone> Ui<M> {
             }
         }
         self.hold_text();
-        self.pull_together(seconds);
         let dragged: Vec<Track> = self.presses.iter().filter_map(|press| press.dragging).collect();
         let moving: Vec<(Track, f32)> = self
             .scrolls
@@ -873,6 +876,7 @@ impl<M: Clone> Ui<M> {
         }
         self.ease_paints();
         let mut messages = self.timed_messages();
+        self.pull_held(seconds, &mut messages);
         self.pull_lifted(seconds, &mut messages);
         self.tell_rested(&mut messages);
         self.report(&mut messages);

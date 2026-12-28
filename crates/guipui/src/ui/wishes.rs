@@ -11,6 +11,7 @@ pub enum Wish {
     Select(String, Range<usize>),
     Offset(String, f64),
     Row(String, usize),
+    Cell(String, usize, usize),
     Start(String),
     End(String),
 }
@@ -45,6 +46,9 @@ impl<M: Clone> Ui<M> {
             Wish::Select(key, part) => self.select_now(key, part.clone()),
             Wish::Offset(key, offset) => self.scroll_to_now(key, *offset),
             Wish::Row(key, row) => self.scroll_to_row_now(key, *row),
+            Wish::Cell(key, row, column) => {
+                self.scroll_to_row_now(key, *row) && self.scroll_to_column_now(key, *column)
+            }
             Wish::Start(key) => self.scroll_all(key, -1.0),
             Wish::End(key) => self.scroll_all(key, 1.0),
         }

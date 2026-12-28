@@ -371,8 +371,9 @@ impl<M: Clone> Ui<M> {
         }
         let stale = |press: &Press| press.idle >= STALE_PRESS_SECONDS && !press.captured && press.swiping.is_none();
         self.presses.retain(|press| press.pointer != pointer && !stale(press));
-        self.presses.push(Press {
+        let mut press = Press {
             clicks: self.counted.count,
+            celled: None,
             pointer,
             start: position,
             last: position,
@@ -388,7 +389,11 @@ impl<M: Clone> Ui<M> {
             idle: 0.0,
             began: self.now,
             exploring: false,
-        });
+        };
+        if let Some(index) = target.filter(|_| mouse && !captured && !selecting && thumb.is_none()) {
+            press.celled = self.press_cells(index, &press, &mut messages);
+        }
+        self.presses.push(press);
         if let Some(mut response) = self.begin_pinch(pointer) {
             response.messages.splice(0..0, messages);
             return response;
@@ -471,6 +476,11 @@ impl<M: Clone> Ui<M> {
             let response = self.pointer_cancel(pointer);
             self.carried_out = Some(files).filter(|files| !files.is_empty());
             return response;
+        }
+        if press.celled.is_some() {
+            let mut messages = Vec::new();
+            self.drag_cells(press_index, position, &mut messages);
+            return Response { messages, consumed: true };
         }
         if press.captured {
             let action = self.pointer_event(target, press.pointing(PointerPhase::Move, position));
@@ -610,6 +620,8 @@ impl<M: Clone> Ui<M> {
         if press.exploring {
             return Response::consumed();
         }
+        let mut messages = Vec::new();
+        self.release_cells(&press, &mut messages);
         let Some(target) = press.target else {
             self.press_off(None);
             return Response::ignored();
@@ -625,8 +637,10 @@ impl<M: Clone> Ui<M> {
         }
         if !press.kind.is_precise() {
             self.press_off(self.layout.index.get(&target).copied());
+            if let Some(index) = self.layout.index.get(&target).copied().filter(|_| !press.captured) {
+                self.tap_cells(index, &press, &mut messages);
+            }
         }
-        let mut messages = Vec::new();
         if press.captured
             && let Some(index) = self.layout.index.get(&target).copied()
             && let Some(action) = self.pointer_event(index, press.pointing(PointerPhase::Up, position))
@@ -700,6 +714,7 @@ impl<M: Clone> Ui<M> {
         }
         let press = self.presses.remove(press_index);
         let mut messages = Vec::new();
+        self.release_cells(&press, &mut messages);
         if press.captured
             && let Some(index) = press.target.and_then(|target| self.layout.index.get(&target).copied())
             && let Some(action) = self.pointer_event(index, press.pointing(PointerPhase::Up, press.last))

@@ -265,3 +265,25 @@ fn what_is_selected_is_drawn_so() {
     drag(&mut ui, (0.0, 30.0), (299.0, 70.0));
     assert_eq!(ui.display_list().len(), plain + 3);
 }
+
+#[test]
+fn a_selection_stays_in_the_column_it_began_in() {
+    let side = |words: String, column: usize| row().width(100).selection_column(column).child(line(words));
+    let entry = move |place: usize| {
+        row().height(20).child(side(format!("old {place}"), 0)).child(side(format!("new {place}"), 1))
+    };
+    let mut ui = made(list(1000, 20, entry).key("list").selection_group());
+    for (from, end, name) in [((1.0, 30.0), (250.0, 75.0), "old"), ((101.0, 30.0), (10.0, 75.0), "new")] {
+        down(&mut ui, from.0, from.1);
+        to(&mut ui, end.0, end.1);
+        up(&mut ui, end.0, end.1);
+        let words = picked(&mut ui);
+        assert!(
+            !words.contains('\t') && words.lines().all(|line| name.starts_with(&line[..3.min(line.len())])),
+            "{words}"
+        );
+        assert!(words.starts_with(&format!("{name} 1\n{name} 2")), "{words}");
+    }
+    ui.press_shortcut(&Shortcut::main(Key::Character('a')));
+    assert_eq!(picked(&mut ui), (0..1000).map(|place| format!("new {place}")).collect::<Vec<_>>().join("\n"));
+}

@@ -91,6 +91,11 @@ pub fn bring_into_view<M>(key: impl Into<String>) -> Action<M> {
     Action::Wish(Wish::Show(key.into()))
 }
 
+/// Scrolls the grid with this key both ways, until a cell of it is in view.
+pub fn scroll_to_cell<M>(key: impl Into<String>, row: usize, column: usize) -> Action<M> {
+    Action::Wish(Wish::Cell(key.into(), row, column))
+}
+
 /// Scrolls the list or grid with this key until a row of it is in view.
 pub fn scroll_to_row<M>(key: impl Into<String>, row: usize) -> Action<M> {
     Action::Wish(Wish::Row(key.into(), row))
