@@ -1,5 +1,5 @@
 use crate::element::{Element, InputContent};
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::platform::is_apple;
 use crate::style::Float;
@@ -11,9 +11,13 @@ use crate::ui::edit::{Edit, word_round};
 use crate::ui::layout::Content;
 use crate::ui::{MenuLook, Ui};
 
+/// About a line, over where a finger pressed.
+const FINGER: f32 = 24.0;
+
 pub(super) struct Opened {
     target: NodeId,
     at: Point,
+    around: Option<Rect>,
     pub focus: Option<NodeId>,
 }
 
@@ -84,10 +88,21 @@ impl<M: Clone> Ui<M> {
             Some(Point::new(x, inner.y + editing.caret.bottom() - editing.scroll.y))
         };
         let at = position.or_else(|| caret().filter(|_| input)).unwrap_or(middle);
-        self.text_menu = Some(Opened { target: id, at, focus: input.then_some(id) });
+        self.text_menu = Some(Opened { target: id, at, around: None, focus: input.then_some(id) });
         self.redraw_text_menu = true;
         self.stale = true;
+        self.keep_menu_clear();
         true
+    }
+
+    /// What a finger selected may move under the menu, as when the keyboard opens.
+    pub(super) fn keep_menu_clear(&mut self) {
+        let Some(opened) = self.text_menu.as_ref().filter(|_| self.by_finger) else { return };
+        let around = self.reach_of_handles().unwrap_or(Rect::new(opened.at.x, opened.at.y - FINGER, 0.0, FINGER));
+        if let Some(opened) = self.text_menu.as_mut().filter(|opened| opened.around != Some(around)) {
+            opened.around = Some(around);
+            (self.redraw_text_menu, self.stale) = (true, true);
+        }
     }
 
     fn point_at_input(&mut self, index: usize, position: Option<Point>) {
@@ -142,13 +157,14 @@ impl<M: Clone> Ui<M> {
     pub(super) fn drawn_text_menu(&self) -> Option<Element<M>> {
         let opened = self.text_menu.as_ref()?;
         let ink = self.layout.get(opened.target)?.ink;
-        let menu = TextMenu { at: opened.at, items: self.text_menu_items(opened.target), ink };
+        let around = opened.around;
+        let menu = TextMenu { at: opened.at, items: self.text_menu_items(opened.target), ink, around };
         let drawn = match &self.text_menu_look {
             MenuLook::Usual => text_menu(&menu),
             MenuLook::Own(draw) => draw(&menu),
             MenuLook::Off => return None,
         };
-        let place = drawn.style.float.unwrap_or(Float::at(opened.at));
+        let place = drawn.style.float.unwrap_or(around.map_or(Float::at(opened.at), Float::around));
         Some(drawn.float(place))
     }
 

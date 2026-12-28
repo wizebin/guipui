@@ -122,7 +122,8 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         if border_width > 0.0 {
             inner = coverage((distance + border_width) * stretch);
         }
-        return in.fill * inner + border_color(in) * (outer - inner);
+        let border = border_color(in);
+        return in.fill * inner + (border + in.fill * (1.0 - border.a)) * (outer - inner);
     }
     if mode == 6u {
         // A piece of a line, with how far along it and aside of it this is, and what it's cut to in the border's place.

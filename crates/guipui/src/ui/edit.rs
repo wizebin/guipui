@@ -380,7 +380,7 @@ pub(super) fn words(text: &str) -> impl DoubleEndedIterator<Item = (usize, &str)
     })
 }
 
-fn previous(text: &str, index: usize, by_word: bool) -> usize {
+pub(super) fn previous(text: &str, index: usize, by_word: bool) -> usize {
     let before = &text[..index];
     if by_word {
         let words = words(before).rev();

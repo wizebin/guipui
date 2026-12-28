@@ -217,3 +217,49 @@ fn shift_and_f10_open_the_menu_of_what_has_the_focus() {
     ui.focus_key("plain");
     assert_eq!(ui.press_shortcut(&Shortcut::new(Key::Function(10)).shift()).messages, ["menu"]);
 }
+
+#[test]
+fn a_finger_past_the_words_picks_the_last_one() {
+    let mut ui: Ui<Msg> = Ui::new(
+        Size::new(400.0, 200.0),
+        input("one two ").key("field").width(300).height(40).on_change(|_: &str| None::<Msg>),
+    );
+    down(&mut ui, 280.0, 20.0);
+    hold(&mut ui);
+    assert_eq!(ui.selection().as_deref(), Some("two"));
+}
+
+#[test]
+fn the_menu_leaves_what_a_finger_picked_in_sight() {
+    for room_above in [0.0, 200.0] {
+        let field = input("one two three").key("field").width(300).height(40);
+        let page = column().child(column().height(room_above)).child(field.on_change(|_: &str| None::<Msg>));
+        let mut ui: Ui<Msg> = Ui::new(Size::new(400.0, 400.0), page);
+        down(&mut ui, 4.0, room_above + 20.0);
+        hold(&mut ui);
+        up(&mut ui, 4.0, room_above + 20.0);
+        let (menu, field) = (ui.rect("text-menu-Copy"), ui.rect("field"));
+        assert!(if room_above > 0.0 { menu.bottom() < field.y + 12.0 } else { menu.y > field.y + 28.0 }, "{menu:?}");
+        assert!(ui.find("text-menu-Redo").is_none(), "there's nothing to redo");
+        let knobs = ui
+            .display_list()
+            .into_iter()
+            .filter(|command| matches!(command, DrawCommand::Rect { rect, .. } if rect.width == 11.0));
+        assert_eq!(knobs.count(), 2);
+    }
+}
+
+#[test]
+fn the_menu_follows_what_is_picked_as_the_keyboard_opens() {
+    let field = input("one two three").key("field").width(300).height(40);
+    let page = column().fill().child(column().expand(1)).child(field.on_change(|_: &str| None::<Msg>));
+    let mut ui: Ui<Msg> = Ui::new(Size::new(400.0, 600.0), page);
+    down(&mut ui, 4.0, 580.0);
+    hold(&mut ui);
+    up(&mut ui, 4.0, 580.0);
+    ui.run(0.1);
+    ui.set_keyboard(250.0);
+    ui.run(0.1);
+    let (menu, field) = (ui.rect("text-menu-Copy"), ui.rect("field"));
+    assert!(field.bottom() <= 350.0 && menu.bottom() < field.y + 12.0 && menu.y > field.y - 80.0, "{menu:?} {field:?}");
+}

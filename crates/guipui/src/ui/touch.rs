@@ -1,11 +1,13 @@
 use crate::element::{TextContent, Truncate};
 use crate::event::PointerId;
-use crate::geometry::{Point, Rect};
+use crate::geometry::{Insets, Point, Rect};
+use crate::id::NodeId;
 use crate::paint::display::DrawCommand;
 use crate::paint::{Border, Color, Corners, Sides};
 use crate::style::TextAlign;
-use crate::ui::edit::{Marked, word_round};
+use crate::ui::edit::{Marked, previous, word_round};
 use crate::ui::layout::Content;
+use crate::ui::tree::OVER;
 use crate::ui::{Asking, Press, Ui};
 
 const KNOB: f32 = 11.0;
@@ -14,6 +16,16 @@ const HANDLE: Color = Color::hex(0x3b_82f6);
 const LENS: (f32, f32) = (132.0, 44.0);
 const LENS_ABOVE: f32 = 26.0;
 const MAGNIFIED: f32 = 1.6;
+
+/// The word a finger is on, or the one before the space it's on.
+fn word_held(text: &str, under: usize) -> (usize, usize) {
+    let (start, end) = word_round(text, under);
+    if start > 0 && text[start..end].trim().is_empty() {
+        word_round(text, previous(text, start, false))
+    } else {
+        (start, end)
+    }
+}
 
 struct Handle {
     index: usize,
@@ -61,6 +73,17 @@ impl<M: Clone> Ui<M> {
         let below = |(index, stem): (usize, Rect)| (index, Point::new(stem.x, stem.bottom() + KNOB * 0.5), stem, false);
         let made = first.map(above).into_iter().chain(last.map(below));
         made.map(|(index, knob, stem, first)| Handle { index, knob, stem, first }).collect()
+    }
+
+    /// All that's selected, with its handles, or the caret.
+    pub(super) fn reach_of_handles(&self) -> Option<Rect> {
+        let [first, last] = self.selected_ends()?;
+        let ((index, first), (_, last)) = (first.or(last)?, last.or(first)?);
+        let shown = self.layout.nodes[index].visible_rect();
+        let (top, bottom) = (first.y.max(shown.y) - KNOB, last.bottom().min(shown.bottom()) + KNOB);
+        let (left, right) = if first.y == last.y { (first.x, last.x) } else { (shown.x, shown.right()) };
+        let (left, right) = (left.max(shown.x), right.min(shown.right()));
+        Some(Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0)))
     }
 
     pub(super) fn grab_handle(&mut self, position: Point) -> Option<usize> {
@@ -164,13 +187,13 @@ impl<M: Clone> Ui<M> {
             let under = self.index_under(index, &content, position);
             self.focus_pressed(id);
             let whole = content.text.text.len();
-            let word = if content.masked { (0, whole) } else { word_round(&content.text.text, under) };
+            let word = if content.masked { (0, whole) } else { word_held(&content.text.text, under) };
             let (start, end) = if content.is_empty() { (0, 0) } else { word };
             self.picked = (start < end).then_some((start, end));
             self.place_caret(id, end, start);
         } else if let Some(view) = self.text_view(index) {
             let under = self.mark_under(index, &view, position);
-            let (start, end) = word_round(&view.shown.text, under);
+            let (start, end) = word_held(&view.shown.text, under);
             self.picked = Some((start, end));
             if !self.mark_in_group(id, start, end, true) {
                 self.mark(id, start, end);
@@ -195,11 +218,16 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn touch_marks(&self) -> Vec<DrawCommand> {
         let mut commands = Vec::new();
+        let menu = self.layout.get(NodeId::ROOT.keyed(OVER)).map(|menu| menu.rect);
         for Handle { index, knob, stem, .. } in self.handles() {
             let node = &self.layout.nodes[index];
             let clip = node.clip;
             if clip.is_empty() || !clip.contains(Point::new(stem.x.clamp(clip.x, clip.right() - 0.5), stem.center().y))
             {
+                continue;
+            }
+            // With no room to be clear of them, the menu is over them.
+            if menu.is_some_and(|menu| !menu.intersect(&stem.inset(Insets::all(-KNOB))).is_empty()) {
                 continue;
             }
             let fill = node.paint.selection.map_or(HANDLE, |marked| marked.with_alpha(1.0));

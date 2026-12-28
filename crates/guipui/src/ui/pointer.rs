@@ -323,6 +323,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn pointer_down(&mut self, pointer: PointerId, position: Point, kind: PointerKind) -> Response<M> {
+        self.just_pressed = true;
         self.pulling = 0.0;
         let mouse = kind.is_precise();
         let grabbed = if mouse { None } else { self.grab_handle(position) };

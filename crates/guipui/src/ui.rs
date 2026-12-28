@@ -293,6 +293,9 @@ pub struct Ui<M> {
     scrollbars: Option<Scrollbars>,
     hints: Option<Hints>,
     hinted: Option<(NodeId, f64)>,
+    /// Pressed, so its hint has nothing more to say until something else is pointed at.
+    hushed: Option<NodeId>,
+    just_pressed: bool,
     pixel_snap: Option<f32>,
     platform: Box<dyn Platform>,
     marked: Option<Marked>,
@@ -378,6 +381,8 @@ impl<M: Clone> Ui<M> {
             scrollbars: None,
             hints: None,
             hinted: None,
+            hushed: None,
+            just_pressed: false,
             pixel_snap: None,
             platform: Box::new(NoPlatform),
             marked: None,
@@ -668,6 +673,7 @@ impl<M: Clone> Ui<M> {
             self.text_menu = None;
             self.redraw_text_menu = true;
         }
+        self.keep_menu_clear();
         self.follow_values();
         self.sync_scopes();
         self.keep_focus_place();
@@ -891,6 +897,7 @@ impl<M: Clone> Ui<M> {
             Event::PointerUp { pointer, position } => {
                 let response = self.pointer_up(pointer, position);
                 self.pressures.remove(&pointer);
+                self.just_pressed = true;
                 response
             }
             Event::PointerCancel { pointer } => {

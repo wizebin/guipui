@@ -1,3 +1,5 @@
+use std::iter::successors;
+
 use crate::element::TextContent;
 use crate::geometry::{Rect, Size};
 use crate::id::NodeId;
@@ -65,14 +67,20 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn follow_hint(&mut self) {
+        let nodes = &self.layout.nodes;
+        // Not of what a menu came from, for what's in the menu.
+        let above = |index: &usize| nodes[*index].parent.filter(|_| !nodes[*index].floating);
         let hinted = |id: Option<NodeId>| {
-            let hinted = |id: &NodeId| self.layout.get(*id).is_some_and(|node| node.hint.is_some());
-            self.chain(id).into_iter().find(hinted)
+            let index = self.layout.index.get(&id?).copied();
+            successors(index, above).find(|index| nodes[*index].hint.is_some()).map(|index| nodes[index].id)
         };
-        let wanted = match self.presses.is_empty() && self.hints.is_some() {
-            true => hinted(self.hover).or_else(|| hinted(self.focus)),
-            false => None,
-        };
+        let about = hinted(self.hover).or_else(|| hinted(self.focus));
+        if std::mem::take(&mut self.just_pressed) || !self.presses.is_empty() {
+            self.hushed = about;
+        } else if self.hushed != about {
+            self.hushed = None;
+        }
+        let wanted = about.filter(|_| self.presses.is_empty() && self.hints.is_some() && self.hushed.is_none());
         if wanted != self.hinted.map(|(id, _)| id) {
             self.hinted = wanted.map(|id| (id, self.now));
             self.undrawn = true;

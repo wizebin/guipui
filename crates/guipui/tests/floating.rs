@@ -216,3 +216,23 @@ fn the_inspector_says_what_is_under_the_pointer() {
     });
     assert_eq!(said.as_deref(), Some("save · Button · 120×40 at 0, 0"));
 }
+
+#[test]
+fn a_hint_is_gone_once_what_it_is_about_is_pressed() {
+    let menu = column().float(Float::below()).child(row().key("item").size(40, 40).on_press(Msg::Picked("item")));
+    let more = row().key("more").size(40, 40).on_press(Msg::Picked("more")).hint("Deletes").child(menu);
+    let mut ui: Ui<Msg> = Ui::new(Size::new(400.0, 300.0), column().size(400, 300).child(more));
+    ui.set_hints(Some(guipui::paint::display::Hints::default()));
+    ui.click_key("more");
+    ui.run(1.0);
+    assert_eq!(hint_shown(&mut ui), None, "it was pressed");
+    let (pointer, position, kind) =
+        (guipui::event::PointerId(1), Point::new(20.0, 20.0), guipui::event::PointerKind::Touch);
+    ui.handle(Event::PointerDown { pointer, position, kind });
+    ui.handle(Event::PointerUp { pointer, position });
+    ui.run(1.0);
+    assert_eq!(hint_shown(&mut ui), None, "so it was, with a finger");
+    ui.focus_key("item");
+    ui.run(1.0);
+    assert_eq!(hint_shown(&mut ui), None, "it's not about what's in the menu");
+}

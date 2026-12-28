@@ -726,6 +726,7 @@ impl Target<'_> {
                 false => 0.0,
             };
             let fill: [f32; 4] = std::array::from_fn(|channel| from[channel] + (to[channel] - from[channel]) * along);
+            let edge: [f32; 4] = std::array::from_fn(|channel| edge[channel] + fill[channel] * (1.0 - edge[3]));
             std::array::from_fn(|channel| fill[channel] * inner + edge[channel] * (outer - inner))
         };
         for y in bounds.top..bounds.bottom {

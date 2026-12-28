@@ -24,6 +24,9 @@ use crate::ui::layout::{Components, Content, Node, Props};
 use crate::ui::tree::sizing::{pitch, tiles_across};
 use crate::ui::tree::uneven::Uneven;
 
+/// The menu of text, over everything.
+pub(super) const OVER: &str = "guipui-over";
+
 const OVERSCAN: usize = 1;
 const MEASURE_MEMORY: usize = 6;
 /// Keeps the ids of links apart from those of the elements in the same text.
@@ -261,7 +264,7 @@ impl<M: Clone> Tree<M> {
     pub(crate) fn reconcile_over(&mut self, over: Option<&Element<M>>) {
         self.reclaim();
         self.epoch += 1;
-        let id = NodeId::ROOT.keyed("guipui-over");
+        let id = NodeId::ROOT.keyed(OVER);
         let index = over.map(|over| self.reconcile(None, over, id, id));
         if let Some(old) = self.over.filter(|old| Some(*old) != index) {
             self.orphans.push(old);

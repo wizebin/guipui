@@ -162,6 +162,7 @@ pub fn run() -> Result<(), RunError> {
         width: 1120,
         height: 780,
         fonts: fonts(),
+        fills_edges: true,
         tray: Some(tray::tray()),
         ..Window::default()
     };

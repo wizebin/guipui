@@ -4,10 +4,15 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## Next
 
-Nothing to change, unless you fill in every field of `Window`, which has a new `fills_edges`.
+Nothing to change, unless you fill in every field of `Window` or `TextMenu`, or match on every `Anchor`. They have a new `fills_edges`,
+`around` and `Around`.
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
+- **The menu of text** is a short bar for a finger, clear of what's selected. One of your own is told of that by `TextMenu::around`.
+- **`Float::around`** puts something above a part of the window, or below it.
+- **Hints** go once what they're about is pressed, and never show for what's in a menu that came from it.
+- **A border that's partly clear** shows the background of its own element through it, not what's behind that.
 - **`Request::Background`** changes what's behind the interface.
 - **For a host of your own**: `Ui::set_safe_area`, `Ui::set_keyboard` and `Ui::set_fills_edges`.
 

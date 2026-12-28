@@ -68,6 +68,10 @@ column()
     .child(safe_edges(&[Edge::Bottom], tabs).background(theme.surface))
 ```
 
+They're at the sides as well: of a phone that's turned, and of an iPhone Duo, whose clock and camera have a strip of their own. Keep
+the middle of the page clear with `safe_edges(&[Edge::Left, Edge::Right], ..)`. On a Duo an application built with Xcode 27.0 ends
+beside the strip, and one built with 27.1 or later has it to draw on.
+
 For anything else, `cx.safe_area()` gives a component the four distances. They're zero on a desk, and where the interface
 doesn't fill the edges, so the same code is right everywhere. Menus and other floating things stay clear of them by themselves.
 

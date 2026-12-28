@@ -84,6 +84,8 @@ pub enum Anchor {
     Over,
     Screen,
     At(Point),
+    /// Above this, or below it.
+    Around(Rect),
 }
 
 /// Where something that floats goes. With no room there it goes to the other side, and it stays in the window.
@@ -131,6 +133,11 @@ impl Float {
         Float::new(Anchor::At(point))
     }
 
+    /// Above `rect`, or below it with no room there.
+    pub const fn around(rect: Rect) -> Float {
+        Float::new(Anchor::Around(rect))
+    }
+
     pub const fn align(mut self, align: Align) -> Float {
         self.align = align;
         self
@@ -158,12 +165,13 @@ impl Float {
         if self.anchor == Anchor::Screen {
             return Point::new(surface.x, surface.y);
         }
+        let parent = if let Anchor::Around(rect) = &self.anchor { rect } else { parent };
         let (left, top) = (surface.x + FLOAT_MARGIN, surface.y + FLOAT_MARGIN);
         let (right, bottom) = (surface.right() - FLOAT_MARGIN, surface.bottom() - FLOAT_MARGIN);
         let across = lined_up(parent.x, parent.width, size.width);
         let down = lined_up(parent.y, parent.height, size.height);
         let (x, y) = match self.anchor {
-            Anchor::Below | Anchor::Above => {
+            Anchor::Below | Anchor::Above | Anchor::Around(_) => {
                 let after = self.anchor == Anchor::Below;
                 (across, beside(parent.y - self.gap, parent.bottom() + self.gap, size.height, top, bottom, after))
             }

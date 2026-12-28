@@ -58,7 +58,7 @@ fn sidebar_line(theme: &Theme, key: String, title: &str, chosen: bool, message: 
         )
 }
 
-fn sidebar(app: &App) -> Element<Msg> {
+fn sidebar(app: &App, safe: Insets) -> Element<Msg> {
     let theme = app.theme;
     let line = |entry: &Entry| {
         let chosen = app.open == Some(entry.id);
@@ -95,7 +95,8 @@ fn sidebar(app: &App) -> Element<Msg> {
     let edge = Border { width: 1.0, colors: Sides { top: clear, left: clear, bottom: clear, right: theme.line } };
     let themes = segmented(&theme, "theme", &Preset::NAMES, Preset::of(&theme) as usize, Callback::new(Msg::preset));
     column()
-        .width(SIDEBAR)
+        .width(SIDEBAR + safe.left)
+        .padding(Insets { right: 0.0, ..safe })
         .shrink(0)
         .paint(Paint { background: Some(theme.surface), border: Some(edge), ..Paint::default() })
         .child(column().pad(10).child(search))
@@ -257,15 +258,15 @@ fn menu_button(theme: &Theme, name: &str, label: &str, message: Msg) -> Element<
         .child(icon(Icon::Menu, 22.0, theme.text))
 }
 
-fn top_bar(app: &App) -> Element<Msg> {
+fn top_bar(app: &App, safe: Insets) -> Element<Msg> {
     let theme = app.theme;
     let title = app.open.and_then(find).map_or("Kitchen sink", |entry| entry.title);
     let clear = Color::TRANSPARENT;
     let edge = Border { width: 1.0, colors: Sides { top: clear, left: clear, right: clear, bottom: theme.line } };
     row()
-        .height(52)
+        .height(52.0 + safe.top)
         .shrink(0)
-        .pad_xy(4, 0)
+        .padding(Insets { top: safe.top, left: 4.0 + safe.left, right: 4.0 + safe.right, bottom: 0.0 })
         .gap(4)
         .align(Align::Center)
         .paint(Paint { background: Some(theme.surface), border: Some(edge), ..Paint::default() })
@@ -273,10 +274,12 @@ fn top_bar(app: &App) -> Element<Msg> {
         .child(text(title).font_size(16).weight(600).color(theme.text).truncate().expand(1))
 }
 
-fn in_drawer(app: &App, page: Element<Msg>) -> Element<Msg> {
-    let props =
-        DrawerProps { size: SIDEBAR, ..DrawerProps::new("drawer", "Menu", app.drawer, Callback::new(Msg::Drawer)) };
-    drawer(props, sidebar(app), page)
+fn in_drawer(app: &App, safe: Insets, page: Element<Msg>) -> Element<Msg> {
+    let props = DrawerProps {
+        size: SIDEBAR + safe.left,
+        ..DrawerProps::new("drawer", "Menu", app.drawer, Callback::new(Msg::Drawer))
+    };
+    drawer(props, sidebar(app, safe), page)
 }
 
 fn window(cx: &mut Cx, app: &App) -> Element<Msg> {
@@ -287,14 +290,19 @@ fn window(cx: &mut Cx, app: &App) -> Element<Msg> {
         Some(entry) => entry_page(app, entry),
         None => home(app),
     };
-    let across = if narrow { 12 } else { 24 };
+    let safe = cx.safe_area();
+    let (across, down) = if narrow { (12.0, 16.0) } else { (24.0, 26.0) };
+    let left = if narrow { safe.left } else { 0.0 };
+    let round = Insets { top: down, right: across + safe.right, bottom: down + safe.bottom, left: across + left };
     let page = scroll()
         .key(format!("page-{}", app.open.unwrap_or("home")))
         .expand(1)
         .align(Align::Center)
-        .pad_xy(across, if narrow { 16 } else { 26 })
+        .padding(round)
         .child(page.width(Length::Fill(1.0)).max_width(PAGE));
-    let frame = if narrow { column().child(top_bar(app)) } else { row().child(sidebar(app)) };
+    let page =
+        if narrow { page } else { column().expand(1).padding(Insets { top: safe.top, ..Insets::ZERO }).child(page) };
+    let frame = if narrow { column().child(top_bar(app, safe)) } else { row().child(sidebar(app, safe)) };
     let frame = frame.size(Length::Fill(1.0), Length::Fill(1.0)).child(page);
     let flow = app.flow.clone();
     let tapped = move |_: &SeenKey| -> Option<Msg> {
@@ -318,7 +326,7 @@ fn window(cx: &mut Cx, app: &App) -> Element<Msg> {
         .command(Command::simple("quit", "Closes the application.", Msg::Quit).title("Quit"))
         .on_keys(tapped)
         .child(app.behind.0.then(|| backdrop(&app.flow, Palette::quiet(&theme))))
-        .child(if narrow { in_drawer(app, frame) } else { frame })
+        .child(if narrow { in_drawer(app, safe, frame) } else { frame })
 }
 
 pub fn view(app: &App) -> Element<Msg> {
