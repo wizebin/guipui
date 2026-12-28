@@ -1,0 +1,91 @@
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::Asked;
+use crate::run::{heard, show};
+
+fn tools() -> Result<PathBuf, String> {
+    let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+    let told = ["ANDROID_HOME", "ANDROID_SDK_ROOT"].into_iter().filter_map(env::var_os).map(PathBuf::from);
+    let usual = ["Library/Android/sdk", "Android/Sdk", "AppData/Local/Android/Sdk"].map(|place| home.join(place));
+    let found = told.chain(usual).find(|place| place.join("platform-tools").exists());
+    found.ok_or_else(|| "Android's tools weren't found. Install Android Studio, or set ANDROID_HOME".to_owned())
+}
+
+fn kind(asked: &Asked) -> &'static str {
+    if asked.release { "release" } else { "debug" }
+}
+
+/// Builds it, and gives the folder it's in.
+fn made(folder: &Path, asked: &Asked) -> Result<PathBuf, String> {
+    let script = folder.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
+    let task = if asked.release { ":app:assembleRelease" } else { ":app:assembleDebug" };
+    show(Command::new(script).current_dir(folder).env("ANDROID_HOME", tools()?).args([task, "--quiet"]))?;
+    Ok(folder.join("app/build/outputs/apk").join(kind(asked)))
+}
+
+pub fn build(folder: &Path, asked: &Asked) -> Result<(), String> {
+    println!("{}", made(folder, asked)?.display());
+    Ok(())
+}
+
+/// Reads lines of an id, a tab and `device`.
+fn devices(listed: &str) -> Vec<&str> {
+    listed
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(_, is)| *is == "device")
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// What Gradle was told the application's id is.
+fn id_in(settings: &str) -> Option<&str> {
+    settings.lines().map(str::trim).find(|line| line.starts_with("applicationId"))?.split('"').nth(1)
+}
+
+pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
+    let program = tools()?.join("platform-tools/adb");
+    let listed = heard(Command::new(&program).arg("devices"))?;
+    let found = devices(&listed);
+    let device = match (&asked.device, found.as_slice()) {
+        (Some(wanted), _) => wanted.as_str(),
+        (None, [only]) => only,
+        (None, []) => return Err("there's no phone plugged in, and no emulator open".to_owned()),
+        (None, several) => return Err(format!("which one? --device is one of {}", several.join(", "))),
+    };
+    let settings = std::fs::read_to_string(folder.join("app/build.gradle.kts")).map_err(|why| why.to_string())?;
+    let id = id_in(&settings).ok_or("app/build.gradle.kts has no applicationId")?;
+    let package = made(folder, asked)?.join(format!("app-{}.apk", kind(asked)));
+    let phone = |doing: &[&str]| {
+        let mut command = Command::new(&program);
+        command.args(["-s", device]).args(doing);
+        command
+    };
+    show(phone(&["install", "-r"]).arg(package))?;
+    heard(&mut phone(&["shell", "am", "force-stop", id]))?;
+    heard(&mut phone(&["logcat", "-c"]))?;
+    heard(&mut phone(&["shell", "am", "start", "-W", "-n", &format!("{id}/.MainActivity")]))?;
+    let process = heard(&mut phone(&["shell", "pidof", id]))?;
+    show(&mut phone(&["logcat", "--pid", process.trim()]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{devices, id_in};
+
+    #[test]
+    fn only_phones_that_answer_are_counted() {
+        let listed = "List of devices attached\nemulator-5554\tdevice\nR5CT\tunauthorized\n\n";
+        assert_eq!(devices(listed), ["emulator-5554"]);
+    }
+
+    #[test]
+    fn the_id_is_read_from_gradles_settings() {
+        assert_eq!(
+            id_in("    namespace = \"a.b\"\n    applicationId = \"com.example.app\"\n"),
+            Some("com.example.app")
+        );
+    }
+}

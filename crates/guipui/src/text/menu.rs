@@ -22,26 +22,27 @@ pub struct TextMenu {
     pub ink: Color,
 }
 
+/// Which has fingers and no keys.
+const ON_PHONE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
 fn line<M>(item: &TextMenuItem, ink: Color, faint: Color) -> Element<M> {
     let title = item.command.title();
+    let shortcuts = item.command.shortcuts();
+    let shown = shortcuts.first().filter(|_| !ON_PHONE);
+    let (height, size) = if ON_PHONE { (42, 16) } else { (26, 13) };
     let lit = |paint| Paint { background: Some(Color::hex(0x3b_82f6).with_alpha(0.3)), ..paint };
     let line = row()
         .key(format!("text-menu-{title}"))
         .role(Role::MenuItem)
         .label(title)
-        .height(26)
+        .height(height)
         .pad_xy(10, 0)
         .gap(24)
         .radius(4)
         .align(Align::Center)
-        .child(text(title).font_size(13).color(if item.enabled { ink } else { faint }))
+        .child(text(title).font_size(size).color(if item.enabled { ink } else { faint }))
         .child(spacer())
-        .child(
-            text(item.command.shortcuts().first().map_or(String::new(), ToString::to_string))
-                .font_size(12)
-                .color(faint)
-                .decorative(),
-        );
+        .child(text(shown.map_or(String::new(), ToString::to_string)).font_size(12).color(faint).decorative());
     if item.enabled {
         line.on_press(item.command).hovered(lit).focused(lit).cursor(Cursor::Pointer)
     } else {

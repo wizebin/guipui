@@ -1,8 +1,10 @@
 //! A window on winit and wgpu with a guipui interface in it. Falls back to the CPU with no GPU.
 //!
 //! [`app::run_app`] takes an [`app::App`], which is what most applications want. [`run`] is the shortest way to show something.
-// A page has one window, no tray and no menus of the system's, so what serves them goes unused.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+// Clippy asks for what is already so there.
+#![cfg_attr(target_os = "android", allow(clippy::missing_const_for_thread_local))]
+// A page or a phone has one window, no tray and no menus of the system's, so what serves them goes unused.
+#![cfg_attr(any(target_arch = "wasm32", target_os = "ios", target_os = "android"), allow(dead_code))]
 
 #[cfg(not(target_arch = "wasm32"))]
 mod address;
@@ -22,11 +24,15 @@ mod menus;
 pub mod multi_window;
 pub mod pad;
 mod pane;
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+pub mod phone;
 mod screen;
 pub mod started;
 mod system;
 #[cfg(feature = "tray")]
 pub mod tray;
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android", test))]
+mod typed;
 mod viewport;
 mod visit;
 #[cfg(target_arch = "wasm32")]
@@ -55,6 +61,8 @@ use guipui::text::fonts::Fonts;
 use guipui::ui::{Options, Ui};
 use guipui_host::{LINE_PIXELS, default_families};
 use winit::event_loop::{EventLoop, EventLoopProxy};
+#[cfg(target_os = "android")]
+use winit::platform::android::EventLoopBuilderExtAndroid;
 #[cfg(target_os = "macos")]
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 #[cfg(target_arch = "wasm32")]
@@ -64,7 +72,7 @@ use winit::platform::web::EventLoopExtWebSys;
 use crate::dialog::DialogAsked;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::handover::first;
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
 use crate::handover::{hand_over, listen};
 use crate::host::Host;
 use crate::link::Link;
@@ -76,6 +84,12 @@ use crate::link::is_scheme;
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
 use crate::pad::{Pad, PadButton, usual};
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use crate::phone::INTER;
+#[cfg(target_os = "android")]
+use crate::phone::android::activity;
+#[cfg(target_os = "ios")]
+use crate::phone::ios;
 use crate::started::Started;
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 use crate::system::carry::Carried;
@@ -129,6 +143,9 @@ pub struct Window {
     pub on_top: bool,
     /// Off opens it hidden, for `Request::Visible` to show.
     pub visible: bool,
+    /// Draws behind a phone's clock and camera too, where only the background is otherwise. Pad what has to be clear of
+    /// them with `cx.safe_area()`.
+    pub fills_edges: bool,
     /// Off keeps it out of the Dock or the taskbar.
     pub in_dock: bool,
     /// Where its top left corner goes, in logical pixels of the desktop.
@@ -237,7 +254,7 @@ impl Window {
         for font in &self.fonts {
             fonts.load(font.clone());
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
         if !own {
             fonts.load(INTER.to_vec());
         }
@@ -274,6 +291,7 @@ impl Default for Window {
             transparent: false,
             on_top: false,
             visible: true,
+            fills_edges: false,
             in_dock: true,
             position: None,
             display: None,
@@ -395,6 +413,8 @@ pub enum Request {
     Cover(bool),
     OnTop(bool),
     ClickThrough(bool),
+    /// What `Window::background` is from now on. A phone writes its clock in whichever of black and white shows on it.
+    Background(Color),
     Drag,
     /// Opens a web page in the browser, or begins a letter with `mailto:`. In a browser it leaves for it.
     Visit(String),
@@ -649,26 +669,32 @@ fn start<M: Clone + 'static>(
 ) -> Result<(), RunError> {
     logger::stand_in();
     #[cfg(not(target_arch = "wasm32"))]
-    let first = match &window.only_copy {
+    let first = match window.only_copy.as_ref().filter(|_| !cfg!(any(target_os = "ios", target_os = "android"))) {
         Some(name) => match first(&format!("only-{name}"), &Started::now().written()) {
             Some(first) => Some(first),
             None => return Ok(()),
         },
         None => None,
     };
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     let scheme = own_scheme(&window);
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     let followed = scheme.as_ref().and_then(|scheme| address_among(scheme, std::env::args_os().skip(1)));
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     let reused = scheme.filter(|_| window.links_reuse_window && first.is_none());
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     if let (Some(scheme), Some(address)) = (&reused, &followed)
         && hand_over(scheme, address)
     {
         return Ok(());
     }
     let mut builder = EventLoop::with_user_event();
+    #[cfg(target_os = "ios")]
+    ios::prepare();
+    #[cfg(target_os = "android")]
+    if let Some(activity) = activity() {
+        builder.with_android_app(activity);
+    }
     #[cfg(target_os = "macos")]
     {
         // It quits without asking, and guipui has its own.
@@ -683,9 +709,11 @@ fn start<M: Clone + 'static>(
     let _connection = event_loop.owned_display_handle();
     #[cfg(target_arch = "wasm32")]
     prepare(event_loop.create_proxy(), window.hash_links);
+    #[cfg(target_os = "ios")]
+    ios::hear(event_loop.create_proxy());
     #[cfg(target_os = "macos")]
     let links = window.scheme.as_ref().and_then(|_| Links::hear(event_loop.create_proxy()));
-    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     {
         if let Some(address) = &followed {
             let _ = event_loop.create_proxy().send_event(Wake::Link(Link::parse(address)));

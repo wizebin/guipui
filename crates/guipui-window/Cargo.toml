@@ -34,7 +34,7 @@ pollster = "0.4"
 web-time = "1.1"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], optional = true }
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"], optional = true }
 
@@ -70,6 +70,19 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSGeometry", "NSString", "NSURL"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-graphics"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSRange", "NSSet", "NSString", "NSURL", "NSValue"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIAccessibility", "UIApplication", "UIGeometry", "UIInterface", "UIOpenURLContext", "UIResponder", "UIScene", "UISceneOptions", "UISceneSession", "UIScrollView", "UITextField", "UITextInputTraits", "UITextView", "UITraitCollection", "UIView", "UIWindow", "UIWindowScene", "block2", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# What winit starts with. It says how much of the edges the system keeps from this one on.
+android-activity = "0.6.2"
+android_system_properties = "0.1"
+jni = "0.22"
+winit = { version = "0.30", features = ["android-game-activity"] }
 
 [dev-dependencies]
 guipui = { path = "../guipui", features = ["testing"] }

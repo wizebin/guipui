@@ -85,7 +85,6 @@ impl Link {
         *self == Link::default()
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code, reason = "only a browser has an address to keep up"))]
     pub(crate) fn same_page(&self, other: &Link) -> bool {
         self.segments == other.segments
     }

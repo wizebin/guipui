@@ -37,6 +37,7 @@ pub mod plane;
 pub mod progress;
 pub mod reorder;
 pub mod rich;
+pub mod safe_area;
 pub mod scrollbar;
 pub mod select;
 pub mod shortcuts;

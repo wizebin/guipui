@@ -171,6 +171,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
+ "simd_cesu8",
  "thiserror 2.0.24",
 ]
 
@@ -1985,8 +1986,12 @@ dependencies = [
  "arboard",
  "clipboard-win",
  "guipui",
+ "jni",
+ "log",
+ "ndk-context",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
 ]
 
 [[package]]
@@ -2056,6 +2061,9 @@ version = "0.4.1"
 dependencies = [
  "accesskit",
  "accesskit_winit",
+ "android-activity",
+ "android_system_properties",
+ "dispatch2",
  "drag",
  "gilrs",
  "guipui",
@@ -2063,6 +2071,7 @@ dependencies = [
  "guipui-gpu",
  "guipui-host",
  "guipui-wgpu",
+ "jni",
  "js-sys",
  "log",
  "muda",
@@ -2071,6 +2080,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit 0.3.2",
  "pollster 0.4.0",
  "rfd",
  "rustix 1.1.7",

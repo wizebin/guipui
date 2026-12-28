@@ -3,13 +3,17 @@ use std::ffi::OsString;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::process::{Command, Stdio};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::thread;
 
+#[cfg(target_os = "android")]
+use crate::phone::android;
+#[cfg(target_os = "ios")]
+use crate::phone::ios;
 #[cfg(target_os = "linux")]
 use crate::system::portal;
 #[cfg(target_arch = "wasm32")]
@@ -38,7 +42,17 @@ fn open(address: &str) {
     web::go(address);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "ios")]
+fn open(address: &str) {
+    ios::visit(address);
+}
+
+#[cfg(target_os = "android")]
+fn open(address: &str) {
+    android::visit(address);
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn open(address: &str) {
     let (program, first): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("/usr/bin/open", &[])
@@ -52,7 +66,7 @@ fn open(address: &str) {
     begin(command, address);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn begin(mut command: Command, what: &str) {
     match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         Ok(mut child) => drop(thread::spawn(move || child.wait())),
@@ -60,10 +74,11 @@ fn begin(mut command: Command, what: &str) {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+/// Nothing happens in a browser or on a phone, which keep files to themselves.
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 pub(crate) fn show_file(_path: &Path) {}
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(crate) fn show_file(path: &Path) {
     match std::path::absolute(path) {
         Ok(path) if path.exists() => pick_out(path),

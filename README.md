@@ -26,7 +26,7 @@ to stay as it is, fork it.
 
 It's young, and some things aren't there:
 
-- Phones only get it through a browser. There are no native iOS or Android windows.
+- iPhones and Android are new, and have mostly been tried in simulators. Files can't be chosen there yet.
 - Pens, controllers, screen readers and Safari have had far less use than a mouse and keyboard in Chrome or a window.
 - On Linux and in a browser, files can be dropped on a window but not dragged out of it.
 - It's a few hundred crates, mostly for text and the GPU, and a first build takes a minute or so.
@@ -77,6 +77,7 @@ fn main() -> Result<(), RunError> {
 | [What there is](docs/reference.md) | How it works, and every feature a part at a time. |
 | [The kitchen sink](examples/kitchen-sink) | Everything on show, with the code beside it, and a "How do I..." table. |
 | [What changed](docs/changes.md) | What to change for a new version, and what it adds. |
+| [On a phone](docs/mobile.md) | iPhones and Android: beginning, the edges of the screen, the keyboard, links, and giving it to others. |
 | [Accessibility](docs/accessibility.md) | Screen readers, and a checklist for elements of your own. |
 | [AI clients](docs/mcp.md) | Letting an AI read and use an application, and what it can't do. |
 

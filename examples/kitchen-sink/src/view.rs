@@ -81,11 +81,14 @@ fn sidebar(app: &App) -> Element<Msg> {
         let words = if found.is_empty() { "Nothing by that name".to_owned() } else { format!("{} found", found.len()) };
         std::iter::once(heading(&words)).chain(found.into_iter().map(line)).collect()
     };
-    let held = if is_apple() { "Cmd" } else { "Ctrl" };
+    let hint = match cfg!(any(target_os = "ios", target_os = "android")) {
+        true => "Search".to_owned(),
+        false => format!("Search, {} K", if is_apple() { "Cmd" } else { "Ctrl" }),
+    };
     let search = field(&theme, app.search.as_str())
         .key(SEARCH)
         .label("Search the gallery")
-        .placeholder(format!("Search, {held} K"))
+        .placeholder(hint)
         .on_change(|text| Msg::Search(text.to_owned()))
         .on_submit(Msg::OpenFirst);
     let clear = Color::TRANSPARENT;

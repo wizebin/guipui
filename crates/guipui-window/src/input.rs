@@ -5,7 +5,7 @@ use guipui_host::LINE_PIXELS;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::PhysicalKey;
 use winit::keyboard::{Key as WindowKey, NamedKey};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::CursorIcon;
 
@@ -82,7 +82,12 @@ pub fn wheel(delta: &MouseScrollDelta, scale: f32, step: f32) -> Point {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn unmodified(event: &KeyEvent) -> WindowKey {
+    event.logical_key.clone()
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn unmodified(event: &KeyEvent) -> WindowKey {
     event.key_without_modifiers()
 }

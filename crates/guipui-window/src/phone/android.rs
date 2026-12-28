@@ -1,0 +1,224 @@
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+use android_activity::input::{ImeOptions, InputType, TextInputAction, TextInputState, TextSpan};
+use android_activity::ndk::configuration::UiModeNight;
+use android_activity::{AndroidApp, InsetType};
+use android_system_properties::AndroidSystemProperties;
+use guipui::geometry::Insets;
+use guipui::paint::Color;
+use guipui::platform::Preferences;
+use guipui::ui::edit::Typing;
+use guipui_host::phone::java::{ask, words};
+use jni::objects::JObject;
+use jni::{Env, jni_sig, jni_str};
+use winit::window::Window;
+
+use crate::link::Link;
+use crate::phone::is_light;
+use crate::phone::mirror::{Held, Mirror};
+use crate::typed::Typed;
+
+/// What Android starts an application with.
+pub type Activity = AndroidApp;
+
+static ACTIVITY: Mutex<Option<Activity>> = Mutex::new(None);
+static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Mutex::default);
+
+/// `APPEARANCE_LIGHT_STATUS_BARS` and `APPEARANCE_LIGHT_NAVIGATION_BARS`.
+const DARK_LETTERS: i32 = 8 | 16;
+
+fn lock<Value>(shared: &'static Mutex<Value>) -> MutexGuard<'static, Value> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn activity() -> Option<Activity> {
+    lock(&ACTIVITY).clone()
+}
+
+#[doc(hidden)]
+pub fn began(activity: Activity) {
+    *lock(&ACTIVITY) = Some(activity);
+}
+
+/// Asks something of the activity itself, where the application's context won't do.
+fn ask_activity<Answer>(
+    what: &str,
+    question: impl FnOnce(&mut Env, &JObject) -> Result<Answer, jni::errors::Error>,
+) -> Option<Answer> {
+    let activity = activity()?;
+    ask(what, |env, _| {
+        // SAFETY: a reference of the activity's that's only looked at, while `activity` keeps it.
+        let own = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
+        question(env, &own)
+    })
+}
+
+/// An emulator says it has Vulkan, and stops for good at the first thing that's drawn with it.
+pub fn is_emulator() -> bool {
+    AndroidSystemProperties::new().get("ro.boot.qemu").is_some_and(|said| said == "1")
+}
+
+/// In pixels.
+pub fn safe_area(_window: &Window) -> Insets {
+    let Some(activity) = activity() else { return Insets::ZERO };
+    let kinds = [InsetType::SystemBars, InsetType::DisplayCutout];
+    kinds.into_iter().filter_map(|kind| activity.window_insets(kind)).fold(Insets::ZERO, |most, edges| Insets {
+        top: most.top.max(edges.top as f32),
+        right: most.right.max(edges.right as f32),
+        bottom: most.bottom.max(edges.bottom as f32),
+        left: most.left.max(edges.left as f32),
+    })
+}
+
+/// How much of the window it covers, in pixels.
+pub fn keyboard(_window: &Window) -> f32 {
+    activity().and_then(|activity| activity.window_insets(InsetType::Ime)).map_or(0.0, |edges| edges.bottom as f32)
+}
+
+pub fn is_dark(_window: &Window) -> Option<bool> {
+    match activity()?.config().ui_mode_night() {
+        UiModeNight::Yes => Some(true),
+        UiModeNight::No => Some(false),
+        _ => None,
+    }
+}
+
+pub fn preferences(window: &Window) -> Preferences {
+    let speed = ask("say how fast it moves things", |env, context| {
+        let signature = jni_sig!("()Landroid/content/ContentResolver;");
+        let settings = env.call_method(context, jni_str!("getContentResolver"), signature, &[])?.l()?;
+        let name = env.new_string("animator_duration_scale")?;
+        let class = jni_str!("android/provider/Settings$Global");
+        let signature = jni_sig!("(Landroid/content/ContentResolver;Ljava/lang/String;F)F");
+        let given = [(&settings).into(), (&name).into(), 1.0_f32.into()];
+        env.call_static_method(class, jni_str!("getFloat"), signature, &given)?.f()
+    });
+    Preferences { dark: is_dark(window), less_motion: speed == Some(0.0), ..Preferences::default() }
+}
+
+pub fn show_clock_on(_window: &Window, background: Color) {
+    let Some(activity) = activity() else { return };
+    let light = is_light(background);
+    let kept = activity.clone();
+    // Only the thread that made the window may change it.
+    activity.run_on_java_main_thread(Box::new(move || {
+        ask("colour the clock", |env, _| {
+            // SAFETY: a reference of the activity's that's only looked at, while `kept` keeps it.
+            let own = unsafe { JObject::from_raw(env, kept.activity_as_ptr().cast()) };
+            let window = env.call_method(&own, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
+            let signature = jni_sig!("()Landroid/view/WindowInsetsController;");
+            let bars = env.call_method(&window, jni_str!("getInsetsController"), signature, &[])?.l()?;
+            let shown = if light { DARK_LETTERS } else { 0 };
+            let given = [shown.into(), DARK_LETTERS.into()];
+            env.call_method(&bars, jni_str!("setSystemBarsAppearance"), jni_sig!("(II)V"), &given)?.v()
+        });
+    }));
+}
+
+pub fn visit(address: &str) {
+    ask_activity("open a link", |env, activity| {
+        let address = env.new_string(address)?;
+        let signature = jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;");
+        let place =
+            env.call_static_method(jni_str!("android/net/Uri"), jni_str!("parse"), signature, &[(&address).into()]);
+        let (place, view) = (place?.l()?, env.new_string("android.intent.action.VIEW")?);
+        let signature = jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V");
+        let class = jni_str!("android/content/Intent");
+        let intent = env.new_object(class, signature, &[(&view).into(), (&place).into()])?;
+        let signature = jni_sig!("(Landroid/content/Intent;)V");
+        env.call_method(activity, jni_str!("startActivity"), signature, &[(&intent).into()])?.v()
+    });
+}
+
+/// The link it was started or come back to with, once.
+pub fn followed() -> Option<Link> {
+    let address = ask_activity("say what link was followed", |env, activity| {
+        let signature = jni_sig!("()Landroid/content/Intent;");
+        let intent = env.call_method(activity, jni_str!("getIntent"), signature, &[])?.l()?;
+        if intent.is_null() {
+            return Ok(None);
+        }
+        let place = env.call_method(&intent, jni_str!("getData"), jni_sig!("()Landroid/net/Uri;"), &[])?.l()?;
+        let address = words(env, &place)?;
+        if address.is_some() {
+            let signature = jni_sig!("(Landroid/net/Uri;)Landroid/content/Intent;");
+            env.call_method(&intent, jni_str!("setData"), signature, &[(&JObject::null()).into()])?;
+        }
+        Ok(address)
+    });
+    address.flatten().map(|address| Link::parse(&address))
+}
+
+/// As Back does where there's nothing left to go back to.
+pub fn leave() {
+    ask_activity("be left", |env, activity| {
+        env.call_method(activity, jni_str!("moveTaskToBack"), jni_sig!("(Z)Z"), &[true.into()])?.z()
+    });
+}
+
+fn hold(activity: &Activity, held: Held) {
+    let [start, end] = held.selected.map(|end| end as usize);
+    let selection = TextSpan { start, end };
+    activity.set_text_input_state(TextInputState { text: held.text, selection, compose_region: None });
+}
+
+/// Gives the keyboard what's in the field that has the focus, and shows or hides it as that changes.
+pub fn follow(typing: Option<Typing>) {
+    let Some(activity) = activity() else { return };
+    let mirror = &mut *lock(&MIRROR);
+    let Some(typing) = typing else {
+        if mirror.stop() {
+            hold(&activity, Held::default());
+            activity.hide_soft_input(false);
+        }
+        return;
+    };
+    let told = mirror.follow(&typing);
+    if told.new {
+        let kind = if typing.masked {
+            InputType::TYPE_TEXT_VARIATION_PASSWORD
+        } else {
+            InputType::TYPE_TEXT_FLAG_CAP_SENTENCES | InputType::TYPE_TEXT_FLAG_AUTO_CORRECT
+        };
+        // Enter is never heard of from a field of one line, so all of them have several.
+        let kind = InputType::TYPE_CLASS_TEXT | InputType::TYPE_TEXT_FLAG_MULTI_LINE | kind;
+        activity.set_ime_editor_info(kind, TextInputAction::None, ImeOptions::IME_FLAG_NO_FULLSCREEN);
+    }
+    if let Some(held) = told.held {
+        hold(&activity, held);
+    }
+    if told.new {
+        activity.show_soft_input(false);
+    }
+}
+
+/// A press in the field brings the keyboard back after it was put away.
+pub fn show_keyboard() {
+    if let Some(activity) = activity().filter(|_| lock(&MIRROR).following.is_some()) {
+        activity.show_soft_input(false);
+    }
+}
+
+pub fn typed() -> Option<(Typed, bool)> {
+    let mirror = &mut *lock(&MIRROR);
+    mirror.following?;
+    let state = activity()?.text_input_state();
+    let (start, end) = (state.selection.start as u32, state.selection.end as u32);
+    mirror.typed(Held { text: state.text, selected: [start.min(end), start.max(end)] })
+}
+
+/// Starts the application, which Android does by calling `android_main`.
+///
+/// ```ignore
+/// guipui_window::phone_main!(your_crate::run);
+/// ```
+#[macro_export]
+macro_rules! phone_main {
+    ($run:path) => {
+        #[unsafe(no_mangle)]
+        fn android_main(activity: $crate::phone::android::Activity) {
+            $crate::phone::android::began(activity);
+            $crate::phone::run($run);
+        }
+    };
+}

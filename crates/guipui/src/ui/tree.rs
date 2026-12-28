@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::access::Semantics;
 use crate::component::{Action, Provided, Screen};
 use crate::element::{Element, Kind, Rows};
-use crate::geometry::{Axis, Point, Rect, Size};
+use crate::geometry::{Axis, Insets, Point, Rect, Size};
 use crate::id::{IdMap, NodeId};
 use crate::profile::{self, Phase, component_name};
 use crate::style::{Align, Justify, Style};
@@ -488,12 +488,12 @@ impl<M: Clone> Tree<M> {
 
     pub(crate) fn sized(size: Size) -> Tree<M> {
         let mut tree = Tree::default();
-        tree.set_screen(size);
+        tree.set_screen(size, Insets::ZERO);
         tree
     }
 
-    pub(crate) fn set_screen(&mut self, size: Size) {
-        let screen = Provided::new(Screen(size));
+    pub(crate) fn set_screen(&mut self, size: Size, safe_area: Insets) {
+        let screen = Provided::new(Screen { size, safe_area });
         self.components.context_changed(screen.kind());
         self.screen = Some(screen);
         self.context = self.everywhere().cloned().collect();

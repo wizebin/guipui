@@ -2,6 +2,15 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+Nothing to change, unless you fill in every field of `Window`, which has a new `fills_edges`.
+
+- **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
+- **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
+- **`Request::Background`** changes what's behind the interface.
+- **For a host of your own**: `Ui::set_safe_area`, `Ui::set_keyboard` and `Ui::set_fills_edges`.
+
 ## 0.4.1
 
 Nothing to change. In 0.4.0 a page in a browser forgot the address it was opened at and showed its first page. It now opens where the

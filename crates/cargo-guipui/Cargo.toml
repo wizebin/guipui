@@ -1,0 +1,17 @@
+[package]
+name = "cargo-guipui"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Makes guipui applications, and runs and builds them for phones"
+publish.workspace = true
+
+[dev-dependencies]
+guipui = { path = "../guipui" }
+guipui-widgets = { path = "../guipui-widgets" }
+guipui-window = { path = "../guipui-window" }
+
+[lints]
+workspace = true

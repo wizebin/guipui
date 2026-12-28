@@ -34,7 +34,7 @@ use crate::component::{Action, Proxy, Task};
 use crate::element::{Element, Shading};
 use crate::event::{Event, Key, Modifiers, PointerButton, PointerId, PointerKind, Response, Shortcut, SwipeWay};
 use crate::file::File;
-use crate::geometry::{Axis, Edge, Point, Rect, Size};
+use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::id::{IdMap, NodeId};
 use crate::keymap::Keymap;
 use crate::paint::Paint;
@@ -252,6 +252,9 @@ enum Clipboard {
 pub struct Ui<M> {
     root: Element<M>,
     size: Size,
+    safe_area: Insets,
+    keyboard: f32,
+    fills_edges: bool,
     measure: Box<dyn TextMeasure>,
     tree: Tree<M>,
     layout: Layout<M>,
@@ -336,6 +339,9 @@ impl<M: Clone> Ui<M> {
         Ui {
             root,
             size,
+            safe_area: Insets::ZERO,
+            keyboard: 0.0,
+            fills_edges: false,
             measure: Box::new(FixedMeasure),
             tree: Tree::sized(size),
             layout: Layout::default(),
@@ -458,9 +464,63 @@ impl<M: Clone> Ui<M> {
     pub fn resize(&mut self, size: Size) {
         if size != self.size {
             self.size = size;
-            self.tree.set_screen(size);
-            self.tree.invalidate();
+            self.fit_room();
         }
+    }
+
+    /// A host calls this with what the system draws over at each edge, as a phone does its clock and camera. The interface
+    /// stays clear of it, or is told of it by `cx.safe_area()` if it's to fill the edges.
+    pub fn set_safe_area(&mut self, safe_area: Insets) {
+        if safe_area != self.safe_area {
+            self.safe_area = safe_area;
+            self.fit_room();
+        }
+    }
+
+    /// A host calls this with how much of the bottom the keyboard on the screen covers. The interface always stays above
+    /// it, and what's typed in moves to where it can be seen.
+    pub fn set_keyboard(&mut self, height: f32) {
+        let rises = height > self.keyboard;
+        if height == self.keyboard {
+            return;
+        }
+        self.keyboard = height;
+        self.fit_room();
+        if rises && let Some(field) = self.typing() {
+            self.scroll_into_view(field.id);
+        }
+    }
+
+    /// Lets the interface draw under a phone's clock and camera. Pad what has to be clear of them with
+    /// `cx.safe_area()`.
+    pub fn set_fills_edges(&mut self, fills_edges: bool) {
+        if fills_edges != self.fills_edges {
+            self.fills_edges = fills_edges;
+            self.fit_room();
+        }
+    }
+
+    fn fit_room(&mut self) {
+        // What the keyboard covers at the bottom is no longer the interface's to stay clear of.
+        let bottom = (self.safe_area.bottom - self.keyboard).max(0.0);
+        let told = if self.fills_edges { Insets { bottom, ..self.safe_area } } else { Insets::ZERO };
+        self.tree.set_screen(self.room().size(), told);
+        self.tree.invalidate();
+        self.undrawn = true;
+    }
+
+    /// The part of the window the interface is laid out in.
+    pub fn room(&self) -> Rect {
+        if self.fills_edges { self.within(Insets { bottom: self.keyboard, ..Insets::ZERO }) } else { self.clear_room() }
+    }
+
+    /// The part of it nothing of the system's is over, where menus and the like are kept.
+    fn clear_room(&self) -> Rect {
+        self.within(Insets { bottom: self.safe_area.bottom.max(self.keyboard), ..self.safe_area })
+    }
+
+    fn within(&self, edges: Insets) -> Rect {
+        Rect::new(0.0, 0.0, self.size.width, self.size.height).inset(edges)
     }
 
     /// A host calls this as it learns what the system is set to.
@@ -569,12 +629,13 @@ impl<M: Clone> Ui<M> {
         let offset_of = |scrolls: &HashMap<Track, ScrollState>, id: NodeId, axis: Axis| {
             scrolls.get(&(id, axis)).filter(|_| !stuck.contains(&(id, axis))).map(|state| state.offset)
         };
-        if self.tree.needs_layout(self.size) {
+        let room = self.room();
+        if self.tree.needs_layout(room.size()) {
             let _timing = profile::time(Phase::Layout, "layout");
             let keep = self.focus;
             let scrolls = &self.scrolls;
             self.tree.layout(Pass {
-                screen: self.size,
+                screen: room.size(),
                 measure: &*self.measure,
                 offsets: &|id, axis| offset_of(scrolls, id, axis),
                 keep,
@@ -596,7 +657,12 @@ impl<M: Clone> Ui<M> {
         self.undrawn = true;
         let timing = profile::time(Phase::Layout, "places");
         let scrolls = &self.scrolls;
-        self.layout = self.tree.snapshot(self.size, &|id, axis| offset_of(scrolls, id, axis), self.pixel_snap);
+        self.layout = self.tree.snapshot(
+            self.size,
+            [room, self.clear_room()],
+            &|id, axis| offset_of(scrolls, id, axis),
+            self.pixel_snap,
+        );
         drop(timing);
         if self.text_menu.as_ref().is_some_and(|menu| self.layout.get(menu.target()).is_none()) {
             self.text_menu = None;

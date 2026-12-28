@@ -6,7 +6,10 @@ use guipui::paint::image::{Pixmap, Textures};
 use guipui_wgpu::Renderer;
 use softbuffer::SoftBufferError;
 use wgpu::util::new_instance_with_webgpu_detection;
+use winit::dpi::PhysicalSize;
 
+#[cfg(target_os = "android")]
+use crate::phone::android::is_emulator;
 #[cfg(target_arch = "wasm32")]
 use crate::web::Making;
 
@@ -49,9 +52,17 @@ impl Graphics {
     }
 }
 
+fn wanted_instance() -> wgpu::InstanceDescriptor {
+    #[cfg(target_os = "android")]
+    if is_emulator() {
+        return wgpu::InstanceDescriptor { backends: wgpu::Backends::GL, ..Default::default() };
+    }
+    wgpu::InstanceDescriptor::default()
+}
+
 pub async fn first(window: &Shared) -> Option<(Graphics, wgpu::Surface<'static>)> {
     // A browser may have WebGPU, or only WebGL.
-    let instance = new_instance_with_webgpu_detection(&wgpu::InstanceDescriptor::default()).await;
+    let instance = new_instance_with_webgpu_detection(&wanted_instance()).await;
     let surface = instance.create_surface(window.clone()).ok()?;
     let wanted = wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
     let adapter = instance.request_adapter(&wanted).await.ok()?;
@@ -90,7 +101,7 @@ pub fn gpu_screen(shared: &mut Option<Graphics>, window: &Shared, transparent: b
 
 fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, transparent: bool) -> Option<Screen> {
     let Graphics { adapter, device, queue, .. } = graphics;
-    let physical = window.inner_size();
+    let physical = pixels_of(window);
     let mut config = surface.get_default_config(adapter, physical.width.max(1), physical.height.max(1))?;
     config.present_mode = wgpu::PresentMode::AutoVsync;
     // sRGB, so blending happens in linear light.
@@ -110,6 +121,11 @@ fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, 
     surface.configure(device, &config);
     let renderer = Box::new(Renderer::new(device.clone(), queue.clone(), view_format(&config)));
     Some(Screen::Gpu { surface, config, renderer })
+}
+
+/// iOS counts only what's inside the safe area as the window's inside, and draws on all of it.
+pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
+    if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
 }
 
 pub fn view_format(config: &wgpu::SurfaceConfiguration) -> wgpu::TextureFormat {

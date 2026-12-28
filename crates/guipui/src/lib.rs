@@ -17,6 +17,8 @@
 //! It isn't on crates.io yet, so cargo gets it from GitHub. It needs Rust 1.92 or later, and on Linux the libudev headers.
 //!
 //! ```sh
+// Clippy asks for what is already so there.
+#![cfg_attr(target_os = "android", allow(clippy::missing_const_for_thread_local))]
 #![doc = concat!(
     "cargo add --git https://github.com/wizebin/guipui --tag v",
     env!("CARGO_PKG_VERSION"),

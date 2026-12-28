@@ -1,4 +1,4 @@
-#[cfg_attr(target_arch = "wasm32", path = "tray/none.rs")]
+#[cfg_attr(any(target_arch = "wasm32", target_os = "ios", target_os = "android"), path = "tray/none.rs")]
 pub(crate) mod system;
 
 use guipui::geometry::Rect;

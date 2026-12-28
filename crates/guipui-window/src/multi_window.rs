@@ -32,7 +32,7 @@ fn id_of(monitor: &MonitorHandle) -> u32 {
     monitor.hmonitor() as u32
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 fn id_of(_monitor: &MonitorHandle) -> u32 {
     0
 }

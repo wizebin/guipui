@@ -235,11 +235,11 @@ dependencies = [
 
 [[package]]
 name = "android-activity"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f2a1bb052857d5dd49572219344a7332b31b76405648eabac5bc68978251bcd"
+checksum = "39293b3bf2f082f97795562c97b34b3b0838d487ca06675fbb6756db721ffbaa"
 dependencies = [
- "android-properties",
+ "android_system_properties",
  "bitflags 2.13.2",
  "cc",
  "jni 0.22.4",
@@ -252,12 +252,6 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
 ]
-
-[[package]]
-name = "android-properties"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
 name = "android_log-sys"
@@ -2072,6 +2066,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cargo-guipui"
+version = "0.4.1"
+dependencies = [
+ "guipui",
+ "guipui-widgets",
+ "guipui-window",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3427,8 +3430,12 @@ dependencies = [
  "arboard",
  "clipboard-win",
  "guipui",
+ "jni 0.22.4",
+ "log",
+ "ndk-context",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
 ]
 
 [[package]]
@@ -3503,6 +3510,9 @@ version = "0.4.1"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_winit 0.34.3",
+ "android-activity",
+ "android_system_properties",
+ "dispatch2",
  "drag",
  "gilrs",
  "guipui",
@@ -3511,6 +3521,7 @@ dependencies = [
  "guipui-host",
  "guipui-wgpu",
  "guipui-widgets",
+ "jni 0.22.4",
  "js-sys",
  "log",
  "muda",
@@ -3519,6 +3530,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit 0.3.2",
  "pollster",
  "rfd",
  "rustix 1.1.6",

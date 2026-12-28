@@ -14,6 +14,7 @@ use web_sys::{
 };
 
 use crate::Wake;
+use crate::typed::{Typed, between, units};
 use crate::web::reader::holds_focus;
 use crate::web::{canvas, document, hear, is_browsers, wake};
 
@@ -109,22 +110,6 @@ thread_local! {
 
 fn with<Answer>(ask: impl FnOnce(&mut Field) -> Answer) -> Option<Answer> {
     FIELD.with(|field| field.try_borrow_mut().ok()?.as_mut().map(ask))
-}
-
-/// A page counts in UTF-16.
-fn units(text: &str, bytes: usize) -> u32 {
-    text.get(..bytes).unwrap_or(text).encode_utf16().count() as u32
-}
-
-fn bytes(text: &str, units: u32) -> usize {
-    let mut left = units as usize;
-    for (at, letter) in text.char_indices() {
-        if left == 0 {
-            return at;
-        }
-        left = left.saturating_sub(letter.len_utf16());
-    }
-    text.len()
 }
 
 fn is_composing(event: &KeyboardEvent) -> bool {
@@ -347,14 +332,6 @@ pub fn follow(typing: Option<Typing>, lifted: bool) {
     }
 }
 
-pub struct Typed {
-    pub start: usize,
-    pub end: usize,
-    pub with: String,
-    pub anchor: usize,
-    pub caret: usize,
-}
-
 pub fn typed() -> Option<Typed> {
     with(|field| {
         field.following?;
@@ -367,18 +344,7 @@ pub fn typed() -> Option<Typed> {
             return None;
         }
         let before = std::mem::replace(&mut field.agreed, (after.clone(), start, end)).0;
-        let same = |pair: &((usize, char), (usize, char))| pair.0.1 == pair.1.1;
-        let head = before.char_indices().zip(after.char_indices()).take_while(same).last();
-        let head = head.map_or(0, |((at, letter), _)| at + letter.len_utf8());
-        let ends = before[head..].chars().rev().zip(after[head..].chars().rev());
-        let tail: usize = ends.take_while(|(one, other)| one == other).map(|(letter, _)| letter.len_utf8()).sum();
-        Some(Typed {
-            start: head,
-            end: before.len() - tail,
-            with: after[head..after.len() - tail].to_owned(),
-            anchor: bytes(&after, start),
-            caret: bytes(&after, end),
-        })
+        Some(between(&before, &after, [start, end]))
     })
     .flatten()
 }

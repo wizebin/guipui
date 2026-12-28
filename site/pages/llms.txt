@@ -12,6 +12,7 @@ Everything below in one file: https://guipui.com/llms-full.txt
 - [Guide](https://guipui.com/llms/guide.md): how to do things, from state and layout to files, windows and web builds
 - [Reference](https://guipui.com/llms/reference.md): elements, styles, widgets and events, in tables
 - [What changed](https://guipui.com/llms/changes.md): what to change for each version, and what it adds
+- [On a phone](https://guipui.com/llms/mobile.md): iPhones and Android, with `cargo guipui`
 - [Accessibility](https://guipui.com/llms/accessibility.md): roles, names and what screen readers are told
 - [MCP](https://guipui.com/llms/mcp.md): letting a model see and use an application
 

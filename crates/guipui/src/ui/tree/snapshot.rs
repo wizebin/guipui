@@ -8,16 +8,22 @@ use crate::ui::tree::sizing::snapped;
 use crate::ui::tree::{Floating, Geometry, Offsets, Taken, Tree};
 
 impl<M: Clone> Tree<M> {
-    pub(crate) fn snapshot(&self, screen: Size, offsets: Offsets, snap: Option<f32>) -> Layout<M> {
-        let bounds = Rect::new(0.0, 0.0, screen.width, screen.height);
+    pub(crate) fn snapshot(
+        &self,
+        window: Size,
+        [room, clear]: [Rect; 2],
+        offsets: Offsets,
+        snap: Option<f32>,
+    ) -> Layout<M> {
+        let bounds = Rect::new(0.0, 0.0, window.width, window.height);
         let mut taken = Taken { offsets, snap, nodes: Vec::with_capacity(self.index.len()), floats: Vec::new() };
         if let Some(root) = self.root {
-            self.emit(root, None, None, 0, Point::ZERO, [bounds; 2], &mut taken);
+            self.emit(root, None, None, 0, Point::new(room.x, room.y), [bounds; 2], &mut taken);
         }
-        self.emit_floats(bounds, &mut taken);
+        self.emit_floats(bounds, clear, &mut taken);
         if let Some(over) = self.over {
-            taken.floats = vec![Floating { index: over, parent: None, against: bounds }];
-            self.emit_floats(bounds, &mut taken);
+            taken.floats = vec![Floating { index: over, parent: None, against: room }];
+            self.emit_floats(bounds, clear, &mut taken);
         }
         let nodes = taken.nodes;
         let mut index = IdMap::default();
@@ -26,13 +32,13 @@ impl<M: Clone> Tree<M> {
         Layout { nodes, index }
     }
 
-    fn emit_floats(&self, bounds: Rect, taken: &mut Taken<M>) {
+    fn emit_floats(&self, bounds: Rect, room: Rect, taken: &mut Taken<M>) {
         let mut next = 0;
         while let Some(Floating { index, parent, against }) = taken.floats.get(next).copied() {
             next += 1;
             let node = self.at(index);
             let Some(float) = node.style.float else { continue };
-            let corner = float.place(&against, node.size, &bounds);
+            let corner = float.place(&against, node.size, &room);
             let at = taken.nodes.len();
             self.emit(index, parent, None, 0, corner, [bounds; 2], taken);
             taken.nodes[at].floating = true;

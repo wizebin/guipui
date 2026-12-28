@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use guipui::file::File;
 #[cfg(target_arch = "wasm32")]
 use js_sys::{Array, Uint8Array};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use rfd::{AsyncFileDialog, FileHandle};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::{JsCast, JsValue};
@@ -64,6 +64,7 @@ impl Dialog {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Dialog {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
     fn made(self) -> AsyncFileDialog {
         let mut dialog = AsyncFileDialog::new();
         if let Some(title) = self.title {
@@ -86,6 +87,11 @@ impl Dialog {
             asked.send(Asked::Dialog(DialogAsked { wants, title, name, done: Box::new(done) })).ok();
             return;
         }
+        self.show(waker, wants, done);
+    }
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+    fn show(self, waker: &Waker, wants: Wants, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
         let dialog = self.made();
         match wants {
             Wants::File => answer(waker, one(dialog.pick_file()), done),
@@ -93,6 +99,13 @@ impl Dialog {
             Wants::Place => answer(waker, one(dialog.save_file()), done),
             Wants::Files => answer(waker, dialog.pick_files(), done),
         }
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn show(self, waker: &Waker, wants: Wants, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
+        log::warn!("a phone has no window to ask for {wants:?} in yet, so nothing was chosen");
+        done(Vec::new());
+        waker.wake();
     }
 
     fn pick(self, waker: &Waker, many: bool, done: impl FnOnce(Vec<File>) + Send + 'static) {
@@ -118,7 +131,7 @@ impl Dialog {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn answer<Chosen: IntoIterator<Item = FileHandle>>(
     waker: &Waker,
     asked: impl Future<Output = Option<Chosen>> + Send + 'static,
@@ -132,7 +145,7 @@ fn answer<Chosen: IntoIterator<Item = FileHandle>>(
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 async fn one(asked: impl Future<Output = Option<FileHandle>>) -> Option<Vec<FileHandle>> {
     asked.await.map(|handle| vec![handle])
 }

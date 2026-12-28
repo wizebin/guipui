@@ -11,6 +11,8 @@ use guipui::element::Element;
 use guipui::event::Shortcut;
 use guipui::event::{Direction, Event, Key, KeyChange, Modifiers, PointerButton, PointerId, PointerKind, steer};
 use guipui::file::File;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use guipui::geometry::Insets;
 use guipui::geometry::Point;
 use guipui::platform::Preferences;
 use guipui::profile::{self, Phase};
@@ -36,7 +38,10 @@ use winit::window::{Fullscreen, WindowId};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::OnStarted;
+#[cfg(target_os = "android")]
+use crate::address::back;
 use crate::input::{held_key, named_key, other_button, placed, raw_input, unmodified, wheel};
+use crate::link::Link;
 #[cfg(any(target_os = "macos", windows))]
 use crate::menus::bar::Bar;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
@@ -47,9 +52,13 @@ use crate::multi_window::displays;
 use crate::pad::reader::Pads;
 use crate::pad::{Lean, Moved, Pad, PadButton};
 use crate::pane::{FRAME_PATIENCE, Open, Pane, level};
-use crate::screen::Graphics;
+#[cfg(target_os = "android")]
+use crate::phone::android as phone;
+#[cfg(target_os = "ios")]
+use crate::phone::ios as phone;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::Screen;
+use crate::screen::{Graphics, pixels_of};
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 use crate::system::carry::{Carried, TAKES};
 use crate::system::carry_out::carry_out;
@@ -67,10 +76,12 @@ use crate::system::wayland::Wayland;
 use crate::tray::system::{self, Shown as ShownTray};
 #[cfg(feature = "tray")]
 use crate::tray::{OnTray, Tray, TrayEvent};
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+use crate::typed::Typed;
 use crate::viewport::Shown;
 use crate::visit::{show_file, visit};
 #[cfg(target_arch = "wasm32")]
-use crate::web::typing::{Typed, follow, typed};
+use crate::web::typing::{follow, typed};
 #[cfg(target_arch = "wasm32")]
 use crate::web::{name_page, page_showing};
 use crate::{
@@ -133,6 +144,8 @@ pub struct Host<M: Clone> {
     #[cfg(target_os = "macos")]
     reopened: Option<Retained<Reopened>>,
     pads_kept: bool,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    edges: (Insets, f32),
     #[cfg(target_os = "linux")]
     wayland: Option<Wayland>,
     pads: Option<Pads>,
@@ -155,7 +168,9 @@ impl<M: Clone> Host<M> {
         hooks: Hooks<M>,
         proxy: EventLoopProxy<Wake>,
     ) -> Host<M> {
-        let pads = settings.controllers.then(Pads::open).flatten();
+        // Looking for them keeps a phone from resting.
+        let looks = settings.controllers && !cfg!(any(target_os = "ios", target_os = "android"));
+        let pads = looks.then(Pads::open).flatten();
         let mut main = Pane::new("", settings, root, &fonts);
         main.viewports = hooks.viewports.into_iter().map(|(id, viewport)| Shown::new(id, viewport)).collect();
         Host {
@@ -201,6 +216,8 @@ impl<M: Clone> Host<M> {
             #[cfg(target_os = "macos")]
             reopened: None,
             pads_kept: false,
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            edges: (Insets::ZERO, 0.0),
             #[cfg(target_os = "linux")]
             wayland: None,
             pads,
@@ -293,10 +310,67 @@ impl<M: Clone> Host<M> {
 
     #[cfg(target_arch = "wasm32")]
     fn typed_in_page(&mut self) {
-        let Some(Typed { start, end, with, anchor, caret }) = typed() else { return };
-        let response = self.main.ui.type_over(start, end, &with, anchor, caret);
+        if let Some(typed) = typed() {
+            self.type_over(&typed);
+        }
+    }
+
+    /// The keyboard on the screen changes a copy of the field, and says nothing of it.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn typed_on_screen(&mut self) {
+        if let Some((typed, entered)) = phone::typed() {
+            self.type_over(&typed);
+            if entered {
+                self.key(MAIN, Key::Enter);
+            }
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+    fn type_over(&mut self, typed: &Typed) {
+        let Typed { start, end, with, anchor, caret } = typed;
+        let response = self.main.ui.type_over(*start, *end, with, *anchor, *caret);
         self.main.redraw();
         self.deliver(response.messages);
+    }
+
+    /// Back closes what's open over the rest, then goes over the pages, and then leaves.
+    #[cfg(target_os = "android")]
+    fn go_back(&mut self) {
+        if self.handle(MAIN, Event::Back) {
+            return;
+        }
+        match back() {
+            Some(link) => self.follow_link(&link),
+            None => phone::leave(),
+        }
+    }
+
+    fn follow_link(&mut self, link: &Link) {
+        if let Some(told) = &mut self.on_link {
+            told(&mut self.main.ui, link);
+            self.main.redraw();
+        }
+    }
+
+    /// A phone says nothing of any of these, only wakes the application.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn look_at_phone(&mut self) {
+        let Some(open) = &self.main.open else { return };
+        let edges = (phone::safe_area(&open.window), phone::keyboard(&open.window));
+        let dark = phone::is_dark(&open.window);
+        if self.edges != edges {
+            self.edges = edges;
+            self.main.redraw();
+        }
+        if self.preferences.is_some_and(|known| known.dark != dark) {
+            self.see_preferences(MAIN);
+        }
+        #[cfg(target_os = "android")]
+        if let Some(link) = phone::followed() {
+            self.follow_link(&link);
+        }
+        self.typed_on_screen();
     }
 
     fn carried_to(&mut self, at: usize, position: Option<Point>) {
@@ -631,6 +705,9 @@ impl<M: Clone> Host<M> {
             self.key(at, named);
         } else if event.logical_key == WindowKey::Named(NamedKey::ContextMenu) {
             self.handle(at, Event::Menu);
+        } else if cfg!(target_os = "android") && event.logical_key == WindowKey::Named(NamedKey::BrowserBack) {
+            #[cfg(target_os = "android")]
+            self.go_back();
         } else if self.chord(at, &event, chord || free) || chord {
             // A shortcut nothing took mustn't be typed.
         } else if let Some(text) = event.text.filter(|text| !text.chars().any(char::is_control)) {
@@ -786,7 +863,7 @@ impl<M: Clone> Host<M> {
     fn change(&mut self, at: usize, request: Request) {
         let pane = if at == MAIN { &self.main } else { &self.windows.panes[at - 1] };
         let Some(open) = &pane.open else { return };
-        let window = &open.window;
+        let window = &open.window.clone();
         self.seeing = true;
         match request {
             Request::Title(title) => {
@@ -824,6 +901,7 @@ impl<M: Clone> Host<M> {
             Request::ClickThrough(through) => {
                 window.set_cursor_hittest(!through).ok();
             }
+            Request::Background(background) => self.pane(at).set_background(background),
             Request::Drag => {
                 window.drag_window().ok();
             }
@@ -840,11 +918,21 @@ impl<M: Clone> Host<M> {
 impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.main.open.is_some() {
+            #[cfg(target_os = "android")]
+            self.main.draw_again_on(&mut self.graphics);
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            self.see_preferences(MAIN);
             return;
         }
         #[cfg(target_os = "linux")]
         portal::listen(self.proxy.clone());
         self.open(event_loop, MAIN);
+        #[cfg(target_os = "ios")]
+        if let Some(open) = &self.main.open {
+            phone::opened(&open.window);
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.main.set_background(self.main.settings.background);
         if std::env::var_os(PROFILE).is_some() {
             profile::start();
         }
@@ -869,6 +957,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             let look = self.main.settings.tray.take();
             self.set_tray(look);
         }
+    }
+
+    /// The surface is taken away as the application is left.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.main.let_go_of_gpu();
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
@@ -913,12 +1007,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             Wake::Chosen(chosen) => self.chosen(event_loop, chosen),
             #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
             Wake::Carried(carried) => self.carry(carried),
-            Wake::Link(link) => {
-                if let Some(told) = &mut self.on_link {
-                    told(&mut self.main.ui, &link);
-                    self.main.redraw();
-                }
-            }
+            Wake::Link(link) => self.follow_link(&link),
             #[cfg(not(target_arch = "wasm32"))]
             Wake::Started(started) => {
                 if let Some(told) = &mut self.on_started {
@@ -1067,6 +1156,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                         TouchPhase::Cancelled => Event::PointerCancel { pointer },
                     },
                 );
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                if touch.phase == TouchPhase::Ended
+                    && self.main.ui.typing().is_some_and(|field| field.area.contains(position))
+                {
+                    phone::show_keyboard();
+                }
                 #[cfg(target_arch = "wasm32")]
                 if touch.phase == TouchPhase::Ended
                     && let Some(field) = self.pane(at).ui.typing().filter(|field| field.area.contains(position))
@@ -1144,6 +1239,8 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         let mut waits: Vec<Duration> = blinks.map(Duration::from_secs_f32).chain(pads).collect();
         let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
         waits.extend(panes.filter_map(|pane| pane.due_in(now)));
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.look_at_phone();
         self.follow_files();
         self.tell_showing();
         let carrying = (0..=self.windows.panes.len()).any(|at| self.pane(at).carrying.is_some());
@@ -1188,7 +1285,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             let draws = pane.draws_in(now).is_some_and(|wait| wait.is_zero());
             let Some(open) = &pane.open else { continue };
             // Windows can resize a window without asking for a redraw, as when its display changes.
-            let size = open.window.inner_size();
+            let size = pixels_of(&open.window);
             let shown = size.width > 0 && size.height > 0;
             let resized = shown && pane.inner != (size.width, size.height);
             if resized || due || draws {

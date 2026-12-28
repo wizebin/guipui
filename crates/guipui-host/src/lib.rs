@@ -6,6 +6,8 @@ pub mod clipboard;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod kinds;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub mod phone;
 
 use guipui::event::Direction;
 

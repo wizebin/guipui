@@ -6,7 +6,10 @@ use accesskit_winit::Adapter;
 use guipui::element::Element;
 use guipui::event::Modifiers;
 use guipui::file::File;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use guipui::geometry::Insets;
 use guipui::geometry::{Point, Size};
+use guipui::paint::Color;
 use guipui::paint::display::{DrawCommand, Scrollbars};
 use guipui::paint::image::{ImageId, ImageSource, Pixmap};
 use guipui::paint::raster::rasterize_over;
@@ -31,7 +34,11 @@ use winit::window::{Fullscreen, WindowAttributes, WindowId, WindowLevel};
 
 use crate::input::cursor_icon;
 use crate::multi_window::{find, size_of};
-use crate::screen::{Graphics, Screen, Shared, present, view_format};
+#[cfg(target_os = "android")]
+use crate::phone::android::{self, keyboard, safe_area, show_clock_on};
+#[cfg(target_os = "ios")]
+use crate::phone::ios::{self, keyboard, safe_area, show_clock_on};
+use crate::screen::{Graphics, Screen, Shared, pixels_of, present, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
 use crate::system::carry::pointer_in;
@@ -62,7 +69,7 @@ pub struct Open {
 impl Open {
     /// How many it's drawn with, or none while it's minimised.
     fn pixels(&self) -> Option<(u32, u32)> {
-        let physical = self.window.inner_size();
+        let physical = pixels_of(&self.window);
         let longest = match &self.screen {
             Screen::Gpu { renderer, .. } => renderer.device().limits().max_texture_dimension_2d,
             _ => u32::MAX,
@@ -153,6 +160,7 @@ impl Window {
     pub(crate) fn shows<M: Clone>(&self, ui: Ui<M>) -> Ui<M> {
         let mut ui = ui.with_options(self.options);
         ui.set_hints(self.hints);
+        ui.set_fills_edges(self.fills_edges);
         ui.set_scrollbars(self.scrollbars.then(Scrollbars::default));
         ui
     }
@@ -259,6 +267,11 @@ impl<M: Clone> Pane<M> {
             attributes = attributes.with_canvas(canvas);
             attributes.inner_size = None;
         }
+        // It would be as large as this, and not as the screen.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            attributes.inner_size = None;
+        }
         let covered = settings.cover && !cfg!(target_os = "macos");
         let fullscreen = (settings.fullscreen || covered).then_some(Fullscreen::Borderless(display));
         if !settings.accessible {
@@ -323,6 +336,20 @@ impl<M: Clone> Pane<M> {
         }
     }
 
+    pub fn set_background(&mut self, background: Color) {
+        self.settings.background = background;
+        self.again = true;
+        #[cfg(target_os = "macos")]
+        if let Some(Open { window, screen: Screen::Gpu { .. }, .. }) = &self.open {
+            macos::keep_frames_unstretched(window, background);
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if let Some(open) = &self.open {
+            show_clock_on(&open.window, background);
+        }
+        self.redraw();
+    }
+
     pub fn announce(&mut self) {
         let scale = self.scale();
         let Some(open) = &mut self.open else { return };
@@ -378,7 +405,7 @@ impl<M: Clone> Pane<M> {
     /// itself, and one that isn't would be drawn to thousands of times a second.
     pub fn draws_in(&mut self, now: Instant) -> Option<Duration> {
         let shown = self.open.as_ref().is_some_and(|open| {
-            let size = open.window.inner_size();
+            let size = pixels_of(&open.window);
             size.width > 0 && size.height > 0
         });
         if !shown || !(self.again || self.ui.needs_frame()) {
@@ -410,8 +437,25 @@ impl<M: Clone> Pane<M> {
         let (width, height) = self.open.as_ref()?.pixels()?;
         let scale = self.scale();
         self.ui.resize(shown_size(width as f32 / scale, height as f32 / scale));
-        let size = self.ui.size();
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.keep_clear();
+        let size = self.ui.room().size();
         (self.fitted.replace(size) != Some(size)).then_some(size)
+    }
+
+    /// Keeps the interface from under what the system shows over it.
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn keep_clear(&mut self) {
+        let Some(open) = &self.open else { return };
+        let (edges, scale) = (safe_area(&open.window), self.scale());
+        self.ui.set_safe_area(Insets {
+            top: edges.top / scale,
+            right: edges.right / scale,
+            bottom: edges.bottom / scale,
+            left: edges.left / scale,
+        });
+        let covered = keyboard(&open.window) / scale;
+        self.ui.set_keyboard(covered);
     }
 
     pub fn draw(&mut self, fonts: &Fonts, now: Instant, seconds: f32, always: bool) {
@@ -421,7 +465,7 @@ impl<M: Clone> Pane<M> {
         }
         let scale = self.scale();
         let Some(open) = &self.open else { return };
-        let physical = open.window.inner_size();
+        let physical = pixels_of(&open.window);
         let Some((width, height)) = open.pixels() else {
             // Minimized. Its layout is left as it was, or everything would move to fit nothing.
             self.ui.display_list();
@@ -441,8 +485,14 @@ impl<M: Clone> Pane<M> {
         let wanted = self.ui.cursor();
         #[cfg(target_arch = "wasm32")]
         typing::follow(self.ui.typing(), false);
+        #[cfg(target_os = "android")]
+        android::follow(self.ui.typing());
+        #[cfg(target_os = "ios")]
+        let typing = self.ui.typing();
         let caret = self.ui.caret_area();
         let Some(open) = &mut self.open else { return };
+        #[cfg(target_os = "ios")]
+        ios::follow(&open.window, typing);
         if !std::mem::take(&mut self.resizing) {
             if wanted != self.cursor {
                 self.cursor = wanted;
@@ -450,6 +500,7 @@ impl<M: Clone> Pane<M> {
             }
             open.window.set_cursor_visible(!self.cursorless);
         }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         open.window.set_ime_allowed(caret.is_some());
         if let Some(caret) = caret {
             let corner = PhysicalPosition::new(caret.x * scale, caret.y * scale);

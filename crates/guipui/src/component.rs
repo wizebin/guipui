@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::animation::Animated;
 use crate::element::{Changed, Element, Joins};
-use crate::geometry::Size;
+use crate::geometry::{Insets, Size};
 use crate::id::NodeId;
 use crate::platform::Preferences;
 use crate::style::Number;
@@ -566,7 +566,10 @@ pub struct Cx<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Screen(pub Size);
+pub(crate) struct Screen {
+    pub size: Size,
+    pub safe_area: Insets,
+}
 
 impl<'a> Cx<'a> {
     pub(crate) fn new(id: NodeId, states: &'a mut States, contexts: &'a [Provided]) -> Cx<'a> {
@@ -587,9 +590,16 @@ impl<'a> Cx<'a> {
         provided.value.clone().downcast::<T>().ok()
     }
 
-    /// The size of the window. Whatever asks is rendered again as it changes.
+    /// The size of the window, or on a phone of what there is inside its safe area. Whatever asks is rendered again as it
+    /// changes.
     pub fn screen(&mut self) -> Size {
-        self.context::<Screen>().map_or(Size::ZERO, |screen| screen.0)
+        self.context::<Screen>().map_or(Size::ZERO, |screen| screen.size)
+    }
+
+    /// How far to stay from each edge of the window, for a phone's clock and camera. It's zero unless the interface fills
+    /// the edges, as the whole of it stays clear of them otherwise. The keyboard is never in it.
+    pub fn safe_area(&mut self) -> Insets {
+        self.context::<Screen>().map_or(Insets::ZERO, |screen| screen.safe_area)
     }
 
     /// What the person has asked of their system. Whatever asks is rendered again as it changes.

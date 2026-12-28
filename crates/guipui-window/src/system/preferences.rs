@@ -24,9 +24,14 @@ pub fn preferences(_window: &winit::window::Window) -> Preferences {
     crate::system::portal::preferences()
 }
 
-#[cfg(not(any(target_os = "macos", windows, target_arch = "wasm32", target_os = "linux")))]
-pub fn preferences(_window: &winit::window::Window) -> Preferences {
-    Preferences::default()
+#[cfg(target_os = "ios")]
+pub fn preferences(window: &winit::window::Window) -> Preferences {
+    crate::phone::ios::preferences(window)
+}
+
+#[cfg(target_os = "android")]
+pub fn preferences(window: &winit::window::Window) -> Preferences {
+    crate::phone::android::preferences(window)
 }
 
 #[cfg(windows)]
