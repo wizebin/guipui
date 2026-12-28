@@ -1,3 +1,5 @@
+#[cfg(any(test, not(any(target_os = "macos", target_arch = "wasm32"))))]
+use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter, Write};
 
 /// Where in an application a link goes: `https://example.com/cube?side=2#code` and `ourapp://cube?side=2#code` are the
@@ -47,14 +49,6 @@ impl Link {
             query: pairs.collect(),
             fragment: Some(decoded(fragment)).filter(|fragment| !fragment.is_empty()),
         }
-    }
-
-    /// The first of a program's arguments that's one of its own.
-    #[cfg_attr(any(target_os = "macos", target_arch = "wasm32"), cfg_attr(not(test), expect(dead_code)))]
-    pub(crate) fn among(scheme: &str, mut arguments: impl Iterator<Item = String>) -> Option<Link> {
-        let own =
-            |argument: &String| argument.split_once(':').is_some_and(|(said, _)| said.eq_ignore_ascii_case(scheme));
-        arguments.find(own).map(|address| Link::parse(&address))
     }
 
     pub fn segments(&self) -> impl ExactSizeIterator<Item = &str> {
@@ -122,7 +116,14 @@ impl Display for Escaped<'_> {
     }
 }
 
-fn is_scheme(scheme: &str) -> bool {
+/// The first of a program's arguments that's a link with its own scheme.
+#[cfg(any(test, not(any(target_os = "macos", target_arch = "wasm32"))))]
+pub(crate) fn address_among(scheme: &str, arguments: impl Iterator<Item = OsString>) -> Option<String> {
+    let own = |argument: &String| argument.split_once(':').is_some_and(|(said, _)| said.eq_ignore_ascii_case(scheme));
+    arguments.filter_map(|argument| argument.into_string().ok()).find(own)
+}
+
+pub(crate) fn is_scheme(scheme: &str) -> bool {
     scheme.starts_with(|letter: char| letter.is_ascii_alphabetic())
         && scheme.chars().all(|letter| letter.is_ascii_alphanumeric() || "+-.".contains(letter))
 }
@@ -149,7 +150,9 @@ fn decoded(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Link;
+    use std::ffi::OsString;
+
+    use super::{Link, address_among};
 
     #[test]
     fn the_web_and_the_desktop_say_the_same() {
@@ -172,9 +175,9 @@ mod tests {
 
     #[test]
     fn only_an_argument_with_the_scheme_is_a_link() {
-        let given = ["--quiet", "/tmp/a:b", "other://x", "OurApp://people/3"].map(str::to_owned);
-        assert_eq!(Link::among("ourapp", given.into_iter()), Some(Link::new("people/3")));
-        assert_eq!(Link::among("ourapp", ["people".to_owned()].into_iter()), None);
+        let given = ["--quiet", "/tmp/a:b", "other://x", "OurApp://people/3"].map(OsString::from);
+        assert_eq!(address_among("ourapp", given.into_iter()).as_deref(), Some("OurApp://people/3"));
+        assert_eq!(address_among("ourapp", ["people".into()].into_iter()), None);
     }
 
     #[test]

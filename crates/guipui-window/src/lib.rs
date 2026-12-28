@@ -9,6 +9,8 @@ mod address;
 pub mod app;
 #[cfg(feature = "dialogs")]
 pub mod dialog;
+#[cfg(any(test, not(any(target_os = "macos", target_arch = "wasm32"))))]
+mod handover;
 mod host;
 mod input;
 pub mod link;
@@ -52,8 +54,12 @@ use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+use crate::handover::{hand_over, listen};
 use crate::host::Host;
 use crate::link::Link;
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+use crate::link::{address_among, is_scheme};
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
@@ -106,6 +112,9 @@ pub struct Window {
     /// Yours for links, as `ourapp` is in `ourapp://people/3`, which `App::link` is told of. The system has to be told that
     /// it's yours as you're installed: in the `Info.plist` of a Mac's bundle, the registry, or a `.desktop` file.
     pub scheme: Option<String>,
+    /// Gives a link with your scheme to the copy that's already open and brings that to the front, rather than opening
+    /// another. A Mac does so whatever this says.
+    pub links_reuse_window: bool,
     /// Shows how things are laid out on F12, and how long they take on Shift and F12.
     pub inspector: bool,
     /// Lets game controllers move the focus and press things. Looking for them wakes the application twice a second.
@@ -200,6 +209,7 @@ impl Default for Window {
             page_typing: true,
             hash_links: false,
             scheme: None,
+            links_reuse_window: true,
             inspector: cfg!(debug_assertions),
             controllers: true,
             pad_events: usual,
@@ -480,6 +490,18 @@ fn start<M: Clone + 'static>(
     parts: impl FnOnce(Waker, &mut Window) -> Parts<M>,
 ) -> Result<(), RunError> {
     logger::stand_in();
+    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    let scheme = window.scheme.as_ref().filter(|scheme| is_scheme(scheme)).map(|scheme| scheme.to_ascii_lowercase());
+    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    let followed = scheme.as_ref().and_then(|scheme| address_among(scheme, std::env::args_os().skip(1)));
+    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    let reused = scheme.filter(|_| window.links_reuse_window);
+    #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+    if let (Some(scheme), Some(address)) = (&reused, &followed)
+        && hand_over(scheme, address)
+    {
+        return Ok(());
+    }
     let mut builder = EventLoop::with_user_event();
     #[cfg(target_os = "macos")]
     {
@@ -498,8 +520,19 @@ fn start<M: Clone + 'static>(
     #[cfg(target_os = "macos")]
     let links = window.scheme.as_ref().and_then(|_| Links::hear(event_loop.create_proxy()));
     #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-    if let Some(link) = window.scheme.as_deref().and_then(|scheme| Link::among(scheme, std::env::args().skip(1))) {
-        let _ = event_loop.create_proxy().send_event(Wake::Link(link));
+    {
+        if let Some(address) = &followed {
+            let _ = event_loop.create_proxy().send_event(Wake::Link(Link::parse(address)));
+        }
+        if let Some(scheme) = &reused {
+            let proxy = event_loop.create_proxy();
+            listen(scheme, move |address| {
+                let shown = [Wake::Do(Request::Visible(true)), Wake::Do(Request::Focus)];
+                for wake in [Wake::Link(Link::parse(address))].into_iter().chain(shown) {
+                    let _ = proxy.send_event(wake);
+                }
+            });
+        }
     }
     let Parts { root, on_message, hooks } = parts(Waker(event_loop.create_proxy()), &mut window);
     let fonts = Fonts::new();

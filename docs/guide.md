@@ -605,6 +605,11 @@ person with a question, and no more.
   `MimeType=x-scheme-handler/ourapp;` and `Exec=ourapp %u`. On Windows an installer writes it to the registry, under
   `Software\Classes\ourapp`.
 
+A link goes to the copy of the application that's already open, and brings it to the front. On Windows and Linux the system
+starts another copy for it, which passes the link on and returns from `run`, so do little before `run`. For a copy of its own
+for each link, set `Window::links_reuse_window` to false; a Mac always uses the open one. Starting the application without a
+link still opens another copy.
+
 ### Several windows
 
 `App::windows` is called whenever something may have changed, to open other windows, change what they show and close them:

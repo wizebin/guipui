@@ -28,6 +28,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key as WindowKey, NamedKey};
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+#[cfg(target_os = "linux")]
+use winit::window::UserAttentionType;
 use winit::window::{Fullscreen, WindowId};
 
 use crate::input::{held_key, named_key, other_button, placed, raw_input, unmodified, wheel};
@@ -723,6 +725,13 @@ impl<M: Clone> Host<M> {
             Request::Focus => {
                 window.set_minimized(false);
                 window.focus_window();
+                // Wayland lets no window take the focus, only ask for it.
+                #[cfg(target_os = "linux")]
+                if !window.has_focus()
+                    && matches!(window.window_handle().map(|handle| handle.as_raw()), Ok(RawWindowHandle::Wayland(_)))
+                {
+                    window.request_user_attention(Some(UserAttentionType::Informational));
+                }
             }
             Request::Minimize => window.set_minimized(true),
             Request::Maximize(maximized) => window.set_maximized(maximized),
