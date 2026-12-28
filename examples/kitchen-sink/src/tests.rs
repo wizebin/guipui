@@ -1,7 +1,7 @@
 use guipui::access::{AccessAction, Role};
 use guipui::element::Element;
 use guipui::event::{Direction, Event, Key, Modifiers, PointerId, PointerKind, Shortcut};
-use guipui::geometry::{Point, Size};
+use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::menu::Entry as MenuEntry;
 use guipui::paint::display::Scrollbars;
 use guipui::paint::image::Textures;
@@ -887,4 +887,17 @@ fn the_theme_follows_the_system_until_one_is_picked() {
     app.update(Msg::Theme(Preset::Dark));
     app.update(Msg::Preferences(light));
     assert_eq!(app.theme, Theme::DARK);
+}
+
+#[test]
+fn the_menu_button_moves_out_from_under_a_clock_that_comes_late() {
+    let mut driven = Driven::sized(Size::new(466.0, 678.0));
+    driven.ui.set_fills_edges(true);
+    driven.run(0.1);
+    driven.ui.set_safe_area(Insets { top: 0.0, right: 84.0, bottom: 34.0, left: 0.0 });
+    driven.run(0.1);
+    driven.ui.set_covered(vec![Rect::new(384.0, 0.0, 82.0, 174.0)]);
+    driven.run(0.1);
+    let menu = driven.ui.rect("Open the menu");
+    assert!(menu.y >= 174.0, "{menu:?}");
 }

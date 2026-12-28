@@ -20,6 +20,8 @@ const TARGET: f32 = 48.0;
 /// The least a side has to have for buttons to go there.
 const STRIP: f32 = 56.0;
 const APART: f32 = 12.0;
+/// As much as an iPhone Duo's clock and camera take, for when the system doesn't say.
+const CLOCK: f32 = 174.0;
 
 /// A button in one of the bars. With no room for words beside it, they're its hint and what a screen reader says.
 pub struct BarItem<M> {
@@ -70,6 +72,8 @@ impl<M> PartialEq for Whole<M> {
 struct Strip {
     edge: Edge,
     width: f32,
+    /// Across the strip, where the clock's middle is.
+    middle: f32,
     top: f32,
     bottom: f32,
 }
@@ -101,10 +105,15 @@ fn strip_of(screen: &Screen, wants: f32) -> Option<Strip> {
         return None;
     }
     let whole = Rect::new(x, 0.0, width, size.height + keyboard);
-    let (top, bottom) = left_free(covered, whole);
+    let unsaid = [Rect::new(x, 0.0, width, CLOCK)];
+    let clock = covered.iter().find(|rect| !rect.intersect(&whole).is_empty());
+    let (top, bottom) = left_free(if clock.is_some() { covered } else { &unsaid }, whole);
+    let furthest = ((width - TARGET) * 0.5 - 1.0).max(0.0);
+    let aside = clock.map_or(0.0, |clock| clock.x + clock.width * 0.5 - x - width * 0.5);
+    let middle = width * 0.5 + aside.clamp(-furthest, furthest);
     let (top, bottom) = (top.max(safe.top) + APART, bottom.min(whole.height - safe.bottom.max(APART)));
     // It stays there while the keyboard is up, with less of it in sight.
-    (bottom - top >= wants).then_some(Strip { edge, width, top, bottom: bottom.min(size.height - APART) })
+    (bottom - top >= wants).then_some(Strip { edge, width, middle, top, bottom: bottom.min(size.height - APART) })
 }
 
 fn target<M: Clone>(theme: &Theme, item: &BarItem<M>) -> Element<M> {
@@ -179,7 +188,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
     let whole = column().fill().color(theme.text);
     let title = text(props.title.to_string()).weight(600).color(theme.text).role(Role::Heading).truncate();
 
-    if let Some(strip) = strip_of(&screen, wants).filter(|_| wants > 0.0) {
+    if let Some(strip) = strip_of(&screen, wants) {
         let height = strip.bottom - strip.top;
         // The keyboard may leave no room for the last of them.
         let mut left = height;
@@ -195,7 +204,12 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
             .shrink(0)
             .align(Align::Center)
             .gap(APART)
-            .padding(Insets { top: strip.top, bottom: (screen.size.height - strip.bottom).max(0.0), ..Insets::ZERO })
+            .padding(Insets {
+                top: strip.top,
+                bottom: (screen.size.height - strip.bottom).max(0.0),
+                left: (strip.middle * 2.0 - strip.width).max(0.0),
+                right: (strip.width - strip.middle * 2.0).max(0.0),
+            })
             .child(leading.then(|| pill(&theme, buttons(&props.leading))))
             .child(trailing.then(|| pill(&theme, buttons(&props.trailing))))
             .child(spacer())

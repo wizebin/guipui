@@ -89,3 +89,26 @@ fn the_keyboard_covers_the_tabs_and_not_what_is_over_them() {
     assert_eq!(duo.rect("bars").x, 616.0);
     assert!(duo.rect("Back").bottom() <= 250.0, "{:?}", duo.rect("Back"));
 }
+
+#[test]
+fn a_strip_whose_clock_isnt_told_of_is_taken_to_have_it_at_the_top() {
+    let mut ui = shown(DUO, STRIP, &[]);
+    assert!(ui.rect("Back").y >= 174.0, "{:?}", ui.rect("Back"));
+}
+
+#[test]
+fn buttons_are_right_under_the_clock() {
+    let clock = Rect::new(618.0, 0.0, 70.0, 120.0);
+    let mut ui = shown(DUO, STRIP, &[clock]);
+    let back = ui.rect("Back");
+    assert_eq!(back.x + back.width * 0.5, 653.0);
+}
+
+#[test]
+fn a_title_alone_leaves_the_strip_to_the_clock() {
+    let mut ui = Ui::new(DUO, bars(BarsProps::new("Notes"), component(page, ())));
+    ui.set_fills_edges(true);
+    ui.set_safe_area(STRIP);
+    ui.set_covered(vec![CLOCK]);
+    assert_eq!((ui.rect("page").y, ui.rect("page").right()), (40.0, 616.0));
+}
