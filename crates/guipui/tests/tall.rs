@@ -18,7 +18,7 @@ fn fields() -> [Element<()>; 2] {
     [input(lines(100)).multiline(), input(lines(100)).code(Code::default())]
 }
 
-fn down(ui: &mut Ui<()>) -> f32 {
+fn down(ui: &mut Ui<()>) -> f64 {
     ui.display_list();
     ui.scroll_of("page").unwrap().offset
 }

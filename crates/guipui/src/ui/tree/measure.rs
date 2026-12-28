@@ -140,19 +140,19 @@ impl<M: Clone> Tree<M> {
             Kind::List { axis, count, extent, rows: Rows::Tiled { min }, .. } => {
                 let (axis, across) = (*axis, axis.cross(available));
                 let lines = count.div_ceil(tiles_across(across, *min, gap));
-                axis.size(list_length(lines, *extent, gap), if across.is_finite() { across } else { *min })
+                axis.size(list_length(lines, *extent, gap) as f32, if across.is_finite() { across } else { *min })
             }
             Kind::List { axis, .. } if node.uneven.is_some() => {
-                let (axis, length) = (*axis, node.uneven.as_ref().map_or(0.0, |uneven| uneven.total()));
+                let (axis, length) = (*axis, node.uneven.as_ref().map_or(0.0, |uneven| uneven.total() as f32));
                 axis.size(length, self.row_cross(index, axis.size(f32::INFINITY, axis.cross(available)), pass))
             }
             Kind::List { axis, count, extent, .. } => {
                 let (axis, count, extent) = (*axis, *count, *extent);
                 let cross =
                     if count > 0 { self.row_cross(index, axis.size(extent, axis.cross(available)), pass) } else { 0.0 };
-                axis.size(list_length(count, extent, gap), cross)
+                axis.size(list_length(count, extent, gap) as f32, cross)
             }
-            Kind::Grid { rows, columns, .. } => Size::new(columns.total(), rows.total()),
+            Kind::Grid { rows, columns, .. } => Size::new(columns.total() as f32, rows.total() as f32),
             Kind::Text(content) if node.children.is_empty() => {
                 let width = if available.width > 0.0 { available.width } else { least_width(content, pass) };
                 pass.measure.measure(content, width)

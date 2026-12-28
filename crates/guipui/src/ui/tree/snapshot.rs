@@ -71,8 +71,8 @@ impl<M: Clone> Tree<M> {
             told.set(rect);
         }
         let track = |geometry: Geometry| {
-            let Geometry { axis, viewport, edge, content } = geometry;
-            let furthest = (content - axis.main(viewport.size())).max(0.0);
+            let Geometry { axis, viewport, edge, content, .. } = geometry;
+            let furthest = (content - f64::from(axis.main(viewport.size()))).max(0.0);
             let offset = node.offset_on(axis, taken.offsets).clamp(0.0, furthest);
             ScrollInfo { axis, viewport: viewport.translate(corner), edge: edge.translate(corner), content, offset }
         };
@@ -118,8 +118,8 @@ impl<M: Clone> Tree<M> {
         let (own, cut) = (taken.nodes[at].own_clip(), taken.nodes[at].child_clip());
         let child_clips = [clip, own].map(|clip| cut.map_or(clip, |cut| clip.intersect(&cut)));
         let mut moved = Point::ZERO;
-        for info in scroll.into_iter().chain(across) {
-            moved = moved + info.axis.point(info.offset, 0.0);
+        for (info, geometry) in scroll.into_iter().zip(node.scroll).chain(across.into_iter().zip(node.across)) {
+            moved = moved + info.axis.point((info.offset - geometry.base) as f32, 0.0);
         }
         let strips = matches!(node.kind, Kind::Grid { .. }).then_some(scroll).flatten();
         let builds = builds_children(&node.kind);
@@ -135,7 +135,7 @@ impl<M: Clone> Tree<M> {
             let (stays_x, stays_y) = below.pinned;
             if let Some(info) = scroll.filter(|_| node.props.culls && !stays_x && !stays_y) {
                 let axis = info.axis;
-                let start = axis.of(corner) + axis.of(below.offset) - info.offset;
+                let start = axis.of(corner) + axis.of(below.offset) - axis.of(moved);
                 let (near, far) = (axis.start(&info.viewport), axis.end(&info.viewport));
                 let margin = far - near;
                 if start + axis.main(below.size) < near - margin || start > far + margin {

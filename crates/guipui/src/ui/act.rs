@@ -372,7 +372,7 @@ impl<M: Clone> Ui<M> {
                     return Err(Refusal::Unsupported);
                 }
                 for info in tracks {
-                    self.scroll_region((id, info.axis), info.axis.of(*place) - info.offset);
+                    self.scroll_region((id, info.axis), f64::from(info.axis.of(*place)) - info.offset);
                 }
                 Ok(Response::consumed())
             }

@@ -5,7 +5,6 @@ use crate::geometry::Point;
 use crate::id::NodeId;
 use crate::paint::display::{DrawCommand, Interaction, display_list};
 use crate::paint::projection::Projection;
-use crate::ui::group::{FASTEST, PULL};
 use crate::ui::layout::{Node, ScrollInfo};
 use crate::ui::{Track, Ui};
 
@@ -115,7 +114,7 @@ impl<M: Clone> Ui<M> {
             let (start, end) = (info.axis.start(&info.viewport) + EDGE, info.axis.end(&info.viewport) - EDGE);
             let past = (at - end).max(0.0) - (start - at).max(0.0);
             let room = if past > 0.0 { info.max_offset() - info.offset } else { info.offset };
-            let speed = (past * PULL).clamp(-FASTEST, FASTEST);
+            let speed = self.pull(past);
             (past != 0.0 && room > 0.5).then(|| (self.track(index, &info), speed))
         };
         self.scroll_chain(under).into_iter().filter_map(pull).collect()
@@ -128,11 +127,14 @@ impl<M: Clone> Ui<M> {
     /// Scrolls whatever an item is held near the end of.
     pub(super) fn pull_lifted(&mut self, seconds: f32, messages: &mut Vec<M>) {
         let pulls = self.lifted_pulls();
+        if self.lifted.is_some() {
+            self.keep_pulling(!pulls.is_empty(), seconds);
+        }
         if pulls.is_empty() {
             return;
         }
         for (track, speed) in pulls {
-            self.scroll_region(track, speed * seconds);
+            self.scroll_region(track, f64::from(speed * seconds));
         }
         self.refresh();
         if let Some(at) = self.lifted.as_ref().map(|lifted| lifted.at) {

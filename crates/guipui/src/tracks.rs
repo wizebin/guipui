@@ -6,7 +6,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tracks {
     Uniform { count: usize, extent: f32 },
-    Sized(Arc<[f32]>),
+    Sized(Arc<[f64]>),
 }
 
 impl Tracks {
@@ -18,7 +18,7 @@ impl Tracks {
     pub fn sized(extents: impl IntoIterator<Item = f32>) -> Tracks {
         let mut end = 0.0;
         let ends = extents.into_iter().map(|extent| {
-            end += extent.max(0.0);
+            end += f64::from(extent.max(0.0));
             end
         });
         Tracks::Sized(ends.collect())
@@ -31,9 +31,10 @@ impl Tracks {
         }
     }
 
-    pub fn start(&self, index: usize) -> f32 {
+    /// How far along one starts.
+    pub fn start(&self, index: usize) -> f64 {
         match self {
-            Tracks::Uniform { count, extent } => index.min(*count) as f32 * extent,
+            Tracks::Uniform { count, extent } => index.min(*count) as f64 * f64::from(*extent),
             Tracks::Sized(ends) => match index.min(ends.len()) {
                 0 => 0.0,
                 index => ends[index - 1],
@@ -42,18 +43,18 @@ impl Tracks {
     }
 
     pub fn extent(&self, index: usize) -> f32 {
-        self.start(index + 1) - self.start(index)
+        (self.start(index + 1) - self.start(index)) as f32
     }
 
-    pub fn total(&self) -> f32 {
+    pub fn total(&self) -> f64 {
         self.start(self.count())
     }
 
     /// Which one is this far along.
-    pub fn at(&self, position: f32) -> usize {
+    pub fn at(&self, position: f64) -> usize {
         match self {
             Tracks::Uniform { count, extent } if *extent > 0.0 => {
-                ((position.max(0.0) / extent).floor() as usize).min(*count)
+                ((position.max(0.0) / f64::from(*extent)).floor() as usize).min(*count)
             }
             Tracks::Uniform { count, .. } => *count,
             Tracks::Sized(ends) => ends.partition_point(|end| *end <= position),

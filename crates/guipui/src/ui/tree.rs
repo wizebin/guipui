@@ -21,7 +21,7 @@ use crate::profile::{self, Phase, component_name};
 use crate::style::{Align, Justify, Style};
 use crate::text::TextMeasure;
 use crate::ui::layout::{Components, Content, Node, Props};
-use crate::ui::tree::sizing::tiles_across;
+use crate::ui::tree::sizing::{pitch, tiles_across};
 use crate::ui::tree::uneven::Uneven;
 
 const OVERSCAN: usize = 1;
@@ -30,7 +30,7 @@ const MEASURE_MEMORY: usize = 6;
 const FIRST_LINK: usize = 1 << 24;
 
 /// How far each region is scrolled. None is for one that hasn't been, or that's at its end and stays there.
-pub(crate) type Offsets<'a> = &'a dyn Fn(NodeId, Axis) -> Option<f32>;
+pub(crate) type Offsets<'a> = &'a dyn Fn(NodeId, Axis) -> Option<f64>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Pass<'a> {
@@ -71,7 +71,17 @@ struct Geometry {
     axis: Axis,
     viewport: Rect,
     edge: Rect,
-    content: f32,
+    content: f64,
+    /// How far along the content its children's places are measured from. An `f32` can't tell pixels apart after millions
+    /// of them.
+    base: f64,
+}
+
+/// Lists shorter than this are measured from their start.
+const BASES: f64 = 65536.0;
+
+fn base_near(offset: f64) -> f64 {
+    (offset / BASES).floor() * BASES
 }
 
 #[derive(Clone)]
@@ -119,8 +129,8 @@ struct Retained<M> {
 
 impl<M> Retained<M> {
     /// The end is however far that turns out to be.
-    fn offset_on(&self, axis: Axis, offsets: Offsets) -> f32 {
-        offsets(self.id, axis).unwrap_or(if self.props.sticks { f32::INFINITY } else { 0.0 })
+    fn offset_on(&self, axis: Axis, offsets: Offsets) -> f64 {
+        offsets(self.id, axis).unwrap_or(if self.props.sticks { f64::INFINITY } else { 0.0 })
     }
 }
 
@@ -139,7 +149,7 @@ pub(crate) struct Tree<M> {
     context: Vec<Provided>,
     screen: Option<Provided>,
     preferences: Option<Provided>,
-    moved: Vec<(NodeId, Axis, f32)>,
+    moved: Vec<(NodeId, Axis, f64)>,
 }
 
 pub(super) const CARET_ROOM: f32 = 2.0;
@@ -728,7 +738,7 @@ impl<M: Clone> Tree<M> {
         }
     }
 
-    pub(crate) fn row_span(&self, id: NodeId, row: usize) -> Option<(Axis, f32, f32)> {
+    pub(crate) fn row_span(&self, id: NodeId, row: usize) -> Option<(Axis, f64, f32)> {
         let node = self.at(*self.index.get(&id)?);
         match &node.kind {
             Kind::List { axis, count, extent, rows, .. } if row < *count => {
@@ -737,9 +747,9 @@ impl<M: Clone> Tree<M> {
                     (None, Rows::Tiled { min }) => {
                         let across = axis.cross(node.scroll?.viewport.size());
                         let line = row / tiles_across(across, *min, node.style.gap);
-                        (line as f32 * (extent + node.style.gap), *extent)
+                        (line as f64 * pitch(*extent, node.style.gap), *extent)
                     }
-                    (None, _) => (row as f32 * (extent + node.style.gap), *extent),
+                    (None, _) => (row as f64 * pitch(*extent, node.style.gap), *extent),
                 };
                 Some((*axis, start, extent))
             }

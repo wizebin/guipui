@@ -12,6 +12,7 @@ use crate::ui::{BAR_GROWTH, FOCUS_MARGIN, SCROLL_STEP, Track, Ui};
 /// The most of a turn of the wheel that counts when zooming, in pixels. A trackpad gives a few of them at a time.
 const NOTCH: f32 = 20.0;
 const GROWS: f32 = 0.01;
+const FINEST: f64 = 16384.0;
 
 impl<M: Clone> Ui<M> {
     pub fn set_scrollbars(&mut self, scrollbars: Option<Scrollbars>) {
@@ -24,7 +25,7 @@ impl<M: Clone> Ui<M> {
         let at_end = |node: &Node<M>| {
             let info = node.scroll.filter(|_| node.sticks)?;
             let state = self.scrolls.get(&(node.id, info.axis))?;
-            (state.offset + state.owed >= info.max_offset() - 1.0).then_some((node.id, info.axis))
+            (state.offset >= info.max_offset() - 1.0).then_some((node.id, info.axis))
         };
         self.layout.nodes.iter().filter_map(at_end).collect()
     }
@@ -109,7 +110,7 @@ impl<M: Clone> Ui<M> {
             return;
         }
         let along = ((axis.of(position) - held - axis.start(&bar)) / room).clamp(0.0, 1.0);
-        self.scroll_region(track, along * info.max_offset() - info.offset);
+        self.scroll_region(track, f64::from(along) * info.max_offset() - info.offset);
     }
 
     pub(super) fn scroll_chain(&self, index: usize) -> Vec<(usize, ScrollInfo)> {
@@ -126,28 +127,29 @@ impl<M: Clone> Ui<M> {
         (self.layout.nodes[index].id, info.axis)
     }
 
-    pub(super) fn scroll_region(&mut self, track: Track, amount: f32) -> f32 {
+    pub(super) fn scroll_region(&mut self, track: Track, amount: f64) -> f64 {
         let (id, axis) = track;
         let Some(info) = self.layout.get(id).and_then(|node| node.track(axis)) else { return amount };
         let state = self.scrolls.entry(track).or_default();
-        let was = f64::from(state.offset) + f64::from(state.owed);
-        let wanted = was + f64::from(amount);
-        let target = wanted.clamp(0.0, f64::from(info.max_offset()));
+        let was = state.offset;
+        let wanted = was + amount;
+        let target = wanted.clamp(0.0, info.max_offset());
         // To exactly one end is a wish to be there, whatever is on the way.
-        let ends = target == wanted && (target == 0.0 || target == f64::from(info.max_offset()));
-        let uneven = self.tree.scroll_uneven(id, amount, ends);
+        let ends = target == wanted && (target == 0.0 || target == info.max_offset());
+        let uneven = self.tree.scroll_uneven(id, amount as f32, ends);
         if target != wanted && uneven {
             state.stirred = self.now;
             self.stale = true;
             self.reading_on = false;
             self.refresh();
-            let left = self.tree.left_over(id);
+            let left = f64::from(self.tree.left_over(id));
             return if left.abs() < 1e-3 { 0.0 } else { left };
         }
-        let moved = (target - was) as f32;
+        // Else what's added up from an `f32` would leave it a hair off a whole pixel.
+        let target = if ends { target } else { (target * FINEST).round() / FINEST };
+        let moved = target - was;
         if moved != 0.0 {
-            state.offset = target as f32;
-            state.owed = (target - f64::from(state.offset)) as f32;
+            state.offset = target;
             state.stirred = self.now;
             self.stale = true;
             self.reading_on = false;
@@ -183,7 +185,7 @@ impl<M: Clone> Ui<M> {
             let tracks: Vec<ScrollInfo> = self.layout.get(id).map(|node| node.tracks().collect()).unwrap_or_default();
             for info in tracks {
                 scrolls = true;
-                let along = self.scroll_region((id, info.axis), info.axis.of(left));
+                let along = self.scroll_region((id, info.axis), f64::from(info.axis.of(left))) as f32;
                 // At its end it still has the wheel, or what's around it would jump as the end is reached.
                 let has = info.max_offset() > 0.5;
                 match info.axis {
@@ -245,7 +247,7 @@ impl<M: Clone> Ui<M> {
             None => self.layout.nodes.iter().filter_map(main).collect(),
         };
         for region in regions {
-            self.scroll_region(region, amount);
+            self.scroll_region(region, f64::from(amount));
         }
     }
 
@@ -264,7 +266,7 @@ impl<M: Clone> Ui<M> {
         let tracks: Vec<Track> = chain.iter().map(|(region, info)| self.track(*region, info)).collect();
         let mut left = amount;
         for track in tracks {
-            let leftover = self.scroll_region(track, track.1.of(left));
+            let leftover = self.scroll_region(track, f64::from(track.1.of(left))) as f32;
             match track.1 {
                 Axis::Horizontal => left.x = leftover,
                 Axis::Vertical => left.y = leftover,
@@ -289,7 +291,8 @@ impl<M: Clone> Ui<M> {
             let node_id = node.id;
             let track = (node_id, axis);
             let length = axis.main(info.viewport.size());
-            let (before, after) = (start - info.offset, start + extent - info.offset - length);
+            let before = (start - info.offset) as f32;
+            let after = before + extent - length;
             let shift = if before < 0.0 { before } else { after.max(0.0).min(before) };
             self.scrolls.entry(track).or_default().velocity = 0.0;
             if shift.abs() < 0.01 {
@@ -297,7 +300,7 @@ impl<M: Clone> Ui<M> {
             }
             if self.tree.place_row(node_id, row, if before < 0.0 { 0.0 } else { (length - extent).max(0.0) }) {
                 self.stale = true;
-            } else if self.scroll_region(track, shift) == shift {
+            } else if self.scroll_region(track, f64::from(shift)) == f64::from(shift) {
                 break;
             }
         }
@@ -306,11 +309,11 @@ impl<M: Clone> Ui<M> {
 
     /// Scrolls the region with this key to so far from its start. It holds for the next interface too, so `update` can ask for
     /// a place that's only about to be there. False if nothing with the key scrolls yet.
-    pub fn scroll_to(&mut self, key: &str, offset: f32) -> bool {
+    pub fn scroll_to(&mut self, key: &str, offset: f64) -> bool {
         self.wish(Wish::Offset(key.to_owned(), offset))
     }
 
-    pub(super) fn scroll_to_now(&mut self, key: &str, offset: f32) -> bool {
+    pub(super) fn scroll_to_now(&mut self, key: &str, offset: f64) -> bool {
         self.refresh();
         let Some((id, info)) = self.layout.find(key).and_then(|node| Some((node.id, node.scroll?))) else {
             return false;
@@ -330,7 +333,7 @@ impl<M: Clone> Ui<M> {
         self.wish(Wish::Start(key.to_owned()))
     }
 
-    pub(super) fn scroll_all(&mut self, key: &str, way: f32) -> bool {
+    pub(super) fn scroll_all(&mut self, key: &str, way: f64) -> bool {
         // What's built on the way can turn out longer than it was thought to be.
         for _ in 0..16 {
             self.refresh();
@@ -388,7 +391,7 @@ impl<M: Clone> Ui<M> {
             }
             let moved = shifts.into_iter().any(|(region, shift)| {
                 self.scrolls.entry(region).or_default().velocity = 0.0;
-                self.scroll_region(region, shift) != shift && shift.abs() >= 1e-3
+                self.scroll_region(region, f64::from(shift)) != f64::from(shift) && shift.abs() >= 1e-3
             });
             if !moved {
                 return;
@@ -397,8 +400,8 @@ impl<M: Clone> Ui<M> {
     }
 }
 
-pub(super) fn scroll_step(info: &ScrollInfo, direction: Direction) -> Option<f32> {
-    let step = info.axis.main(info.viewport.size()) * SCROLL_STEP;
+pub(super) fn scroll_step(info: &ScrollInfo, direction: Direction) -> Option<f64> {
+    let step = f64::from(info.axis.main(info.viewport.size()) * SCROLL_STEP);
     let along = matches!(
         (info.axis, direction),
         (Axis::Vertical, Direction::Up | Direction::Down) | (Axis::Horizontal, Direction::Left | Direction::Right)

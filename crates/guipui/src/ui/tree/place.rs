@@ -8,10 +8,10 @@ use crate::tracks::Tracks;
 use crate::ui::layout::Content;
 use crate::ui::tree::compare::holds_children;
 use crate::ui::tree::sizing::{
-    align_on, bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, margins_on, resolve,
+    align_on, bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, margins_on, pitch, resolve,
     tiles_across, with_aspect,
 };
-use crate::ui::tree::{Area, Flowed, Geometry, OVERSCAN, Pass, Tree, child_id};
+use crate::ui::tree::{Area, Flowed, Geometry, OVERSCAN, Pass, Tree, base_near, child_id};
 
 impl<M: Clone> Tree<M> {
     pub(super) fn place_at(&mut self, child: usize, rect: Rect, pass: Pass) {
@@ -44,7 +44,8 @@ impl<M: Clone> Tree<M> {
                 let content = self.line_content(index, axis, unbounded, style.gap, pass);
                 let content_main = axis.main(content).max(axis.main(inner.size()));
                 let edge = outer.inset(Insets::all(border));
-                self.at_mut(index).scroll = Some(Geometry { axis, viewport: inner, edge, content: content_main });
+                self.at_mut(index).scroll =
+                    Some(Geometry { axis, viewport: inner, edge, content: f64::from(content_main), base: 0.0 });
                 let content_rect =
                     axis.rect(axis.start(&inner), axis.other().start(&inner), content_main, axis.cross(inner.size()));
                 self.place_line(index, axis, Area { inner: content_rect, ..area }, pass);
@@ -385,8 +386,8 @@ impl<M: Clone> Tree<M> {
         let (axis, count, extent, layout, build) = (*axis, *count, *extent, *rows, build.clone());
         let (id, gap, border) = (node.id, node.style.gap, node.border);
         let inner = area.inner;
-        let viewport_main = axis.main(inner.size());
-        let pitch = extent + gap;
+        let viewport_main = f64::from(axis.main(inner.size()));
+        let pitch = pitch(extent, gap);
         let viewport_cross = axis.cross(inner.size());
         let across = match layout {
             Rows::Tiled { min } => tiles_across(viewport_cross, min, gap),
@@ -403,9 +404,10 @@ impl<M: Clone> Tree<M> {
             let last = ((offset + viewport_main) / pitch).ceil() as usize + OVERSCAN;
             ((first * across).min(count), (last * across).min(count))
         };
+        let base = base_near(offset);
         let held = self.child_holding(index, pass.keep);
         let node = self.at_mut(index);
-        node.scroll = Some(Geometry { axis, viewport: inner, edge, content: content_main });
+        node.scroll = Some(Geometry { axis, viewport: inner, edge, content: content_main, base });
         let stale = std::mem::take(&mut node.rows_stale);
         let (was_first, was_last) = std::mem::replace(&mut node.rows, (first, last));
         let old = std::mem::take(&mut node.children);
@@ -444,7 +446,7 @@ impl<M: Clone> Tree<M> {
         node.cells = apart.map(|row_index| (row_index, 0)).into_iter().collect();
         self.flush_orphans();
         for (row_index, child) in wanted.into_iter().zip(rows) {
-            let start = axis.start(&inner) + (row_index / across) as f32 * pitch;
+            let start = axis.start(&inner) + ((row_index / across) as f64 * pitch - base) as f32;
             let beside = axis.other().start(&inner) + (row_index % across) as f32 * (wide + gap);
             let rect = axis.rect(start, beside, extent, wide);
             self.place_at(child, rect, pass);
@@ -460,7 +462,7 @@ impl<M: Clone> Tree<M> {
         let pinned_columns = (*pinned_columns).min(columns.count());
         let id = node.id;
         let inner = area.inner;
-        let (pinned_width, pinned_height) = (columns.start(pinned_columns), rows.start(pinned_rows));
+        let (pinned_width, pinned_height) = (columns.start(pinned_columns) as f32, rows.start(pinned_rows) as f32);
         let body = Rect::new(
             inner.x + pinned_width,
             inner.y + pinned_height,
@@ -468,13 +470,13 @@ impl<M: Clone> Tree<M> {
             (inner.height - pinned_height).max(0.0),
         );
         let track = |axis: Axis, tracks: &Tracks, pinned: f32| {
-            let viewport = axis.main(body.size());
+            let (viewport, pinned) = (f64::from(axis.main(body.size())), f64::from(pinned));
             let content = (tracks.total() - pinned).max(viewport);
-            let sticks = if node.props.sticks && axis == Axis::Vertical { f32::INFINITY } else { 0.0 };
+            let sticks = if node.props.sticks && axis == Axis::Vertical { f64::INFINITY } else { 0.0 };
             let offset = (pass.offsets)(id, axis).unwrap_or(sticks).clamp(0.0, content - viewport);
             let first = tracks.at(pinned + offset).saturating_sub(OVERSCAN);
             let last = (tracks.at(pinned + offset + viewport) + 1 + OVERSCAN).min(tracks.count());
-            (Geometry { axis, viewport: body, edge: inner, content }, first, last)
+            (Geometry { axis, viewport: body, edge: inner, content, base: base_near(offset) }, first, last)
         };
         let (down, first_row, last_row) = track(Axis::Vertical, &rows, pinned_height);
         let (sideways, first_column, last_column) = track(Axis::Horizontal, &columns, pinned_width);
@@ -527,9 +529,10 @@ impl<M: Clone> Tree<M> {
         node.cells = wanted.clone();
         self.flush_orphans();
         for ((row, column), child) in wanted.into_iter().zip(children) {
+            let along = |start: f64, pinned: bool, base: f64| (start - if pinned { 0.0 } else { base }) as f32;
             let rect = Rect::new(
-                inner.x + columns.start(column),
-                inner.y + rows.start(row),
+                inner.x + along(columns.start(column), column < pinned_columns, sideways.base),
+                inner.y + along(rows.start(row), row < pinned_rows, down.base),
                 columns.extent(column),
                 rows.extent(row),
             );

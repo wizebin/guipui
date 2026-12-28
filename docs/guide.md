@@ -364,8 +364,6 @@ Some things that are easy to trip over:
 - `on_key` isn't told what's held along with a key, and `on_press` isn't either. `ui.modifiers()` says, in `update`.
 - A `scroll` in a plain `column` is as tall as what's in it, and so never scrolls. Give that `column` `.expand(1)`, and whatever it's
   in. [Sizes and places](#sizes-and-places) has more.
-- A `list` is exact to about eight million pixels, which is 400,000 rows of 20. For more, keep the row at the top yourself and
-  draw what's in sight: `examples/byte-explorer/src/rows.rs` does, for files of any size.
 
 [The kitchen sink](../examples/kitchen-sink) has a "How do I..." table, and the code of everything it shows. There are
 applications of a single file too: `cargo run -p guipui-window --example counter`, and `clock`, which hears from another

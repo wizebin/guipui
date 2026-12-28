@@ -15,13 +15,18 @@ use crate::paint::{Color, Paint, StatePaint, Transform};
 use crate::platform::Cursor;
 use crate::platform::Preferences;
 
+/// Something that scrolls one way, and how far it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollInfo {
     pub axis: Axis,
+    /// Where what's scrolled shows, in the window.
     pub viewport: Rect,
+    /// That and the padding around it.
     pub edge: Rect,
-    pub content: f32,
-    pub offset: f32,
+    /// How long all of it is, and never less than the viewport.
+    pub content: f64,
+    /// How far it's scrolled from its start.
+    pub offset: f64,
 }
 
 impl ScrollInfo {
@@ -35,8 +40,8 @@ impl ScrollInfo {
         }
     }
 
-    pub fn max_offset(&self) -> f32 {
-        (self.content - self.axis.main(self.viewport.size())).max(0.0)
+    pub fn max_offset(&self) -> f64 {
+        (self.content - f64::from(self.axis.main(self.viewport.size()))).max(0.0)
     }
 }
 

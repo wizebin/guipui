@@ -160,10 +160,10 @@ fn scrollbars_show_where_the_region_is_and_can_be_dragged() {
     ui.handle(Event::PointerDown { pointer, position: Point::new(395.0, 12.0), kind });
     ui.handle(Event::PointerMove { pointer, position: Point::new(395.0, 150.0), kind });
     ui.handle(Event::PointerUp { pointer, position: Point::new(395.0, 150.0) });
-    assert_eq!(ui.scroll_offset("grid"), (ROWS as f32 * 30.0 - 300.0) * 0.5);
+    assert_eq!(ui.scroll_offset("grid"), (ROWS as f64 * 30.0 - 300.0) * 0.5);
     ui.handle(Event::PointerDown { pointer, position: Point::new(395.0, 288.0), kind });
     ui.handle(Event::PointerUp { pointer, position: Point::new(395.0, 288.0) });
-    assert_eq!(ui.scroll_offset("grid"), ROWS as f32 * 30.0 - 300.0);
+    assert_eq!(ui.scroll_offset("grid"), ROWS as f64 * 30.0 - 300.0);
 }
 
 #[test]

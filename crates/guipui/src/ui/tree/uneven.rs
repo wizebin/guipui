@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::element::{Element, Kind, Rows};
 use crate::geometry::{Axis, Insets};
 use crate::id::NodeId;
-use crate::ui::tree::{Area, Geometry, Pass, Tree, child_id};
+use crate::ui::tree::{Area, Geometry, Pass, Tree, base_near, child_id};
 
 /// How far from where it was a row is looked for, once others have come or gone.
 const LOOKED_THROUGH: usize = 64;
@@ -42,8 +42,8 @@ impl Heights {
         sum
     }
 
-    fn total(&self) -> f32 {
-        if self.each.is_empty() { 0.0 } else { (self.start(self.each.len()) - f64::from(self.gap)) as f32 }
+    fn total(&self) -> f64 {
+        if self.each.is_empty() { 0.0 } else { self.start(self.each.len()) - f64::from(self.gap) }
     }
 
     fn set(&mut self, row: usize, height: f32) {
@@ -60,8 +60,8 @@ impl Heights {
     }
 
     /// The row that's this far down.
-    fn at(&self, offset: f32) -> usize {
-        let (mut place, mut left) = (0, f64::from(offset));
+    fn at(&self, offset: f64) -> usize {
+        let (mut place, mut left) = (0, offset);
         let mut step = self.sums.len().checked_ilog2().map_or(0, |power| 1 << power);
         while step > 0 {
             if place + step <= self.sums.len() && self.sums[place + step - 1] <= left {
@@ -105,7 +105,7 @@ pub(super) struct Uneven {
     heights: Heights,
     still: Still,
     /// The offset it was last given or made.
-    offset: f32,
+    offset: f64,
     /// How far to scroll from there, over rows whose heights may only have been guessed.
     asked: Option<f32>,
     /// How much of that was more than there was room for.
@@ -113,12 +113,12 @@ pub(super) struct Uneven {
 }
 
 impl Uneven {
-    pub(super) fn total(&self) -> f32 {
+    pub(super) fn total(&self) -> f64 {
         self.heights.total()
     }
 
-    pub(super) fn span(&self, row: usize) -> Option<(f32, f32)> {
-        Some((self.heights.start(row) as f32, *self.heights.each.get(row)?))
+    pub(super) fn span(&self, row: usize) -> Option<(f64, f32)> {
+        Some((self.heights.start(row), *self.heights.each.get(row)?))
     }
 }
 
@@ -206,10 +206,11 @@ impl<M: Clone> Tree<M> {
         let asked = if further.is_some() { was_offset } else { asked };
         still.from -= further.unwrap_or(0.0);
         // Scrolled to what was thought to be the end is there, however long it turns out to be.
-        let mut at_end = asked.is_infinite() || (asked != was_offset && asked >= heights.total() - view - 0.5);
+        let mut at_end =
+            asked.is_infinite() || (asked != was_offset && asked >= heights.total() - f64::from(view) - 0.5);
         if asked != was_offset && !at_end {
             let row = heights.at(asked);
-            still = Still { row, id: id_of(self, row), from: (heights.start(row) - f64::from(asked)) as f32 };
+            still = Still { row, id: id_of(self, row), from: (heights.start(row) - asked) as f32 };
         }
 
         let outer = self.boundary.replace(index);
@@ -278,8 +279,9 @@ impl<M: Clone> Tree<M> {
         for row in (built_first..first).chain(last..built_last) {
             self.row_height(&mut making, &mut heights, row, pass);
         }
-        let offset = (heights.start(first) - f64::from(top)) as f32;
-        let content = heights.total().max(view);
+        let offset = heights.start(first) - f64::from(top);
+        let base = base_near(offset);
+        let content = heights.total().max(f64::from(view));
 
         let held_row = held.and_then(|child| was.iter().find(|(_, known)| **known == child)).map(|(row, _)| *row);
         let held_row = held_row.and_then(|row| row.checked_add_signed(shift));
@@ -298,19 +300,19 @@ impl<M: Clone> Tree<M> {
             }
         }
 
-        let left = if count > 0 { (heights.start(wished.row) - f64::from(offset)) as f32 - wished.from } else { 0.0 };
+        let left = if count > 0 { (heights.start(wished.row) - offset) as f32 - wished.from } else { 0.0 };
         let whole = |row: &usize| {
-            let from = (heights.start(*row) - f64::from(offset)) as f32;
+            let from = (heights.start(*row) - offset) as f32;
             from >= 0.0 && from < view
         };
         let row = (first..last).find(whole).unwrap_or(first);
-        let from = (heights.start(row) - f64::from(offset)) as f32;
+        let from = (heights.start(row) - offset) as f32;
         let known = wanted.iter().position(|wanted| *wanted == row).map(|place| self.at(rows[place]).id);
-        let starts: Vec<f32> = wanted.iter().map(|row| heights.start(*row) as f32).collect();
+        let starts: Vec<f32> = wanted.iter().map(|row| (heights.start(*row) - base) as f32).collect();
         let sizes: Vec<f32> = wanted.iter().map(|row| heights.each[*row]).collect();
         let edge = area.outer.inset(Insets::all(border));
         let node = self.at_mut(index);
-        node.scroll = Some(Geometry { axis, viewport: inner, edge, content });
+        node.scroll = Some(Geometry { axis, viewport: inner, edge, content, base });
         node.children = rows.clone();
         node.rows = (built_first, built_last);
         node.cells = apart.map(|row| (row, 0)).into_iter().collect();
@@ -357,7 +359,7 @@ impl<M: Clone> Tree<M> {
     }
 
     /// Where what's in view staying still has left the offsets of some lists.
-    pub(crate) fn take_moved(&mut self) -> Vec<(NodeId, Axis, f32)> {
+    pub(crate) fn take_moved(&mut self) -> Vec<(NodeId, Axis, f64)> {
         std::mem::take(&mut self.moved)
     }
 }

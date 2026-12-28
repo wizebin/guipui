@@ -313,6 +313,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn pointer_down(&mut self, pointer: PointerId, position: Point, kind: PointerKind) -> Response<M> {
+        self.pulling = 0.0;
         let mouse = kind.is_precise();
         let grabbed = if mouse { None } else { self.grab_handle(position) };
         if grabbed.is_none()
@@ -517,7 +518,7 @@ impl<M: Clone> Ui<M> {
 
     fn drag_region(&mut self, press_index: usize, track: Track, delta: Point) -> Response<M> {
         let amount = -track.1.of(delta);
-        let leftover = self.scroll_region(track, amount);
+        let leftover = self.scroll_region(track, f64::from(amount)) as f32;
         self.presses[press_index].moved += amount - leftover;
         Response::consumed()
     }

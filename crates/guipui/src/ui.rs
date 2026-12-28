@@ -82,13 +82,14 @@ pub struct Options {
     pub steady_caret: bool,
     /// How long a finger stays before it's holding rather than about to scroll. 0.4 seconds without one.
     pub hold: Option<Duration>,
+    /// How many pixels a second something scrolls at most as it's dragged over the edge of, which it gets to after a few
+    /// seconds. 8000 without one.
+    pub fastest_pull: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct ScrollState {
-    offset: f32,
-    /// What's too small to add to an offset of millions, until there's enough of it.
-    owed: f32,
+    offset: f64,
     velocity: f32,
     seen: f64,
     stirred: f64,
@@ -240,6 +241,8 @@ pub struct Ui<M> {
     reading_on: bool,
     hover: Option<NodeId>,
     presses: Vec<Press>,
+    /// For how many seconds something has been held where it scrolls what it's over.
+    pulling: f32,
     lifted: Option<Lifted>,
     pinching: Option<Pinching>,
     now: f64,
@@ -317,6 +320,7 @@ impl<M: Clone> Ui<M> {
             reading_on: false,
             hover: None,
             presses: Vec::new(),
+            pulling: 0.0,
             lifted: None,
             pinching: None,
             now: 0.0,
@@ -539,7 +543,7 @@ impl<M: Clone> Ui<M> {
                     .scrolls
                     .entry((id, axis))
                     .or_insert(ScrollState { stirred: self.now, ..ScrollState::default() });
-                (state.offset, state.owed) = (offset, 0.0);
+                state.offset = offset;
             }
             changed = true;
         }
@@ -845,7 +849,7 @@ impl<M: Clone> Ui<M> {
             .map(|(track, state)| (*track, state.velocity))
             .collect();
         for (track, velocity) in moving {
-            let leftover = self.scroll_region(track, velocity * seconds);
+            let leftover = self.scroll_region(track, f64::from(velocity * seconds));
             let state = self.scrolls.entry(track).or_default();
             let decayed = velocity * (-FRICTION * seconds).exp();
             let stopped = leftover != 0.0 || decayed.abs() < STOP_SPEED || self.layout.get(track.0).is_none();

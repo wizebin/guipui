@@ -6,7 +6,7 @@ use guipui::geometry::{Point, Rect, Size};
 use guipui::paint::canvas::Canvas;
 use guipui::paint::display::Scrollbars;
 use guipui::style::{Float, Length};
-use guipui::ui::Ui;
+use guipui::ui::{Options, Ui};
 
 const SENTENCE: &str = "a sentence that is long enough to need three lines or so in a row that is this narrow";
 
@@ -300,4 +300,22 @@ fn a_canvas_is_only_the_same_as_itself() {
     let (one, other) = (Canvas::new(2, 2), Canvas::new(2, 2));
     assert_eq!(one, one.clone());
     assert_ne!(one, other);
+}
+
+#[test]
+fn what_is_held_at_an_edge_scrolls_faster_the_longer_it_is_held() {
+    let rows = || list(100_000, 20, |place| text(format!("{place}")).drag_item(format!("{place}"))).key("rows").fill();
+    let held = |options: Options, seconds: f32| {
+        let mut ui: Ui<()> = shown(rows()).with_options(options);
+        let (pointer, kind) = (PointerId::MOUSE, PointerKind::Mouse);
+        ui.handle(Event::PointerDown { pointer, position: Point::new(20.0, 50.0), kind });
+        ui.handle(Event::PointerMove { pointer, position: Point::new(20.0, 190.0), kind });
+        ui.run(seconds);
+        ui.scroll_offset("rows")
+    };
+    let (soon, later) = (held(Options::default(), 1.0), held(Options::default(), 5.0));
+    assert!((100.0..400.0).contains(&soon), "{soon}");
+    assert!(later > 6000.0, "{later}");
+    let slow = held(Options { fastest_pull: Some(100), ..Options::default() }, 5.0);
+    assert!((450.0..510.0).contains(&slow), "{slow}");
 }

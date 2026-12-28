@@ -32,8 +32,13 @@ pub(super) fn tiles_across(across: f32, min: f32, gap: f32) -> usize {
     if across.is_finite() { (((across + gap) / (min + gap).max(1.0)).floor() as usize).max(1) } else { 1 }
 }
 
-pub(super) fn list_length(count: usize, extent: f32, gap: f32) -> f32 {
-    count as f32 * extent + count.saturating_sub(1) as f32 * gap
+pub(super) fn list_length(count: usize, extent: f32, gap: f32) -> f64 {
+    count as f64 * f64::from(extent) + count.saturating_sub(1) as f64 * f64::from(gap)
+}
+
+/// From the start of a row to the start of the next.
+pub(super) fn pitch(extent: f32, gap: f32) -> f64 {
+    f64::from(extent) + f64::from(gap)
 }
 
 pub(super) fn length_on(style: &Style, axis: Axis) -> Length {

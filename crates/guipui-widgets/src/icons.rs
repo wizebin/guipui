@@ -51,10 +51,22 @@ pub enum Icon {
     Heart,
     Star,
     Settings,
+    Undo,
+    Redo,
+    Archive,
+    Save,
+    /// Two arrows past each other.
+    Swap,
+    /// Two sheets side by side.
+    Compare,
+    /// An arrow up or down a column, as for what it's sorted by.
+    Ascending,
+    Descending,
+    Hidden,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 38] = [
+    pub const ALL: [Icon; 47] = [
         Icon::Grid,
         Icon::List,
         Icon::Alert,
@@ -93,6 +105,15 @@ impl Icon {
         Icon::Heart,
         Icon::Star,
         Icon::Settings,
+        Icon::Undo,
+        Icon::Redo,
+        Icon::Archive,
+        Icon::Save,
+        Icon::Swap,
+        Icon::Compare,
+        Icon::Ascending,
+        Icon::Descending,
+        Icon::Hidden,
     ];
 }
 
@@ -231,6 +252,46 @@ fn paint(painter: &mut Painter, (icon, color): &(Icon, Color)) {
         }
         Icon::Stop => pen.filled(&[(7.0, 7.0), (17.0, 7.0), (17.0, 17.0), (7.0, 17.0)]),
         Icon::Record => pen.dot(12.0, 12.0, 7.0),
+        Icon::Undo | Icon::Redo => {
+            let across = |x: f32| if *icon == Icon::Undo { x } else { 24.0 - x };
+            let mut way = vec![(4.0, 8.5), (14.5, 8.5)];
+            way.extend(arc(14.5, 14.0, 5.5, -0.25, 0.25));
+            way.push((9.0, 19.5));
+            pen.line(&way.iter().map(|(x, y)| (across(*x), *y)).collect::<Vec<_>>());
+            pen.line(&[(8.5, 4.0), (4.0, 8.5), (8.5, 13.0)].map(|(x, y)| (across(x), y)));
+        }
+        Icon::Archive => {
+            pen.frame(2.5, 3.5, 19.0, 5.5, 1.5);
+            pen.line(&[(4.5, 9.0), (4.5, 20.5), (19.5, 20.5), (19.5, 9.0)]);
+            pen.line(&[(9.5, 13.0), (14.5, 13.0)]);
+        }
+        Icon::Save => {
+            pen.closed(&[(3.5, 3.5), (16.0, 3.5), (20.5, 8.0), (20.5, 20.5), (3.5, 20.5)]);
+            pen.line(&[(7.5, 3.5), (7.5, 8.5), (14.5, 8.5), (14.5, 3.5)]);
+            pen.line(&[(7.0, 20.5), (7.0, 13.5), (17.0, 13.5), (17.0, 20.5)]);
+        }
+        Icon::Swap => {
+            pen.line(&[(4.0, 8.0), (20.0, 8.0)]);
+            pen.line(&[(16.0, 4.0), (20.0, 8.0), (16.0, 12.0)]);
+            pen.line(&[(20.0, 16.0), (4.0, 16.0)]);
+            pen.line(&[(8.0, 12.0), (4.0, 16.0), (8.0, 20.0)]);
+        }
+        Icon::Compare => {
+            pen.line(&[(9.0, 4.0), (3.5, 4.0), (3.5, 20.0), (9.0, 20.0)]);
+            pen.line(&[(15.0, 4.0), (20.5, 4.0), (20.5, 20.0), (15.0, 20.0)]);
+            pen.line(&[(12.0, 2.5), (12.0, 21.5)]);
+        }
+        Icon::Ascending | Icon::Descending => {
+            let down = |y: f32| if *icon == Icon::Ascending { y } else { 24.0 - y };
+            pen.line(&[(12.0, down(19.0)), (12.0, down(5.0))]);
+            pen.line(&[(6.5, down(10.5)), (12.0, down(5.0)), (17.5, down(10.5))]);
+        }
+        Icon::Hidden => {
+            pen.line(&[(2.5, 10.0), (6.5, 14.0), (12.0, 15.5), (17.5, 14.0), (21.5, 10.0)]);
+            pen.line(&[(12.0, 15.5), (12.0, 19.0)]);
+            pen.line(&[(6.5, 14.0), (4.5, 17.0)]);
+            pen.line(&[(17.5, 14.0), (19.5, 17.0)]);
+        }
         Icon::Bin => {
             pen.line(&[(4.0, 6.5), (20.0, 6.5)]);
             pen.line(&[(9.0, 6.0), (9.0, 3.5), (15.0, 3.5), (15.0, 6.0)]);

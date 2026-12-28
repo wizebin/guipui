@@ -129,7 +129,7 @@ fn a_fling_coasts_and_comes_to_rest() {
     ui.run(1.0);
     assert_eq!(ui.scroll_offset("list"), rest, "it stops");
     let coast = 900.0 / FRICTION;
-    assert!((rest - coast).abs() < 30.0, "coasts about v/friction: {rest} vs {coast}");
+    assert!((rest - f64::from(coast)).abs() < 30.0, "coasts about v/friction: {rest} vs {coast}");
 }
 
 #[test]

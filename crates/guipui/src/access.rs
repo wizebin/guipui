@@ -379,8 +379,12 @@ fn scrolling_of<M>(node: &Node<M>) -> Option<Scrolling> {
     };
     for info in node.tracks() {
         match info.axis {
-            Axis::Horizontal => (scrolling.offset.x, scrolling.furthest.x) = (info.offset, info.max_offset()),
-            Axis::Vertical => (scrolling.offset.y, scrolling.furthest.y) = (info.offset, info.max_offset()),
+            Axis::Horizontal => {
+                (scrolling.offset.x, scrolling.furthest.x) = (info.offset as f32, info.max_offset() as f32)
+            }
+            Axis::Vertical => {
+                (scrolling.offset.y, scrolling.furthest.y) = (info.offset as f32, info.max_offset() as f32)
+            }
         }
     }
     Some(scrolling)

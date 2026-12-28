@@ -8,7 +8,7 @@ use crate::ui::Ui;
 pub(super) enum Wish {
     Focus(String),
     Select(String, Range<usize>),
-    Offset(String, f32),
+    Offset(String, f64),
     Row(String, usize),
     Start(String),
     End(String),

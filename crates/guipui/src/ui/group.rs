@@ -9,8 +9,8 @@ use crate::ui::layout::Content;
 use crate::ui::tree::gather::{Gathered, Way};
 use crate::ui::{DRAG_SLOP, Press, Track, Ui};
 
-pub(super) const PULL: f32 = 10.0;
-pub(super) const FASTEST: f32 = 3000.0;
+const PULL: f32 = 10.0;
+const FASTEST: u32 = 8000;
 const FINGER_EDGE: f32 = 32.0;
 
 /// Where a selection begins or ends. What it's in may be a row that's been scrolled away, which `way` still finds.
@@ -274,6 +274,17 @@ impl<M: Clone> Ui<M> {
         press.selecting && self.is_together() && !field.is_some_and(|node| matches!(node.content, Content::Input(_)))
     }
 
+    /// How fast to scroll for something held this far past where it starts to. It gathers speed, or the far end of a long
+    /// list would take minutes.
+    pub(super) fn pull(&self, past: f32) -> f32 {
+        let most = self.options.fastest_pull.unwrap_or(FASTEST) as f32;
+        (past * PULL * (1.0 + self.pulling * self.pulling)).clamp(-most, most)
+    }
+
+    pub(super) fn keep_pulling(&mut self, pulls: bool, seconds: f32) {
+        self.pulling = if pulls { self.pulling + seconds } else { 0.0 };
+    }
+
     /// The regions that scroll as a selection is held past their edges, and how fast.
     pub(super) fn pulled(&self) -> Option<(Point, Vec<(Track, f32)>)> {
         let press = self.presses.iter().find(|press| self.drags_together(press))?;
@@ -288,7 +299,7 @@ impl<M: Clone> Ui<M> {
             let (start, end) = (info.axis.start(&info.viewport) + edge, info.axis.end(&info.viewport) - edge);
             let past = (at - end).max(0.0) - (start - at).max(0.0);
             let room = if past > 0.0 { info.max_offset() - info.offset } else { info.offset };
-            let speed = (past * PULL).clamp(-FASTEST, FASTEST);
+            let speed = self.pull(past);
             (past != 0.0 && room > 0.5).then(|| (self.track(region, &info), speed))
         };
         Some((press.last, self.scroll_chain(index).into_iter().filter_map(pull).collect()))
@@ -296,8 +307,9 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn pull_together(&mut self, seconds: f32) {
         let Some((position, pulled)) = self.pulled() else { return };
+        self.keep_pulling(!pulled.is_empty(), seconds);
         for (track, speed) in pulled {
-            self.scroll_region(track, speed * seconds);
+            self.scroll_region(track, f64::from(speed * seconds));
         }
         self.refresh();
         self.drag_together(position);

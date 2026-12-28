@@ -164,8 +164,8 @@ impl<M: Clone> Ui<M> {
 
     fn page_key(&mut self, pressed: &Shortcut) -> bool {
         let far = match pressed.key {
-            Key::PageUp => |info: &ScrollInfo| -info.viewport.height * PAGE_STEP,
-            Key::PageDown => |info: &ScrollInfo| info.viewport.height * PAGE_STEP,
+            Key::PageUp => |info: &ScrollInfo| f64::from(-info.viewport.height * PAGE_STEP),
+            Key::PageDown => |info: &ScrollInfo| f64::from(info.viewport.height * PAGE_STEP),
             Key::Home => |info: &ScrollInfo| -info.offset,
             Key::End => |info: &ScrollInfo| info.max_offset() - info.offset,
             _ => return false,

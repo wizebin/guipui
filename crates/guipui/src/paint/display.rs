@@ -191,8 +191,8 @@ pub fn scrollbar(info: &ScrollInfo, style: &Scrollbars) -> Option<(Rect, Rect)> 
     let length = axis.main(info.viewport.size());
     let across = cross.end(&info.edge) - style.thickness - style.inset;
     let start = axis.start(&info.viewport);
-    let thumb = (length * length / info.content).max(style.min_length).min(length);
-    let travelled = (length - thumb) * (info.offset / furthest).clamp(0.0, 1.0);
+    let thumb = (length * (f64::from(length) / info.content) as f32).max(style.min_length).min(length);
+    let travelled = (length - thumb) * (info.offset / furthest).clamp(0.0, 1.0) as f32;
     Some((
         axis.rect(start, across, length, style.thickness),
         axis.rect(start + travelled, across, thumb, style.thickness),

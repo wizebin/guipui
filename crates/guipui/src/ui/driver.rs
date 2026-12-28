@@ -170,7 +170,7 @@ impl<M: Clone> Ui<M> {
     /// How far the region with this key is scrolled.
     ///
     /// Needs the `testing` feature.
-    pub fn scroll_offset(&mut self, key: &str) -> f32 {
+    pub fn scroll_offset(&mut self, key: &str) -> f64 {
         self.find(key).and_then(|node| node.scroll).unwrap_or_else(|| panic!("{key:?} doesn't scroll")).offset
     }
 

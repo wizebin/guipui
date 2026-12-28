@@ -221,9 +221,9 @@ fn held_past_the_edge_it_scrolls_on() {
         ui.tick(1.0 / 60.0);
     }
     let offset = ui.scroll_offset("list");
-    assert!((500.0..700.0).contains(&offset), "{offset}");
+    assert!((700.0..900.0).contains(&offset), "{offset}");
     let last = picked(&mut ui).lines().count();
-    assert!((33..46).contains(&last), "{last}");
+    assert!((43..56).contains(&last), "{last}");
     up(&mut ui, 299.0, 260.0);
     ui.tick(1.0);
     assert_eq!(ui.scroll_offset("list"), offset);
