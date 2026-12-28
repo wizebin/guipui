@@ -96,6 +96,8 @@ pub struct Interaction<'a> {
     pub focused: Option<NodeId>,
     pub hovered: Option<NodeId>,
     pub pressed: Option<NodeId>,
+    /// What's being dragged, which is fainter where it came from.
+    pub lifted: Option<NodeId>,
     pub age: &'a dyn Fn(NodeId) -> f32,
     pub time: f32,
     pub easing: &'a dyn Fn(NodeId) -> Option<Paint>,
@@ -123,6 +125,7 @@ pub struct Editing {
 }
 
 const LONG_AFTER: f32 = 3600.0;
+const LEFT_OPACITY: f32 = 0.35;
 const DISABLED_OPACITY: f32 = 0.45;
 const PLACEHOLDER_ALPHA: f32 = 0.45;
 const SELECTION_ALPHA: f32 = 0.3;
@@ -420,7 +423,8 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
             painter.go_in(node.within, node.own_clip(), DrawCommand::PushTransform { transform, opacity: 1.0 })
         });
         let paint = paint_of(node, interaction);
-        let opacity = pose.map_or(1.0, |pose| pose.transform.opacity) * paint.opacity;
+        let left = if interaction.lifted == Some(node.id) { LEFT_OPACITY } else { 1.0 };
+        let opacity = pose.map_or(1.0, |pose| pose.transform.opacity) * paint.opacity * left;
         let within = redact && node.parent.is_some_and(|parent| concealed[parent]);
         if paint.backdrop_blur > 0.0 && shown && !within {
             painter.clip_to(clip);

@@ -16,6 +16,7 @@ use crate::address::Address;
 use crate::link::Link;
 use crate::multi_window::Windows;
 use crate::pad::Pad;
+use crate::started::Started;
 #[cfg(feature = "tray")]
 use crate::tray::TrayEvent;
 #[cfg(target_arch = "wasm32")]
@@ -76,6 +77,10 @@ pub trait App: 'static {
     /// own scheme. The front page is an empty one.
     fn link(&mut self, _link: &Link, _ui: &mut Ui<Self::Message>) {}
 
+    /// Another copy was started while this one is the `Window::only_copy`, perhaps with files to open. One started by a
+    /// link of your own scheme is told to `link` instead.
+    fn started_again(&mut self, _started: &Started, _ui: &mut Ui<Self::Message>) {}
+
     /// Where it is now, as `link` would be told to come back here. A browser shows it as the page's address, and what
     /// changes the path is a step to go back over. Asked after anything happens.
     fn address(&self) -> Option<Link> {
@@ -119,7 +124,7 @@ impl<M> Clone for Handle<M> {
 }
 
 impl<M> Handle<M> {
-    fn new(waker: Option<Waker>) -> (Handle<M>, Receiver<M>) {
+    pub(crate) fn new(waker: Option<Waker>) -> (Handle<M>, Receiver<M>) {
         let (sender, receiver) = channel();
         (Handle { sender, waker }, receiver)
     }
@@ -217,22 +222,21 @@ pub fn run_app<Own: App>(
 ) -> Result<(), RunError> {
     start(window, move |waker, window| {
         let (handle, sent) = Handle::new(Some(waker));
-        parts(make(handle, window), sent)
+        parts(Rc::new(RefCell::new(make(handle, window))), sent)
     })
 }
 
-fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message> {
-    let root = app.view();
-    let app = Rc::new(RefCell::new(app));
+pub(crate) fn parts<Own: App>(app: Rc<RefCell<Own>>, sent: Receiver<Own::Message>) -> Parts<Own::Message> {
+    let root = app.borrow().view();
     let viewports = app.borrow_mut().viewports();
     let own = || app.clone();
     let (updated, idling, asking, dropped, asked, closing) = (own(), own(), own(), own(), own(), own());
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
     #[cfg(feature = "tray")]
     let tray = own();
-    let (linked, ticking) = (own(), own());
+    let (linked, again, ticking) = (own(), own(), own());
     let opened = Rc::new(Cell::new(false));
-    let idled = opened.clone();
+    let (idled, reopened) = (opened.clone(), opened.clone());
     let mut address = Address::default();
     let hooks = Hooks {
         each_frame: None,
@@ -293,6 +297,14 @@ fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message
             app.link(link, ui);
             app.show(ui);
         })),
+        started_again: Some(Box::new(move |ui, started| {
+            let mut app = again.borrow_mut();
+            if !reopened.replace(true) {
+                app.opened(ui);
+            }
+            app.started_again(started, ui);
+            app.show(ui);
+        })),
         viewports,
     };
     let on_message = move |ui: &mut Ui<Own::Message>, message| {
@@ -305,6 +317,8 @@ fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::time::Duration;
 
     use guipui::element::{Element, column, text};
@@ -357,7 +371,7 @@ mod tests {
     #[test]
     fn a_link_that_comes_first_finds_it_opened() {
         let (_handle, sent) = Handle::apart();
-        let mut made = parts(Counter { count: 1, watched: false }, sent);
+        let mut made = parts(Rc::new(RefCell::new(Counter { count: 1, watched: false })), sent);
         let mut ui = Ui::new(Size::new(100.0, 100.0), made.root);
         made.hooks.link.as_mut().unwrap()(&mut ui, &Link::new("count/7"));
         assert_eq!(ui.visible_texts(), ["7 true"]);
@@ -368,7 +382,7 @@ mod tests {
     #[test]
     fn messages_from_another_thread_reach_the_view() {
         let (handle, sent) = Handle::apart();
-        let mut made = parts(Counter { count: 1, watched: false }, sent);
+        let mut made = parts(Rc::new(RefCell::new(Counter { count: 1, watched: false })), sent);
         let mut ui = Ui::new(Size::new(100.0, 100.0), made.root);
         assert_eq!(ui.visible_texts(), ["1 false"]);
         made.hooks.idle.as_mut().unwrap()(&mut ui);

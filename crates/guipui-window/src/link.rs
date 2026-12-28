@@ -1,4 +1,4 @@
-#[cfg(any(test, not(any(target_os = "macos", target_arch = "wasm32"))))]
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsString;
 use std::fmt::{self, Display, Formatter, Write};
 
@@ -117,7 +117,7 @@ impl Display for Escaped<'_> {
 }
 
 /// The first of a program's arguments that's a link with its own scheme.
-#[cfg(any(test, not(any(target_os = "macos", target_arch = "wasm32"))))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn address_among(scheme: &str, arguments: impl Iterator<Item = OsString>) -> Option<String> {
     let own = |argument: &String| argument.split_once(':').is_some_and(|(said, _)| said.eq_ignore_ascii_case(scheme));
     arguments.filter_map(|argument| argument.into_string().ok()).find(own)

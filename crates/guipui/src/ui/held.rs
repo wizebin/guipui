@@ -106,6 +106,7 @@ impl<M: Clone> Ui<M> {
             let last = held.last;
             response.messages.extend(self.tell_held(&held, PointerPhase::Up, last));
         }
+        response.merge(self.put_back());
         response
     }
 }

@@ -7,7 +7,7 @@ use guipui_widgets::language::Language;
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::choice::segmented;
+use guipui_widgets::choice::segmented;
 
 const NAMES: [&str; 5] = ["Rust", "JavaScript", "Python", "SQL", "Your own"];
 const SAMPLES: [&str; 5] = [
@@ -46,7 +46,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         on_change: Callback::new(move |text: String| write.update(move |sources| sources[place] = text.clone())),
         on_submit: None,
     });
-    let tabs = segmented(&theme, "language", &NAMES, place, chosen.setter().into());
+    let tabs = segmented(&theme, "language", &NAMES, place, chosen.setter());
     let frame = column().height(210).paint(theme.boxed(theme.background, theme.line)).clip();
     rsx! {
         <column gap=12>

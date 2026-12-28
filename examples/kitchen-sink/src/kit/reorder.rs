@@ -12,8 +12,8 @@ use guipui::style::{Align, Justify, Length};
 use guipui_macros::component;
 use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::icon::{Icon, icon};
 use crate::kit::look::shadow;
+use guipui_widgets::icons::{Icon, icon};
 
 const ROW: f32 = 40.0;
 const PITCH: f32 = 46.0;

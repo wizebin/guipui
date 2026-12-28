@@ -58,6 +58,7 @@ impl<M: Clone> Ui<M> {
             | Event::Button { position, .. }
             | Event::Scroll { position, .. }
             | Event::Fling { position, .. }
+            | Event::Pinch { position, .. }
             | Event::FilesOver { position: Some(position) }
             | Event::FilesDropped { position: Some(position), .. } => *position = self.unbent(*position),
             _ => {}
@@ -362,6 +363,10 @@ impl<M: Clone> Ui<M> {
             began: self.now,
             exploring: false,
         });
+        if let Some(mut response) = self.begin_pinch(pointer) {
+            response.messages.splice(0..0, messages);
+            return response;
+        }
         if !kind.is_precise() {
             messages.extend(self.point_finger(pointer, kind, position));
         }
@@ -369,6 +374,12 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn pointer_move(&mut self, pointer: PointerId, position: Point, kind: PointerKind) -> Response<M> {
+        if self.pinches(pointer) {
+            return self.follow_pinch(pointer, position);
+        }
+        if self.lifted.as_ref().is_some_and(|lifted| lifted.pointer == pointer) {
+            return self.move_lifted(position);
+        }
         let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
             if !kind.is_precise() {
                 return Response::ignored();
@@ -417,6 +428,15 @@ impl<M: Clone> Ui<M> {
             self.edit_drag(target, position);
             self.mark_drag(target, position);
             return Response::consumed();
+        }
+        let steady = press.kind.is_precise() || self.now - press.began >= self.hold_seconds();
+        if steady
+            && !press.captured
+            && (position - press.start).length() >= CARRY_SLOP
+            && let Some(index) = self.lifts(target)
+        {
+            let start = press.start;
+            return self.lift(index, pointer, start, position);
         }
         if press.kind.is_precise()
             && (position - press.start).length() >= CARRY_SLOP
@@ -537,6 +557,13 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn pointer_up(&mut self, pointer: PointerId, position: Point) -> Response<M> {
+        if self.pinches(pointer) {
+            self.pinching = None;
+            return Response::consumed();
+        }
+        if self.lifted.as_ref().is_some_and(|lifted| lifted.pointer == pointer) {
+            return self.drop_lifted(position);
+        }
         let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
             return Response::ignored();
         };
@@ -606,6 +633,13 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn pointer_cancel(&mut self, pointer: PointerId) -> Response<M> {
+        if self.pinches(pointer) {
+            self.pinching = None;
+            return Response::consumed();
+        }
+        if self.lifted.as_ref().is_some_and(|lifted| lifted.pointer == pointer) {
+            return self.put_back();
+        }
         let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
             return Response::ignored();
         };

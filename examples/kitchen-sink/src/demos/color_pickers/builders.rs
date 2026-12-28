@@ -5,8 +5,8 @@ use guipui::style::{Align, Justify};
 use guipui_macros::component;
 
 use crate::app::Msg;
-use crate::kit::color_picker::{ColorPickerProps, color_picker};
-use crate::kit::look::ink_on;
+use guipui_widgets::color_picker::{ColorPickerProps, color_picker};
+use guipui_widgets::theme::ink_on;
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {

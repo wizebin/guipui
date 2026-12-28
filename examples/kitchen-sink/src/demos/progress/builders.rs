@@ -6,7 +6,7 @@ use guipui_widgets::controls::{Tone, button};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::progress::{progress_bar, progress_ring, spinner};
+use guipui_widgets::progress::{level_meter, progress_bar, progress_ring, spinner};
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -36,5 +36,6 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         .max_width(420)
         .child(progress_bar(&theme, Some(at), "Copying"))
         .child(progress_bar(&theme, None, "Looking for updates"))
+        .child(level_meter(&theme, at, "Volume"))
         .child(round)
 }

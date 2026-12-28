@@ -12,8 +12,8 @@ use guipui_macros::component;
 use guipui_widgets::controls::divider;
 use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::icon::{Icon, icon};
 use crate::kit::look::{card, ring_ready};
+use guipui_widgets::icons::{Icon, icon};
 
 const FADE: f32 = 0.18;
 

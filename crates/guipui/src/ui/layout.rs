@@ -205,6 +205,8 @@ impl<M> Node<M> {
                 || handlers.pointer.is_some()
                 || handlers.double.is_some()
                 || handlers.carry.is_some()
+                || handlers.item.is_some()
+                || handlers.pinch.is_some()
                 || !handlers.buttons.is_empty()
                 || handlers.track.is_some()
                 || handlers.scroll.is_some()
@@ -226,9 +228,17 @@ impl<M> Node<M> {
                 || handlers.pointer.is_some()
                 || handlers.double.is_some()
                 || handlers.carry.is_some()
+                || handlers.item.is_some()
+                || handlers.pinch.is_some()
                 || !handlers.swipes.is_empty()
         });
         heard || self.focusable || matches!(self.content, Content::Input(_))
+    }
+}
+
+impl<M> Clone for Node<M> {
+    fn clone(&self) -> Node<M> {
+        Node { pieces: self.pieces.clone(), props: self.props.clone(), called: self.called.clone(), ..*self }
     }
 }
 
@@ -244,6 +254,21 @@ impl<M> Default for Layout<M> {
 }
 
 impl<M> Layout<M> {
+    /// This and what's in it, with nothing around them to cut them.
+    pub(crate) fn part(&self, index: usize) -> Layout<M> {
+        let outer = self.nodes[index].within;
+        let mut kept = vec![index];
+        let mut nodes = vec![Node { parent: None, floating: false, within: EVERYWHERE, ..self.nodes[index].clone() }];
+        for (at, node) in self.nodes.iter().enumerate().skip(index + 1) {
+            let Some(parent) = node.parent.and_then(|parent| kept.binary_search(&parent).ok()) else { break };
+            let within = if node.within == outer { EVERYWHERE } else { node.within };
+            nodes.push(Node { parent: Some(parent), within, ..node.clone() });
+            kept.push(at);
+        }
+        let index = nodes.iter().enumerate().map(|(place, node)| (node.id, place)).collect();
+        Layout { nodes, index }
+    }
+
     pub fn get(&self, id: NodeId) -> Option<&Node<M>> {
         self.index.get(&id).map(|index| &self.nodes[*index])
     }

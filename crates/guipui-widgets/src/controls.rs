@@ -1,5 +1,5 @@
 use guipui::access::{Live, Role};
-use guipui::component::IntoCallback;
+use guipui::component::{Action, IntoCallback};
 use guipui::element::{Element, column, input, row, stack, text};
 use guipui::event::{Direction, PointerEvent, PointerPhase};
 use guipui::paint::{Border, Color, Paint, Sides};
@@ -124,12 +124,11 @@ pub fn switch<M, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) ->
 
 fn labelled<M, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
-    let clear = Border { width: 2.0, colors: Sides::all(theme.focus.with_alpha(0.0)) };
     row()
         .gap(8)
         .pad_xy(4, 3)
         .align(Align::Center)
-        .paint(Paint { border: Some(clear), radius: theme.radius, ..Paint::default() })
+        .paint(theme.ready(theme.radius))
         .focused(|paint| theme.focused(paint))
         .cursor(Cursor::Pointer)
         .focusable(true)
@@ -137,26 +136,80 @@ fn labelled<M, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<W
         .child(text(label).font_size(theme.text_size).color(theme.text))
 }
 
+/// What a slider goes between, by how much, and how its value is said to a screen reader, as in
+/// `Steps { least: 8.0, most: 72.0, step: 1.0, say: |size| format!("{size} points") }`.
+#[derive(Clone, Copy, Debug)]
+pub struct Steps {
+    pub least: f32,
+    pub most: f32,
+    pub step: f32,
+    pub say: fn(f32) -> String,
+}
+
+impl Steps {
+    fn nearest(&self, value: f32) -> f32 {
+        let steps = ((value - self.least) / self.step.max(f32::MIN_POSITIVE)).round();
+        // Counted in whole steps to one where it can be, so 3 of 0.1 are 0.3.
+        let to_one = (1.0 / self.step).round();
+        let whole = to_one >= 1.0 && (to_one * self.step - 1.0).abs() < 1.0e-4;
+        let along = if whole { steps / to_one } else { steps * self.step };
+        (self.least + along).clamp(self.least, self.most)
+    }
+}
+
+/// From 0 to 1, said as a percentage.
 pub fn slider<M: 'static, Marker>(
     theme: &Theme,
     fraction: f32,
     on_change: impl IntoCallback<f32, M, Marker>,
 ) -> Element<M> {
     let on_change = on_change.into_callback();
-    let theme = *theme;
     let fraction = fraction.clamp(0.0, 1.0);
-    let (dragged, nudged) = (on_change.clone(), on_change.clone());
     let set = move |value: f32| on_change.call(value.clamp(0.0, 1.0));
+    slid(theme, fraction, move |by| fraction + by * NUDGE, set)
+        .value(fraction)
+        .value_text(format!("{:.0}%", fraction * 100.0))
+        .range(0, 1, NUDGE)
+}
+
+/// Between two numbers, a step at a time. An arrow key moves it by one step.
+pub fn stepped_slider<M: 'static, Marker>(
+    theme: &Theme,
+    value: f32,
+    steps: Steps,
+    on_change: impl IntoCallback<f32, M, Marker>,
+) -> Element<M> {
+    let on_change = on_change.into_callback();
+    let Steps { least, most, step, say } = steps;
+    let room = (most - least).max(f32::MIN_POSITIVE);
+    let fraction = ((value - least) / room).clamp(0.0, 1.0);
+    let change = on_change.clone();
+    let set = move |along: f32| change.call(steps.nearest(least + along * room));
+    slid(theme, fraction, move |by| (steps.nearest(value + by * step) - least) / room, set)
+        .value(value)
+        .value_text(say(value))
+        .range(least, most, step)
+        .on_set_value(move |value: f32| on_change.call(steps.nearest(value)))
+}
+
+/// `nudged` says where an arrow key takes it, and `set` hears of every change, both from 0 to 1.
+fn slid<M: 'static>(
+    theme: &Theme,
+    fraction: f32,
+    nudged: impl Fn(f32) -> f32 + Send + Sync + 'static,
+    set: impl Fn(f32) -> Action<M> + Clone + Send + Sync + 'static,
+) -> Element<M> {
+    let theme = *theme;
+    let (dragged, steered) = (set.clone(), set.clone());
     let follow = move |event: &PointerEvent| {
         let along = (event.local.x / event.size.width.max(1.0)).clamp(0.0, 1.0);
-        (event.phase != PointerPhase::Up).then(|| dragged.call(along))
+        (event.phase != PointerPhase::Up).then(|| dragged(along))
     };
     let nudge = move |direction: Direction| match direction {
-        Direction::Left => Some(nudged.call((fraction - NUDGE).max(0.0))),
-        Direction::Right => Some(nudged.call((fraction + NUDGE).min(1.0))),
+        Direction::Left => Some(steered(nudged(-1.0).max(0.0))),
+        Direction::Right => Some(steered(nudged(1.0).min(1.0))),
         _ => None,
     };
-    let clear = Border { width: 2.0, colors: Sides::all(theme.focus.with_alpha(0.0)) };
     // Never zero, so both ends of the track are laid out.
     let part = |weight: f32| row().expand(weight.max(1.0e-4));
     let rail = |weight: f32, color: Color| part(weight).height(6).radius(3).background(color);
@@ -166,16 +219,13 @@ pub fn slider<M: 'static, Marker>(
         .height(theme.control)
         .pad_xy(6, 0)
         .align(Align::Center)
-        .paint(Paint { border: Some(clear), radius: theme.radius, ..Paint::default() })
+        .paint(theme.ready(theme.radius))
         .focused(|paint| theme.focused(paint))
         .cursor(Cursor::Pointer)
         .focusable(true)
         .on_pointer(follow)
         .on_nav(nudge)
         .role(Role::Slider)
-        .value(fraction)
-        .value_text(format!("{:.0}%", fraction * 100.0))
-        .range(0, 1, NUDGE)
         .on_set_value(set)
         .child(
             stack()

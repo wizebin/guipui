@@ -3,11 +3,10 @@ use guipui::element::Element;
 use guipui::style::Align;
 use guipui_macros::{component, rsx};
 use guipui_widgets::controls::{Tone, button};
-use guipui_widgets::theme::theme;
+use guipui_widgets::theme::{Tint, theme};
 
 use crate::app::Msg;
-use crate::kit::badge::{badge, count_badge};
-use crate::kit::look::Tint;
+use guipui_widgets::badge::{badge, count_badge};
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {

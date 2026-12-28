@@ -8,7 +8,7 @@ use guipui_widgets::rich::{RichEditorProps, rich_editor};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::icon::{Icon, icon};
+use guipui_widgets::icons::{Icon, icon};
 
 fn draft() -> RichText {
     RichText::from("Some ")

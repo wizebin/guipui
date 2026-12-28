@@ -6,7 +6,7 @@ use guipui_widgets::controls::{Tone, button};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::badge::avatar;
+use guipui_widgets::badge::avatar;
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -24,7 +24,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         .align(Align::Center)
         .paint(theme.boxed(theme.raised, theme.line))
         .float(Float::right().gap(8).align(Align::Center))
-        .child(avatar(&theme, "Fern Hollow", 40.0))
+        .child(avatar("Fern Hollow", 40.0))
         .child(about);
     let words = button(&theme, "Words only", Tone::Plain).key("words");
     let whole = button(&theme, "A whole card", Tone::Plain)

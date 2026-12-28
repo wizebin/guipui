@@ -10,8 +10,8 @@ use guipui_macros::component;
 use guipui_widgets::controls::{Tone, button, divider};
 use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::icon::{Icon, icon};
 use crate::kit::look::card;
+use guipui_widgets::icons::{Icon, icon};
 
 fn mark<M>(theme: &Theme, place: usize, step: usize) -> Element<M> {
     let (face, ink) = if place <= step { (theme.accent, theme.on_accent) } else { (theme.background, theme.muted) };

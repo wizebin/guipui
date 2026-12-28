@@ -1,0 +1,162 @@
+use std::sync::Arc;
+
+use guipui::access::Role;
+use guipui::component::{Callback, Cx, Function, component};
+use guipui::element::{Element, column, row, text};
+use guipui::event::{Direction, Event, Key};
+use guipui::geometry::{Point, Size};
+use guipui::paint::Color;
+use guipui::ui::Ui;
+use guipui_widgets::badge::{avatar, count_badge};
+use guipui_widgets::choice::{segmented, stepper};
+use guipui_widgets::color_picker::{ColorPickerProps, color_picker};
+use guipui_widgets::controls::{Steps, slider, stepped_slider};
+use guipui_widgets::progress::{level_meter, progress_bar};
+use guipui_widgets::theme::{Theme, Tint};
+use guipui_widgets::toast::{Toast, toasts};
+use guipui_widgets::tree::{Branch, Move, Spot, TreeProps, tree};
+
+const THEME: Theme = Theme::DARK;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Msg {
+    Set(f32),
+    Counted(i32),
+    Chosen(usize),
+    Gone(u64),
+    Picked(Vec<usize>),
+    Moved(Move),
+    Color(Color),
+}
+
+fn ui(root: Element<Msg>) -> Ui<Msg> {
+    Ui::new(Size::new(400.0, 300.0), column().size(400, 300).child(root))
+}
+
+const POINTS: Steps = Steps { least: 8.0, most: 72.0, step: 2.0, say: |size| format!("{size} points") };
+
+#[test]
+fn a_stepped_slider_says_its_value_and_moves_by_whole_steps() {
+    let mut ui = ui(stepped_slider(&THEME, 12.0, POINTS, Msg::Set).key("size").label("Size").width(212));
+    let size = ui.by_role(Role::Slider, "Size");
+    assert_eq!((size.value_text.as_deref(), size.value), (Some("12 points"), Some(12.0)));
+    ui.focus_key("size");
+    assert_eq!(ui.nav(Direction::Right).messages, [Msg::Set(14.0)]);
+    assert_eq!(ui.nav(Direction::Left).messages, [Msg::Set(10.0)]);
+    let middle = ui.rect("size").center();
+    assert_eq!(ui.click(middle).messages, [Msg::Set(40.0)]);
+}
+
+#[test]
+fn a_step_is_never_too_small_for_an_arrow_and_tenths_come_out_whole() {
+    let tenths = Steps { least: 0.0, most: 1000.0, step: 0.1, say: |value| value.to_string() };
+    let right = |slider: Element<Msg>| {
+        let mut ui = ui(slider.key("size"));
+        ui.focus_key("size");
+        ui.nav(Direction::Right).messages
+    };
+    assert_eq!(right(stepped_slider(&THEME, 0.2, tenths, Msg::Set)), [Msg::Set(0.3)]);
+    assert_eq!(right(stepped_slider(&THEME, 1000.0, tenths, Msg::Set)), [Msg::Set(1000.0)]);
+    assert_eq!(right(slider(&THEME, 0.97, Msg::Set)), [Msg::Set(1.0)]);
+}
+
+#[test]
+fn what_is_done_and_how_loud_it_is_are_read_out() {
+    let bars = column::<Msg>()
+        .child(progress_bar(&THEME, Some(0.5), "Copying"))
+        .child(progress_bar(&THEME, None, "Looking"))
+        .child(level_meter(&THEME, 2.0, "Volume"));
+    let mut ui = ui(bars);
+    assert_eq!(ui.by_role(Role::Progress, "Copying").value, Some(0.5));
+    assert_eq!(ui.by_role(Role::Progress, "Looking").value, None);
+    assert_eq!(ui.by_role(Role::Meter, "Volume").value, Some(1.0));
+}
+
+#[test]
+fn a_badge_counts_up_to_a_hundred_and_a_face_has_a_name() {
+    assert!(count_badge::<Msg>(&THEME, 0).is_none());
+    let mut ui = ui(row().child(count_badge(&THEME, 250)).child(avatar("Fern Hollow", 40.0).key("face")));
+    assert_eq!(ui.visible_texts(), ["99+", "FH"]);
+    assert_eq!(ui.by_role(Role::Image, "Fern Hollow").name, "Fern Hollow");
+    assert_eq!(ui.rect("face").size(), Size::new(40.0, 40.0));
+}
+
+#[test]
+fn one_of_a_few_is_chosen_and_a_number_is_counted() {
+    let count = stepper(&THEME, "guests", 8, (1, 8), Msg::Counted).label("Guests");
+    let mut ui = ui(row().child(segmented(&THEME, "span", &["Day", "Week"], 0, Msg::Chosen)).child(count));
+    assert_eq!(ui.click_key("span-1").messages, [Msg::Chosen(1)]);
+    assert_eq!(ui.click_key("guests-less").messages, [Msg::Counted(7)]);
+    assert_eq!(ui.click_key("guests-more").messages, [], "there's no room for more");
+}
+
+#[test]
+fn a_notice_goes_away_by_itself() {
+    let saved = [Toast { id: 7, words: "Saved".into(), tint: Tint::Good }];
+    let mut ui = ui(toasts(&saved, 2.0, Msg::Gone));
+    assert_eq!(ui.run(1.5), []);
+    assert_eq!(ui.run(1.0), [Msg::Gone(7)]);
+    assert_eq!(ui.click_key("toast-close-7").messages, [Msg::Gone(7)]);
+}
+
+#[test]
+fn a_colour_is_picked_by_its_code() {
+    let props = ColorPickerProps { name: "ink", value: Color::BLACK, on_change: Callback::new(Msg::Color) };
+    let mut ui = ui(color_picker(props));
+    ui.click_key("ink-hex");
+    ui.handle(Event::Key(Key::End));
+    for _ in 0..7 {
+        ui.press(Key::Backspace);
+    }
+    assert_eq!(ui.type_text("#ff0000").messages, [Msg::Color(Color::hex(0xff_0000))]);
+}
+
+fn food() -> Arc<Vec<Branch>> {
+    let fruit = Branch::holding("Fruit", vec![Branch::leaf("Apple"), Branch::leaf("Pear")]);
+    Arc::new(vec![fruit, Branch::leaf("Nut"), Branch::leaf("Seed")])
+}
+
+fn props() -> TreeProps<Msg> {
+    TreeProps {
+        selected: Some(vec![0]),
+        picks_all: true,
+        aside: Some(Function::new(|path: Vec<usize>| (path == [1]).then(|| text("12")))),
+        on_move: Some(Callback::new(Msg::Moved)),
+        ..TreeProps::new("food", food(), Callback::new(Msg::Picked))
+    }
+}
+
+#[test]
+fn a_tree_can_pick_what_holds_others_and_open_by_its_arrow() {
+    let mut ui = ui(tree(props()));
+    assert_eq!(ui.by_role(Role::TreeItem, "Fruit").selected, Some(true));
+    assert_eq!(ui.click_key("food-0").messages, [Msg::Picked(vec![0])]);
+    assert!(ui.find("food-0-0").is_none());
+    ui.click_key("food-0-fold");
+    assert!(ui.find("food-0-0").is_some());
+    assert!(ui.visible_texts().contains(&"12".to_owned()));
+}
+
+fn planted(cx: &mut Cx, _: &()) -> Element<Msg> {
+    let branches = cx.state("branches", food);
+    let change = branches.setter();
+    let on_move = Callback::new(move |moved: Move| change.update(move |branches| moved.apply(Arc::make_mut(branches))));
+    tree(TreeProps {
+        opened: vec![vec![0]],
+        on_move: Some(on_move),
+        ..TreeProps::new("food", branches.get().clone(), Callback::new(Msg::Picked))
+    })
+}
+
+#[test]
+fn a_branch_is_dragged_elsewhere_and_what_was_open_stays_so() {
+    let mut still = ui(tree(props()));
+    let (nut, fruit) = (still.rect("food-1").center(), still.rect("food-0").center());
+    let told = still.drag_mouse(nut, fruit, 4).messages;
+    assert_eq!(told, [Msg::Moved(Move { from: vec![1], to: vec![0], spot: Spot::Inside })]);
+    assert_eq!(still.drag_mouse(nut, Point::new(nut.x, nut.y + 5.0), 1).messages, [], "not into itself");
+    let mut ui = ui(component(planted, ()));
+    let (fruit, seed) = (ui.rect("food-0").center(), ui.rect("food-2"));
+    ui.drag_mouse(fruit, Point::new(fruit.x, seed.bottom() - 2.0), 4);
+    assert_eq!(ui.visible_texts(), ["Nut", "Seed", "Fruit", "Apple", "Pear"]);
+}

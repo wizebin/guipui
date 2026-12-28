@@ -2,13 +2,12 @@ use guipui::file::File;
 use guipui::keymap::Keymap;
 use guipui::paint::Color;
 use guipui::platform::Preferences;
-use guipui_widgets::theme::Theme;
+use guipui_widgets::theme::{Theme, ink_on};
 use guipui_window::pad::Pad;
 
 use crate::gallery;
 use crate::kit::backdrop::Flow;
 use crate::kit::creature::Creature;
-use crate::kit::look::ink_on;
 
 pub const SEARCH: &str = "search";
 const SMALLEST_TEXT: f32 = 11.0;

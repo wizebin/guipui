@@ -19,10 +19,10 @@ use guipui_widgets::theme::{Theme, theme};
 use crate::app::{App, Msg, Preset, SEARCH, Source, Style};
 use crate::gallery::{Entry, GROUPS, Written, entries, find, matching};
 use crate::kit::backdrop::{Palette, backdrop};
-use crate::kit::choice::segmented;
 use crate::kit::code::{CodeViewProps, code_view};
-use crate::kit::icon::{Icon, icon};
 use crate::kit::look::ring_ready;
+use guipui_widgets::choice::segmented;
+use guipui_widgets::icons::{Icon, icon};
 
 const SIDEBAR: f32 = 224.0;
 const PAGE: f32 = 880.0;

@@ -13,7 +13,7 @@ use guipui_macros::component;
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::icon::arc;
+use crate::kit::arc::arc;
 use crate::kit::look::ring_ready;
 
 const START: f32 = 0.375;

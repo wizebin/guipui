@@ -7,7 +7,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::access::{Live, Range, Role, Semantics};
 use crate::command::Command;
 use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
-use crate::event::{Direction, Key, KeyChange, PointerButton, PointerEvent, ScrollEvent, Shortcut, Swipe, SwipeWay};
+use crate::event::{
+    Direction, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent, ScrollEvent, Shortcut, Swipe, SwipeWay,
+};
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::group::Group;
@@ -268,6 +270,10 @@ pub struct Handlers<M> {
     pub(crate) double: Option<Action<M>>,
     pub(crate) key_change: Option<KeyChanged<M>>,
     pub(crate) carry: Option<Carries>,
+    pub(crate) item: Option<Arc<str>>,
+    pub(crate) item_over: Option<ItemMoved<M>>,
+    pub(crate) item_drop: Option<Told<ItemOver, M>>,
+    pub(crate) pinch: Option<Told<Pinch, M>>,
     pub(crate) scroll: Option<Scrolled<M>>,
     pub(crate) swipes: Vec<Swiper<M>>,
     pub(crate) shortcuts: Vec<(Shortcut, Action<M>)>,
@@ -328,6 +334,7 @@ pub type Swiped<M> = Arc<dyn Fn(&Swipe) -> Action<M> + Send + Sync>;
 
 pub type Scrolled<M> = Arc<dyn Fn(&ScrollEvent) -> Action<M> + Send + Sync>;
 
+pub type ItemMoved<M> = Arc<dyn Fn(Option<&ItemOver>) -> Action<M> + Send + Sync>;
 pub type Received<M> = Arc<dyn Fn(&[File]) -> Action<M> + Send + Sync>;
 
 pub type Toggled<M> = Arc<dyn Fn(bool) -> Action<M> + Send + Sync>;
@@ -352,6 +359,10 @@ impl<M: Clone> Handlers<M> {
             double: self.double.clone().or_else(|| inner.double.clone()),
             key_change: self.key_change.clone().or_else(|| inner.key_change.clone()),
             carry: self.carry.clone().or_else(|| inner.carry.clone()),
+            item: self.item.clone().or_else(|| inner.item.clone()),
+            item_over: self.item_over.clone().or_else(|| inner.item_over.clone()),
+            item_drop: self.item_drop.clone().or_else(|| inner.item_drop.clone()),
+            pinch: self.pinch.clone().or_else(|| inner.pinch.clone()),
             scroll: self.scroll.clone().or_else(|| inner.scroll.clone()),
             change: self.change.clone().or_else(|| inner.change.clone()),
             submit: self.submit.clone().or_else(|| inner.submit.clone()),
@@ -399,6 +410,10 @@ impl<M> Default for Handlers<M> {
             double: None,
             key_change: None,
             carry: None,
+            item: None,
+            item_over: None,
+            item_drop: None,
+            pinch: None,
             scroll: None,
             shortcuts: Vec::new(),
             change: None,
@@ -1077,6 +1092,43 @@ impl<M> Element<M> {
     /// Files to be dragged from here to another application. Asked for as a drag begins. On macOS and Windows.
     pub fn drag_files(mut self, files: impl Fn() -> Vec<File> + Send + Sync + 'static) -> Self {
         self.handlers_mut().carry = Some(Arc::new(files));
+        self
+    }
+
+    /// Lets this be dragged to anything in the window with `on_item_drop`, which is told of `item`. A mouse takes it at
+    /// once, and a finger after resting on it. Escape puts it back. Give another way to do the same, as this can't be
+    /// done from a keyboard.
+    pub fn drag_item(mut self, item: impl Into<Arc<str>>) -> Self {
+        self.handlers_mut().item = Some(item.into());
+        self
+    }
+
+    /// Told as an item is dragged over this, and with None once it has gone or been dropped. For showing where it would
+    /// land.
+    pub fn on_item_over<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        follow: impl Fn(Option<&ItemOver>) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().item_over = Some(Arc::new(move |over| follow(over).into_action()));
+        self
+    }
+
+    /// Takes items dragged with `drag_item`. The nearest around the pointer that has this does, and it can be the item
+    /// itself.
+    pub fn on_item_drop<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        receive: impl Fn(&ItemOver) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().item_drop = Some(Arc::new(move |over| receive(over).into_action()));
+        self
+    }
+
+    /// For zooming: two fingers on a screen or a Mac's trackpad, or a wheel turned with Control held.
+    pub fn on_pinch<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        follow: impl Fn(&Pinch) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().pinch = Some(Arc::new(move |pinch| follow(pinch).into_action()));
         self
     }
 
@@ -1822,6 +1874,10 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 double,
                 key_change,
                 carry,
+                item,
+                item_over,
+                item_drop,
+                pinch,
                 scroll,
                 swipes,
                 shortcuts,
@@ -1873,6 +1929,12 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 key_change: key_change
                     .map(|told| carrying!(map, KeyChanged<N>, move |change: &KeyChange| told(change).mapped(&map))),
                 carry,
+                item,
+                item_over: item_over
+                    .map(|told| carrying!(map, ItemMoved<N>, move |over: Option<&ItemOver>| told(over).mapped(&map))),
+                item_drop: item_drop
+                    .map(|told| carrying!(map, Told<ItemOver, N>, move |over: &ItemOver| told(over).mapped(&map))),
+                pinch: pinch.map(|told| carrying!(map, Told<Pinch, N>, move |pinch: &Pinch| told(pinch).mapped(&map))),
                 scroll: scroll
                     .map(|scroll| carrying!(map, Scrolled<N>, move |event: &ScrollEvent| scroll(event).mapped(&map))),
                 swipes: swipes

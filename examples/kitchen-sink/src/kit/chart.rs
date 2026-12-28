@@ -12,8 +12,8 @@ use guipui_macros::component;
 use guipui_widgets::controls::divider;
 use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::choice::segmented;
 use crate::kit::look::{ring_ready, series_color, shadow};
+use guipui_widgets::choice::segmented;
 
 const EDGE: f32 = 8.0;
 const AXIS: f32 = 44.0;

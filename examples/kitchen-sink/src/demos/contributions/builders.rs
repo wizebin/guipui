@@ -12,7 +12,7 @@ use guipui_widgets::theme::theme;
 use crate::app::Msg;
 use crate::kit::contributions::{ContributionLook, ContributionsProps, contributions, made_up_days};
 use crate::kit::dates::Date;
-use crate::kit::icon::{Icon, icon};
+use guipui_widgets::icons::{Icon, icon};
 
 const LAST: Date = Date::new(2024, 12, 20);
 

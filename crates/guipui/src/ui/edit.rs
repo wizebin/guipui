@@ -1416,6 +1416,9 @@ impl<M: Clone> Ui<M> {
 
     pub fn cursor(&mut self) -> Cursor {
         self.refresh();
+        if self.lifted.is_some() {
+            return Cursor::Grabbing;
+        }
         let held = self.presses.iter().find_map(|press| press.target);
         let Some(node) = held.or(self.hover).and_then(|id| self.layout.get(id)) else { return Cursor::Default };
         let editable = matches!(node.content, Content::Input(_)) || node.selectable || node.entry.is_some();

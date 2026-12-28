@@ -32,6 +32,8 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHand
 use winit::window::UserAttentionType;
 use winit::window::{Fullscreen, WindowId};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::OnStarted;
 use crate::input::{held_key, named_key, other_button, placed, raw_input, unmodified, wheel};
 #[cfg(any(target_os = "macos", windows))]
 use crate::menus::bar::Bar;
@@ -114,6 +116,8 @@ pub struct Host<M: Clone> {
     told_pads: Vec<Pad>,
     on_preferences: Option<OnPreferences<M>>,
     on_link: Option<OnLink<M>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    on_started: Option<OnStarted<M>>,
     preferences: Option<Preferences>,
     pads_kept: bool,
     #[cfg(target_os = "linux")]
@@ -174,6 +178,8 @@ impl<M: Clone> Host<M> {
             told_pads: Vec::new(),
             on_preferences: hooks.preferences,
             on_link: hooks.link,
+            #[cfg(not(target_arch = "wasm32"))]
+            on_started: hooks.started_again,
             preferences: None,
             pads_kept: false,
             #[cfg(target_os = "linux")]
@@ -849,6 +855,13 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                     self.main.redraw();
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Wake::Started(started) => {
+                if let Some(told) = &mut self.on_started {
+                    told(&mut self.main.ui, &started);
+                    self.main.redraw();
+                }
+            }
             Wake::Do(Request::Close) => event_loop.exit(),
             #[cfg(any(target_os = "macos", windows))]
             Wake::Do(Request::Menus(menus)) => {
@@ -961,6 +974,9 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = wheel(&delta, scale, pane.settings.wheel_step);
                 self.handle(at, Event::Scroll { position: pointer, delta });
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                self.handle(at, Event::Pinch { position: pointer, by: 1.0 + delta as f32 });
             }
             WindowEvent::Touch(touch) => {
                 let pointer = PointerId(touch.id + 1);

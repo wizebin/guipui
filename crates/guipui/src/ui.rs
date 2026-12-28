@@ -12,7 +12,9 @@ mod held;
 mod inspect;
 mod keys;
 pub mod layout;
+mod lift;
 mod nav;
+mod pinch;
 mod pointer;
 mod profile_panel;
 mod scroll;
@@ -41,6 +43,8 @@ use crate::text::rich::Selected;
 use crate::text::{FixedMeasure, TextMeasure};
 use crate::ui::edit::{Edit, Marked};
 use crate::ui::layout::{Layout, Node, ScrollInfo};
+use crate::ui::lift::Lifted;
+use crate::ui::pinch::Pinching;
 use crate::ui::profile_panel::Panel;
 use crate::ui::text_menu::Opened;
 use crate::ui::tree::{Pass, Tree};
@@ -231,6 +235,8 @@ pub struct Ui<M> {
     reading_on: bool,
     hover: Option<NodeId>,
     presses: Vec<Press>,
+    lifted: Option<Lifted>,
+    pinching: Option<Pinching>,
     now: f64,
     seen: HashMap<NodeId, Seen>,
     options: Options,
@@ -305,6 +311,8 @@ impl<M: Clone> Ui<M> {
             reading_on: false,
             hover: None,
             presses: Vec::new(),
+            lifted: None,
+            pinching: None,
             now: 0.0,
             seen: HashMap::new(),
             options: Options::default(),
@@ -740,6 +748,7 @@ impl<M: Clone> Ui<M> {
                 Response::ignored()
             }
             Event::Scroll { position, delta } => self.scroll_at(position, delta),
+            Event::Pinch { position, by } => self.pinch_at(position, by),
             Event::Fling { position, velocity } => self.fling(position, velocity),
             Event::FilesOver { position } => {
                 let taker = self.file_taker(position);
@@ -749,6 +758,7 @@ impl<M: Clone> Ui<M> {
             Event::FilesDropped { position, files } => self.files_dropped(position, &files),
             Event::Nav(direction) => self.navigate(direction),
             Event::Activate => self.activate_focus(),
+            Event::Back if self.lifted.is_some() => self.put_back(),
             Event::Back if self.text_menu.is_none() && self.drop_cursors() => Response::consumed(),
             Event::Back => self.back(),
             Event::Text(typed) if self.takes_shortcuts() => {
@@ -821,6 +831,7 @@ impl<M: Clone> Ui<M> {
         }
         self.ease_paints();
         let mut messages = self.timed_messages();
+        self.pull_lifted(seconds, &mut messages);
         self.tell_rested(&mut messages);
         self.report(&mut messages);
         messages
@@ -944,6 +955,7 @@ impl<M: Clone> Ui<M> {
             holding || hint_due || self.bars_changing() || self.fades.values().any(|fade| fade.under_way(self.now));
         let playing = self.tree.components.states.animating();
         coasting
+            || self.lifted_scrolls()
             || self.pulled().is_some_and(|(_, pulled)| !pulled.is_empty())
             || shading
             || moving

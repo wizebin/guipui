@@ -54,12 +54,7 @@ fn a_tab_says_which_of_them_it_is() {
 fn a_tree_says_how_deep_a_line_is_and_folds() {
     let branches =
         vec![Branch::holding("Fruit", vec![Branch::leaf("Apple"), Branch::leaf("Pear")]), Branch::leaf("Nut")];
-    let props = TreeProps {
-        name: "food",
-        branches: Arc::new(branches),
-        opened: vec![],
-        on_pick: Callback::new(|_| Msg::Saved),
-    };
+    let props = TreeProps::new("food", Arc::new(branches), Callback::new(|_| Msg::Saved));
     let mut ui = ui(tree(props).label("Food"));
     assert_eq!(ui.by_role(Role::Tree, "Food").role, Role::Tree);
     let fruit = ui.by_role(Role::TreeItem, "Fruit");

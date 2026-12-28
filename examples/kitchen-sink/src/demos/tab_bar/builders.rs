@@ -8,8 +8,8 @@ use guipui::style::{Align, Justify, Length};
 use guipui_macros::component;
 
 use crate::app::Msg;
-use crate::kit::icon::Icon;
 use crate::kit::tab_bar::{TabBarProps, tab_bar};
+use guipui_widgets::icons::Icon;
 
 const RED: Color = Color::hex(0xff_0033);
 const BEZEL: Color = Color::hex(0x17_1719);

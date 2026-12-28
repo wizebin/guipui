@@ -7,9 +7,11 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod address;
 pub mod app;
+#[cfg(feature = "testing")]
+pub mod bench;
 #[cfg(feature = "dialogs")]
 pub mod dialog;
-#[cfg(any(test, not(any(target_os = "macos", target_arch = "wasm32"))))]
+#[cfg(not(target_arch = "wasm32"))]
 mod handover;
 mod host;
 mod input;
@@ -21,6 +23,7 @@ pub mod multi_window;
 pub mod pad;
 mod pane;
 mod screen;
+pub mod started;
 mod system;
 #[cfg(feature = "tray")]
 pub mod tray;
@@ -31,6 +34,8 @@ pub mod web;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(feature = "testing")]
+use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use accesskit_winit::Event as AccessEvent;
@@ -55,16 +60,21 @@ use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::handover::first;
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 use crate::handover::{hand_over, listen};
 use crate::host::Host;
 use crate::link::Link;
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-use crate::link::{address_among, is_scheme};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::link::address_among;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::link::is_scheme;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
 use crate::pad::{Pad, PadButton, usual};
+use crate::started::Started;
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 use crate::system::carry::Carried;
 #[cfg(target_os = "macos")]
@@ -116,6 +126,10 @@ pub struct Window {
     /// Gives a link with your scheme to the copy that's already open and brings that to the front, rather than opening
     /// another. A Mac does so whatever this says.
     pub links_reuse_window: bool,
+    /// A name of your own, such as `com.example.pages`, that lets only one copy of the application be open at a time for
+    /// each user. Another that's started brings the open one's window to the front, which is told of it by
+    /// `App::started_again`, and ends without making anything. Does nothing in a browser.
+    pub only_copy: Option<String>,
     /// Shows how things are laid out on F12, and how long they take on Shift and F12.
     pub inspector: bool,
     /// Lets game controllers move the focus and press things. Looking for them wakes the application twice a second.
@@ -217,6 +231,7 @@ impl Default for Window {
             hash_links: false,
             scheme: None,
             links_reuse_window: true,
+            only_copy: None,
             inspector: cfg!(debug_assertions),
             controllers: true,
             pad_events: usual,
@@ -237,15 +252,30 @@ pub type Between<M> = Box<dyn FnMut(&mut Ui<M>)>;
 pub type Incoming<M> = Box<dyn FnMut(&mut Ui<M>) -> Vec<M>>;
 
 #[derive(Clone)]
-pub struct Waker(EventLoopProxy<Wake>);
+pub struct Waker(Wakes);
+
+#[derive(Clone)]
+enum Wakes {
+    Window(EventLoopProxy<Wake>),
+    #[cfg(feature = "testing")]
+    Bench(Sender<Request>),
+}
 
 impl Waker {
     pub fn wake(&self) {
-        self.0.send_event(Wake::Look).ok();
+        match &self.0 {
+            Wakes::Window(window) => drop(window.send_event(Wake::Look)),
+            #[cfg(feature = "testing")]
+            Wakes::Bench(_) => {}
+        }
     }
 
     pub fn request(&self, request: Request) {
-        self.0.send_event(Wake::Do(request)).ok();
+        match &self.0 {
+            Wakes::Window(window) => drop(window.send_event(Wake::Do(request))),
+            #[cfg(feature = "testing")]
+            Wakes::Bench(asked) => drop(asked.send(request)),
+        }
     }
 }
 
@@ -267,6 +297,8 @@ enum Wake {
     #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
     Preferences,
     Link(Link),
+    #[cfg(not(target_arch = "wasm32"))]
+    Started(Started),
     Do(Request),
     Access(AccessEvent),
     #[cfg(any(target_os = "macos", windows, feature = "tray"))]
@@ -353,6 +385,8 @@ pub struct Hooks<M: Clone> {
     pub preferences: Option<OnPreferences<M>>,
     /// A link into the application was followed, while it runs.
     pub link: Option<OnLink<M>>,
+    /// Another copy was started, and this is the only one that may be open.
+    pub started_again: Option<OnStarted<M>>,
     pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
 }
 
@@ -373,12 +407,15 @@ impl<M: Clone> Default for Hooks<M> {
             pads: None,
             preferences: None,
             link: None,
+            started_again: None,
             viewports: Vec::new(),
         }
     }
 }
 
 pub type OnLink<M> = Box<dyn FnMut(&mut Ui<M>, &Link)>;
+
+pub type OnStarted<M> = Box<dyn FnMut(&mut Ui<M>, &Started)>;
 
 pub type Tick = Box<dyn FnMut() -> Option<Duration>>;
 
@@ -507,17 +544,30 @@ struct Parts<M: Clone> {
     hooks: Hooks<M>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn own_scheme(window: &Window) -> Option<String> {
+    window.scheme.as_ref().filter(|scheme| is_scheme(scheme)).map(|scheme| scheme.to_ascii_lowercase())
+}
+
 fn start<M: Clone + 'static>(
     mut window: Window,
     parts: impl FnOnce(Waker, &mut Window) -> Parts<M>,
 ) -> Result<(), RunError> {
     logger::stand_in();
+    #[cfg(not(target_arch = "wasm32"))]
+    let first = match &window.only_copy {
+        Some(name) => match first(&format!("only-{name}"), &Started::now().written()) {
+            Some(first) => Some(first),
+            None => return Ok(()),
+        },
+        None => None,
+    };
     #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-    let scheme = window.scheme.as_ref().filter(|scheme| is_scheme(scheme)).map(|scheme| scheme.to_ascii_lowercase());
+    let scheme = own_scheme(&window);
     #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
     let followed = scheme.as_ref().and_then(|scheme| address_among(scheme, std::env::args_os().skip(1)));
     #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-    let reused = scheme.filter(|_| window.links_reuse_window);
+    let reused = scheme.filter(|_| window.links_reuse_window && first.is_none());
     #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
     if let (Some(scheme), Some(address)) = (&reused, &followed)
         && hand_over(scheme, address)
@@ -556,7 +606,20 @@ fn start<M: Clone + 'static>(
             });
         }
     }
-    let Parts { root, on_message, hooks } = parts(Waker(event_loop.create_proxy()), &mut window);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(first) = first {
+        let (proxy, scheme) = (event_loop.create_proxy(), own_scheme(&window));
+        first.listen(move |said| {
+            let Some(started) = Started::read(said) else { return };
+            let link = scheme.as_ref().and_then(|scheme| address_among(scheme, started.arguments.iter().cloned()));
+            let told = link.map_or(Wake::Started(started), |address| Wake::Link(Link::parse(&address)));
+            for wake in [told, Wake::Do(Request::Visible(true)), Wake::Do(Request::Focus)] {
+                let _ = proxy.send_event(wake);
+            }
+        });
+    }
+    let waker = Waker(Wakes::Window(event_loop.create_proxy()));
+    let Parts { root, on_message, hooks } = parts(waker, &mut window);
     let fonts = Fonts::new();
     fonts.set_hinting(window.hinting);
     let own = !window.fonts.is_empty();

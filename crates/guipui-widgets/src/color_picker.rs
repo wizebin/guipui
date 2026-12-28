@@ -1,5 +1,5 @@
 use guipui::access::Role;
-use guipui::component::{Callback, Cx};
+use guipui::component::{Callback, Cx, component};
 use guipui::element::{Element, column, painted, row, stack};
 use guipui::event::{Direction, PointerEvent, PointerPhase};
 use guipui::geometry::{Insets, Point, Rect, Size};
@@ -8,12 +8,10 @@ use guipui::paint::raster::{coverage, rounded_rect_distance};
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::platform::Cursor;
 use guipui::style::Align;
-use guipui_macros::component;
-use guipui_widgets::controls::field;
-use guipui_widgets::theme::{Theme, theme};
 
-use crate::kit::color::{Hsv, hex, parse_hex};
-use crate::kit::look::ring_ready;
+use crate::controls::field;
+use crate::hsv::{Hsv, hex, parse_hex};
+use crate::theme::{Theme, theme};
 
 const SQUARE: Size = Size::new(232.0, 140.0);
 const STRIP: Size = Size::new(232.0, 16.0);
@@ -75,7 +73,7 @@ fn holder<M>(theme: &Theme, size: Size) -> Element<M> {
     let theme = *theme;
     stack()
         .size(size.width, size.height)
-        .paint(ring_ready(&theme, theme.radius))
+        .paint(theme.ready(theme.radius))
         .focused(|paint| theme.focused(paint))
         .cursor(Cursor::Crosshair)
         .focusable(true)
@@ -92,13 +90,32 @@ fn same(first: Color, second: Color) -> bool {
     !(apart(first.red, second.red) || apart(first.green, second.green) || apart(first.blue, second.blue))
 }
 
-#[component]
-pub fn color_picker<M: Clone + Send + Sync + 'static>(
-    cx: &mut Cx,
-    name: &'static str,
-    #[prop(default = Color::BLACK)] value: Color,
-    #[prop(default = Callback::Nothing)] on_change: Callback<Color, M>,
-) -> Element<M> {
+pub struct ColorPickerProps<M> {
+    /// Its key, and the start of the keys of what's in it.
+    pub name: &'static str,
+    pub value: Color,
+    pub on_change: Callback<Color, M>,
+}
+
+impl<M> Clone for ColorPickerProps<M> {
+    fn clone(&self) -> ColorPickerProps<M> {
+        ColorPickerProps { on_change: self.on_change.clone(), ..*self }
+    }
+}
+
+impl<M> PartialEq for ColorPickerProps<M> {
+    fn eq(&self, other: &ColorPickerProps<M>) -> bool {
+        self.name == other.name && self.value == other.value && self.on_change == other.on_change
+    }
+}
+
+/// A square of shades, a strip of hues, and a field for the code of the colour. It has no transparency.
+pub fn color_picker<M: Clone + Send + Sync + 'static>(props: ColorPickerProps<M>) -> Element<M> {
+    component(render::<M>, props)
+}
+
+fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &ColorPickerProps<M>) -> Element<M> {
+    let ColorPickerProps { name, value, on_change } = props.clone();
     let theme = theme(cx);
     // Kept here as well as in `value`, since grey and black have no hue of their own to come back from.
     let shade = cx.state("shade", || Hsv::from(value));
@@ -151,7 +168,7 @@ pub fn color_picker<M: Clone + Send + Sync + 'static>(
     let code = typed.get().clone().unwrap_or_else(|| hex(value));
     let entry = field(&theme, code)
         .key(format!("{name}-hex"))
-        .label("Hex colour")
+        .label("Hex code")
         .expand(1)
         .on_change(move |text| {
             let color = parse_hex(text).map(|color| wrote(Hsv::from(color)));

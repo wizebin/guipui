@@ -12,7 +12,9 @@ use guipui::platform::Cursor;
 use guipui::style::{Align, Justify, Length};
 use guipui_macros::component;
 
-use crate::kit::icon::{Icon, arc, icon};
+use guipui_widgets::icons::{Icon, icon};
+
+use crate::kit::arc::arc;
 
 pub const TAB_BAR_HEIGHT: f32 = LIFT + BAR;
 const BAR: f32 = 92.0;

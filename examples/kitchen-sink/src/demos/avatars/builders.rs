@@ -2,11 +2,10 @@ use guipui::component::Cx;
 use guipui::element::{Element, column, row};
 use guipui::style::Align;
 use guipui_macros::component;
-use guipui_widgets::theme::theme;
+use guipui_widgets::theme::{Tint, theme};
 
 use crate::app::Msg;
-use crate::kit::badge::{avatar, avatar_group, avatar_with_status};
-use crate::kit::look::Tint;
+use guipui_widgets::badge::{avatar, avatar_group, avatar_with_status};
 
 const PEOPLE: [&str; 6] = ["Fern Hollow", "Moss Banks", "Reed Waters", "Ivy Wall", "Sage Hill", "Clover Field"];
 
@@ -16,12 +15,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let line = || row().gap(12).align(Align::Center);
     column()
         .gap(18)
-        .child(
-            line()
-                .child(avatar(&theme, PEOPLE[0], 28.0))
-                .child(avatar(&theme, PEOPLE[1], 40.0))
-                .child(avatar(&theme, PEOPLE[2], 56.0)),
-        )
+        .child(line().child(avatar(PEOPLE[0], 28.0)).child(avatar(PEOPLE[1], 40.0)).child(avatar(PEOPLE[2], 56.0)))
         .child(
             line()
                 .child(avatar_with_status(&theme, PEOPLE[3], 44.0, Tint::Good, "here now"))

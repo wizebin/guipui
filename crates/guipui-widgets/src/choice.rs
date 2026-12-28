@@ -1,5 +1,5 @@
 use guipui::access::Role;
-use guipui::component::Callback;
+use guipui::component::IntoCallback;
 use guipui::element::{Element, column, row, text};
 use guipui::event::Direction;
 use guipui::geometry::Axis;
@@ -7,12 +7,13 @@ use guipui::group::Group;
 use guipui::paint::{Color, Paint};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Justify, TextAlign};
-use guipui_widgets::theme::Theme;
+use guipui::text::words::IntoText;
 
-use crate::kit::icon::{Icon, icon};
-use crate::kit::look::ring_ready;
+use crate::icons::{Icon, icon};
+use crate::theme::Theme;
 
-pub fn radio<M>(theme: &Theme, chosen: bool, label: impl Into<String>) -> Element<M> {
+/// One of several, of which one is chosen. Put them in something with `Role::RadioGroup`.
+pub fn radio<M, Words>(theme: &Theme, chosen: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let edge = if chosen { theme.accent } else { theme.line };
     let dot = |color: Color| column().size(8, 8).radius(4).background(color);
@@ -28,23 +29,25 @@ pub fn radio<M>(theme: &Theme, chosen: bool, label: impl Into<String>) -> Elemen
         .gap(8)
         .pad_xy(4, 3)
         .align(Align::Center)
-        .paint(ring_ready(&theme, theme.radius))
+        .paint(theme.ready(theme.radius))
         .focused(|paint| theme.focused(paint))
         .cursor(Cursor::Pointer)
         .focusable(true)
-        .role(Role::Checkbox)
+        .role(Role::Radio)
         .checked(chosen)
         .child(circle)
         .child(text(label).font_size(theme.text_size).color(theme.text))
 }
 
-pub fn segmented<M: 'static>(
+/// A few choices side by side in one control, of which one is chosen. `name` is its key.
+pub fn segmented<M: 'static, Marker>(
     theme: &Theme,
     name: &str,
     labels: &[&str],
     selected: usize,
-    on_select: Callback<usize, M>,
+    on_select: impl IntoCallback<usize, M, Marker>,
 ) -> Element<M> {
+    let on_select = on_select.into_callback();
     let theme = *theme;
     let segment = |(place, label): (usize, &&str)| {
         let chosen = place == selected;
@@ -56,7 +59,7 @@ pub fn segmented<M: 'static>(
             .height(theme.control - 8.0)
             .align(Align::Center)
             .justify(Justify::Center)
-            .paint(Paint { background: Some(face), ..ring_ready(&theme, theme.radius - 1.0) })
+            .paint(Paint { background: Some(face), ..theme.ready(theme.radius - 1.0) })
             .hovered(|paint| Paint { background: Some(lit), ..paint })
             .focused(|paint| theme.focused(paint))
             .transition(theme.ease)
@@ -81,13 +84,15 @@ pub fn segmented<M: 'static>(
         .children(labels.iter().enumerate().map(segment))
 }
 
-pub fn stepper<M: 'static>(
+/// A whole number with a button at each side to change it by one. `name` is its key.
+pub fn stepper<M: 'static, Marker>(
     theme: &Theme,
     name: &str,
     value: i32,
     (least, most): (i32, i32),
-    on_change: Callback<i32, M>,
+    on_change: impl IntoCallback<i32, M, Marker>,
 ) -> Element<M> {
+    let on_change = on_change.into_callback();
     let theme = *theme;
     let moved = move |by: i32| (value + by).clamp(least, most);
     let end = |shape: Icon, by: i32, label: &str| {
@@ -127,8 +132,9 @@ pub fn stepper<M: 'static>(
         .focused(|paint| theme.focused(paint))
         .focusable(true)
         .on_nav(nudge)
-        .role(Role::Slider)
+        .role(Role::SpinButton)
         .value(value as f32)
+        .range(least, most, 1)
         .child(less)
         .child(
             text(value.to_string())

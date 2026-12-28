@@ -7,6 +7,10 @@ use crate::paint::display::{Bar, Scrollbars, pose_of, scrollbar};
 use crate::ui::layout::{Content, Node, ScrollInfo};
 use crate::ui::{BAR_GROWTH, FOCUS_MARGIN, SCROLL_STEP, Track, Ui};
 
+/// The most of a turn of the wheel that counts when zooming, in pixels. A trackpad gives a few of them at a time.
+const NOTCH: f32 = 20.0;
+const GROWS: f32 = 0.01;
+
 impl<M: Clone> Ui<M> {
     pub fn set_scrollbars(&mut self, scrollbars: Option<Scrollbars>) {
         self.scrollbars = scrollbars;
@@ -163,6 +167,15 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn scroll_at(&mut self, position: Point, delta: Point) -> Response<M> {
         let Some(index) = self.scrolls_under(position) else { return Response::ignored() };
+        if self.modifiers.control && delta.y != 0.0 {
+            let hears = |node: &Node<M>| {
+                node.handlers.as_ref().is_some_and(|handlers| handlers.pinch.is_some() || handlers.scroll.is_some())
+            };
+            let nearest = self.nearest(index, hears).and_then(|index| self.layout.nodes[index].handlers.as_ref());
+            if nearest.is_some_and(|handlers| handlers.pinch.is_some()) {
+                return self.pinch_at(position, (-delta.y.clamp(-NOTCH, NOTCH) * GROWS).exp());
+            }
+        }
         let takes =
             |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.scroll.is_some());
         let nearest = self.nearest(index, |node| takes(node) || node.tracks().next().is_some());

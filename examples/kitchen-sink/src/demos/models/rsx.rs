@@ -8,8 +8,8 @@ use guipui_widgets::controls::{Tone, button, switch};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::choice::segmented;
 use crate::kit::creature::{Creature, KINDS, PICTURE};
+use guipui_widgets::choice::segmented;
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -35,7 +35,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         let tone = if place == *shown.get() { Tone::Primary } else { Tone::Plain };
         button(&theme, kind.name, tone).key(kind.name).on_press(shown.set(place))
     });
-    let moves = segmented(&theme, "doing", &kind.loops.map(|(label, _)| label), *doing.get(), doing.setter().into());
+    let moves = segmented(&theme, "doing", &kind.loops.map(|(label, _)| label), *doing.get(), doing.setter());
     let plays = switch(&theme, *playing.get(), "Playing").key("playing").on_press(playing.update(|on| *on = !*on));
     rsx! {
         <column gap=14>

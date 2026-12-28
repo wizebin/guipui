@@ -1,22 +1,23 @@
 use std::sync::Arc;
 
 use guipui::access::Role;
-use guipui::component::{Action, Callback, Cx};
+use guipui::component::{Action, Callback, Cx, IntoCallback, component};
 use guipui::element::{Element, column, row, text};
 use guipui::geometry::Point;
 use guipui::paint::{Paint, Pose, Transform};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Float, Justify};
-use guipui_macros::component;
-use guipui_widgets::theme::theme;
 
-use crate::kit::icon::{Icon, icon};
-use crate::kit::look::{Tint, ring_ready, shadow};
+use crate::icons::{Icon, icon};
+use crate::menu::shadow;
+use crate::theme::{Tint, theme};
 
 const RISE: f32 = 0.22;
 
+/// Something short to say, such as that a file was saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
+    /// Tells it from the others, and is what `on_close` is given.
     pub id: u64,
     pub words: Arc<str>,
     pub tint: Tint,
@@ -30,13 +31,21 @@ fn picture(tint: Tint) -> Icon {
     }
 }
 
-#[component]
-fn slip<M: Clone + Send + Sync + 'static>(
-    cx: &mut Cx,
-    #[prop(default = Toast { id: 0, words: "".into(), tint: Tint::Neutral })] toast: Toast,
+struct Slip<M> {
+    toast: Toast,
     seconds: f32,
-    #[prop(default = Callback::Nothing)] on_close: Callback<u64, M>,
-) -> Element<M> {
+    on_close: Callback<u64, M>,
+}
+
+impl<M> PartialEq for Slip<M> {
+    fn eq(&self, other: &Slip<M>) -> bool {
+        self.toast == other.toast && self.seconds == other.seconds && self.on_close == other.on_close
+    }
+}
+
+fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &Slip<M>) -> Element<M> {
+    let Slip { toast, seconds, on_close } = props;
+    let seconds = *seconds;
     let theme = theme(cx);
     let held = cx.state("held", || false);
     let (hold, waiting) = (held.setter(), !*held.get());
@@ -56,7 +65,7 @@ fn slip<M: Clone + Send + Sync + 'static>(
         .size(24, 24)
         .align(Align::Center)
         .justify(Justify::Center)
-        .paint(ring_ready(&theme, theme.radius))
+        .paint(theme.ready(theme.radius))
         .hovered(|paint| Paint { background: Some(theme.line), ..paint })
         .focused(|paint| theme.focused(paint))
         .cursor(Cursor::Pointer)
@@ -73,7 +82,7 @@ fn slip<M: Clone + Send + Sync + 'static>(
         .paint(theme.boxed(theme.raised, theme.line))
         .soft_shadow(color, offset, blur)
         .on_hover(move |over| hold.set(over))
-        .role(Role::Group)
+        .role(Role::Status)
         .label(toast.words.to_string())
         .motion(|input| {
             let along = (input.age / RISE).min(1.0);
@@ -91,16 +100,17 @@ fn slip<M: Clone + Send + Sync + 'static>(
     }
 }
 
-#[component]
-pub fn toasts<M: Clone + Send + Sync + 'static>(
-    showing: Vec<Toast>,
-    #[prop(default = 4.0)] seconds: f32,
-    #[prop(default = Callback::Nothing)] on_close: Callback<u64, M>,
+/// Each of these at the bottom right of the window until a few `seconds` have gone by, but not while the pointer is over
+/// it. `on_close` is given the `id` of one that's over, and the application takes it off its list.
+pub fn toasts<M: Clone + Send + Sync + 'static, Marker>(
+    showing: &[Toast],
+    seconds: f32,
+    on_close: impl IntoCallback<u64, M, Marker>,
 ) -> Element<M> {
-    let slips = showing.into_iter().map(|toast| {
-        let key = format!("slip-{}", toast.id);
-        let props = SlipProps { toast, seconds, on_close: on_close.clone() };
-        column().key(key).child(slip(props))
+    let on_close = on_close.into_callback();
+    let slips = showing.iter().map(|toast| {
+        let slip = Slip { toast: toast.clone(), seconds, on_close: on_close.clone() };
+        column().key(format!("slip-{}", toast.id)).child(component(render::<M>, slip))
     });
     column()
         .key("toasts")

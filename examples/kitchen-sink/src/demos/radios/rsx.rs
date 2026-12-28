@@ -4,7 +4,7 @@ use guipui_macros::{component, rsx};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::choice::{radio, segmented};
+use guipui_widgets::choice::{radio, segmented};
 
 const SPEEDS: [&str; 3] = ["Standard, 5 days", "Express, 2 days", "Overnight"];
 
@@ -19,7 +19,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     rsx! {
         <column gap=18>
             <column gap=4>{speeds.collect::<Vec<_>>()}</column>
-            <row>{segmented(&theme, "span", &["Day", "Week", "Month"], *span.get(), span.setter().into())}</row>
+            <row>{segmented(&theme, "span", &["Day", "Week", "Month"], *span.get(), span.setter())}</row>
         </column>
     }
 }

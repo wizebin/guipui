@@ -1,13 +1,22 @@
+use crate::theme::{Theme, Tint, ink_on};
 use guipui::access::Role;
 use guipui::element::{Element, row, stack, text};
 use guipui::geometry::Insets;
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::style::{Align, Justify};
-use guipui_widgets::theme::Theme;
+use guipui::text::words::IntoText;
 
-use crate::kit::look::{Tint, ink_on, series_color};
+const HUES: [Color; 6] = [
+    Color::hex(0x1f_67b8),
+    Color::hex(0xb8_5220),
+    Color::hex(0x00_7f67),
+    Color::hex(0x8a_5f00),
+    Color::hex(0xb0_3a70),
+    Color::hex(0x0a_7a1c),
+];
 
-pub fn badge<M>(theme: &Theme, label: impl Into<String>, tint: Tint) -> Element<M> {
+/// A word or two about something, such as what state it's in.
+pub fn badge<M, Words>(theme: &Theme, label: impl IntoText<Words>, tint: Tint) -> Element<M> {
     let ink = tint.color(theme);
     row()
         .pad_xy(8, 3)
@@ -17,6 +26,7 @@ pub fn badge<M>(theme: &Theme, label: impl Into<String>, tint: Tint) -> Element<
         .child(text(label).font_size(theme.text_size - 2.0).weight(600).color(ink))
 }
 
+/// How many are waiting, or nothing when none are.
 pub fn count_badge<M>(theme: &Theme, count: usize) -> Option<Element<M>> {
     let words = if count > 99 { "99+".to_owned() } else { count.to_string() };
     (count > 0).then(|| {
@@ -41,11 +51,12 @@ fn initials(name: &str) -> String {
 }
 
 fn hue_of(name: &str) -> usize {
-    name.bytes().fold(7usize, |mixed, byte| mixed.wrapping_mul(31).wrapping_add(usize::from(byte))) % 6
+    name.bytes().fold(7usize, |mixed, byte| mixed.wrapping_mul(31).wrapping_add(usize::from(byte))) % HUES.len()
 }
 
-pub fn avatar<M>(theme: &Theme, name: &str, side: f32) -> Element<M> {
-    let fill = series_color(theme, hue_of(name)).mix(Color::BLACK, 0.18);
+/// A round face with a person's initials, in a colour that's always the same for the same name.
+pub fn avatar<M>(name: &str, side: f32) -> Element<M> {
+    let fill = HUES[hue_of(name)];
     row()
         .size(side, side)
         .shrink(0)
@@ -66,7 +77,7 @@ pub fn avatar_with_status<M>(theme: &Theme, name: &str, side: f32, tint: Tint, s
         .shrink(0)
         .role(Role::Image)
         .label(format!("{name}, {status}"))
-        .child(avatar(theme, name, side).decorative())
+        .child(avatar(name, side).decorative())
         .child(row().size(dot, dot).align_x(Align::End).align_y(Align::End).paint(Paint {
             background: Some(tint.color(theme)),
             border: Some(ring),
@@ -90,7 +101,7 @@ pub fn avatar_group<M>(theme: &Theme, names: &[&str], side: f32, most: usize) ->
             })
             .child(inside)
     };
-    let shown = names.iter().take(most).enumerate().map(|(place, name)| ringed(place, avatar(theme, name, side)));
+    let shown = names.iter().take(most).enumerate().map(|(place, name)| ringed(place, avatar(name, side)));
     let left_out = names.len().saturating_sub(most);
     let more = (left_out > 0).then(|| {
         let count = text(format!("+{left_out}")).font_size(side * 0.36).weight(600).color(theme.text);

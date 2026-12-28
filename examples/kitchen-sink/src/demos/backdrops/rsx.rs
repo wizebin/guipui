@@ -8,7 +8,7 @@ use guipui_widgets::theme::theme;
 
 use crate::app::{Behind, Msg};
 use crate::kit::backdrop::{Flow, Palette, backdrop};
-use crate::kit::choice::segmented;
+use guipui_widgets::choice::segmented;
 
 const NAMES: [&str; 3] = ["Dusk", "Sea", "Meadow"];
 const PALETTES: [Palette; 3] = [Palette::DUSK, Palette::SEA, Palette::MEADOW];
@@ -37,7 +37,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
                     {typing}
                 </column>
             </stack>
-            <row>{segmented(&theme, "palette", &NAMES, *chosen.get(), chosen.setter().into())}</row>
+            <row>{segmented(&theme, "palette", &NAMES, *chosen.get(), chosen.setter())}</row>
             {everywhere.key("behind").on_press(Msg::Behind(!behind))}
         </column>
     }

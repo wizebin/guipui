@@ -2,11 +2,10 @@ use guipui::component::{Callback, Cx};
 use guipui::element::Element;
 use guipui_macros::{component, rsx};
 use guipui_widgets::controls::{Tone, button};
-use guipui_widgets::theme::theme;
+use guipui_widgets::theme::{Tint, theme};
 
 use crate::app::Msg;
-use crate::kit::look::Tint;
-use crate::kit::toast::{Toast, ToastsProps, toasts};
+use guipui_widgets::toast::{Toast, toasts};
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -24,7 +23,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
             {button(&theme, "Save", Tone::Plain).key("save").on_press(show("Your changes are saved", Tint::Good))}
             {button(&theme, "Tell me", Tone::Plain).key("tell").on_press(show("A new version is ready", Tint::Info))}
             {button(&theme, "Go wrong", Tone::Plain).key("wrong").on_press(show("The printer is out of paper", Tint::Bad))}
-            <toasts showing={showing.get().clone()} on_close={on_close} />
+            {toasts(showing.get(), 4.0, on_close)}
         </wrap>
     }
 }

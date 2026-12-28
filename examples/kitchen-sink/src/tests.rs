@@ -234,7 +234,7 @@ fn the_sidebar_opens_a_page_and_the_switch_changes_its_source() {
 #[test]
 fn the_sidebar_scrolls_to_what_was_opened() {
     let mut driven = Driven::sized(WIDE);
-    driven.click("card-buttons");
+    driven.send(vec![Msg::Open("buttons")]);
     driven.send(vec![Msg::Open("images")]);
     let (line, list) = (driven.ui.rect("open-images"), driven.ui.rect("entries"));
     assert!(line.y >= list.y && line.bottom() <= list.bottom() + 0.5, "{line:?} in {list:?}");
@@ -255,7 +255,7 @@ fn a_changed_colour_reaches_the_whole_window_and_is_kept_as_the_custom_theme() {
     let messages = driven.ui.type_text("#224466").messages;
     driven.send(messages);
     let wanted = Swatch::Background.of(&driven.app.theme);
-    assert_eq!(crate::kit::color::hex(wanted), "#224466");
+    assert_eq!(guipui_widgets::hsv::hex(wanted), "#224466");
     assert_eq!(driven.ui.layout().nodes[0].paint.background, Some(wanted), "the window itself");
     driven.send(vec![Msg::Theme(Preset::Light)]);
     assert_eq!(driven.app.theme, Theme::LIGHT);

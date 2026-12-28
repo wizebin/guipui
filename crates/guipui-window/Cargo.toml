@@ -16,6 +16,8 @@ controllers = ["dep:gilrs"]
 tray = ["dep:muda", "dep:tray-icon"]
 # The system's windows for opening and saving files.
 dialogs = ["dep:rfd"]
+# `bench::Bench`, which runs a whole application in a test without a window.
+testing = ["guipui/testing"]
 
 [dependencies]
 accesskit_winit = "0.34.3"

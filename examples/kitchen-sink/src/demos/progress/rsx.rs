@@ -6,7 +6,7 @@ use guipui_widgets::controls::{Tone, button};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::progress::{progress_bar, progress_ring, spinner};
+use guipui_widgets::progress::{level_meter, progress_bar, progress_ring, spinner};
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -26,6 +26,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         <column gap=18 max_width=420>
             {progress_bar(&theme, Some(at), "Copying")}
             {progress_bar(&theme, None, "Looking for updates")}
+            {level_meter(&theme, at, "Volume")}
             <row gap=20 align={Align::Center}>
                 {progress_ring(&theme, at, 64.0, "Copying")}
                 {spinner(&theme, 28.0)}

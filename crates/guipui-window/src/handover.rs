@@ -1,9 +1,9 @@
-//! Gives a link to the copy of an application that's already open, rather than opening another for it.
+//! Gives a link, or whatever else a copy was started with, to the copy of an application that's already open.
 
 use std::io::{self, Read, Write};
 use std::sync::mpsc::channel;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use crate::handover::unix as system;
@@ -11,9 +11,11 @@ use crate::handover::unix as system;
 use crate::handover::windows as system;
 
 const PATIENCE: Duration = Duration::from_secs(2);
+#[cfg(any(test, not(target_os = "macos")))]
 /// How often a copy that isn't the one that hears links looks whether that one has gone.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
-const LONGEST: usize = 64 * 1024;
+const LONGEST: usize = 1024 * 1024;
+const A_MOMENT: Duration = Duration::from_millis(20);
 const HEARD: &[u8] = b"ok\n";
 
 /// False if no copy took it in time, and then it's for whoever asked.
@@ -26,15 +28,41 @@ pub fn hand_over(name: &str, address: &str) -> bool {
     matches!(told.recv_timeout(PATIENCE), Ok(Ok(())))
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 pub fn listen(name: &str, hear: impl Fn(&str) + Send + 'static) {
     let name = name.to_owned();
     thread::spawn(move || {
         loop {
             // There may be nowhere to listen, and an application does without.
-            let _ = system::take(&name, &|stream| serve(stream, &hear));
+            if let Ok(place) = system::claim(&name) {
+                let _ = place.take(&|stream| serve(stream, &hear));
+            }
             thread::sleep(LOOK_AGAIN);
         }
     });
+}
+
+/// This is the copy that others are to give what they were started with. They wait until it listens.
+pub struct First(Option<system::Place>);
+
+impl First {
+    pub fn listen(self, hear: impl Fn(&str) + Send + 'static) {
+        thread::spawn(move || self.0.map(|place| place.take(&|stream| serve(stream, &hear))));
+    }
+}
+
+/// None once an open copy has `said`. Of several started at the same moment, one is the first.
+pub fn first(name: &str, said: &str) -> Option<First> {
+    let began = Instant::now();
+    loop {
+        match system::claim(name) {
+            Ok(place) => return Some(First(Some(place))),
+            Err(_) if hand_over(name, said) => return None,
+            // There's nowhere to listen, or whoever has the place doesn't answer.
+            Err(_) if began.elapsed() > PATIENCE => return Some(First(None)),
+            Err(_) => thread::sleep(A_MOMENT),
+        }
+    }
 }
 
 fn give(mut open: impl Read + Write, address: &str) -> io::Result<()> {
@@ -67,6 +95,8 @@ fn serve(stream: &mut (impl Read + Write), hear: &impl Fn(&str)) -> io::Result<(
 mod unix {
     use std::fs::{self, File};
     use std::io;
+    #[cfg(target_os = "macos")]
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
     use std::time::Duration;
@@ -75,16 +105,34 @@ mod unix {
 
     /// Only the user can reach what's in here, and it's emptied as they log out.
     fn place(name: &str, ending: &str) -> io::Result<PathBuf> {
+        Ok(folder()?.join(format!("guipui-{name}.{ending}")))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn folder() -> io::Result<PathBuf> {
         let folder = std::env::var_os("XDG_RUNTIME_DIR").filter(|folder| !folder.is_empty());
-        Ok(PathBuf::from(folder.ok_or(io::ErrorKind::NotFound)?).join(format!("guipui-{name}.{ending}")))
+        Ok(PathBuf::from(folder.ok_or(io::ErrorKind::NotFound)?))
+    }
+
+    /// Each user of a Mac has their own, unless they've said to use one that's shared.
+    #[cfg(target_os = "macos")]
+    fn folder() -> io::Result<PathBuf> {
+        let folder = std::env::temp_dir();
+        let shared = fs::metadata(&folder)?.permissions().mode() & 0o077 != 0;
+        if shared { Err(io::ErrorKind::PermissionDenied.into()) } else { Ok(folder) }
+    }
+
+    pub struct Place {
+        listener: UnixListener,
+        /// Held for as long as it listens, so a socket that's there without it was left behind.
+        _held: File,
     }
 
     pub fn reach(name: &str) -> io::Result<UnixStream> {
         UnixStream::connect(place(name, "sock")?)
     }
 
-    pub fn take(name: &str, serve: &dyn Fn(&mut UnixStream) -> io::Result<()>) -> io::Result<()> {
-        // Held for as long as it listens, so a socket that's there without it was left behind.
+    pub fn claim(name: &str) -> io::Result<Place> {
         let held = File::create(place(name, "lock")?)?;
         held.try_lock()?;
         let socket = place(name, "sock")?;
@@ -92,13 +140,19 @@ mod unix {
             Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
             _ => {}
         }
-        for stream in UnixListener::bind(&socket)?.incoming() {
-            let mut stream = stream?;
-            stream.set_read_timeout(Some(PATIENCE))?;
-            stream.set_write_timeout(Some(PATIENCE))?;
-            let _ = serve(&mut stream);
+        Ok(Place { listener: UnixListener::bind(&socket)?, _held: held })
+    }
+
+    impl Place {
+        pub fn take(self, serve: &dyn Fn(&mut UnixStream) -> io::Result<()>) -> io::Result<()> {
+            for stream in self.listener.incoming() {
+                let mut stream = stream?;
+                stream.set_read_timeout(Some(PATIENCE))?;
+                stream.set_write_timeout(Some(PATIENCE))?;
+                let _ = serve(&mut stream);
+            }
+            Ok(())
         }
-        Ok(())
     }
 }
 
@@ -162,7 +216,9 @@ mod windows {
         Ok(open)
     }
 
-    pub fn take(name: &str, serve: &dyn Fn(&mut File) -> io::Result<()>) -> io::Result<()> {
+    pub struct Place(File);
+
+    pub fn claim(name: &str) -> io::Result<Place> {
         let place: Vec<u16> = place(name)?.encode_utf16().chain([0]).collect();
         // SAFETY: the name ends with a zero. Without anything said of who may, only the user can write to it.
         let pipe = unsafe {
@@ -181,21 +237,28 @@ mod windows {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: it was just made, and nothing else has it.
-        let mut stream = File::from(unsafe { OwnedHandle::from_raw_handle(pipe) });
-        loop {
-            // SAFETY: the pipe is open for as long as `stream` is.
-            let connected = unsafe { ConnectNamedPipe(pipe, null_mut()) } != 0;
-            if !connected {
-                let why = io::Error::last_os_error();
-                if why.raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
-                    return Err(why);
+        Ok(Place(File::from(unsafe { OwnedHandle::from_raw_handle(pipe) })))
+    }
+
+    impl Place {
+        pub fn take(self, serve: &dyn Fn(&mut File) -> io::Result<()>) -> io::Result<()> {
+            let mut stream = self.0;
+            let pipe = stream.as_raw_handle();
+            loop {
+                // SAFETY: the pipe is open for as long as `stream` is.
+                let connected = unsafe { ConnectNamedPipe(pipe, null_mut()) } != 0;
+                if !connected {
+                    let why = io::Error::last_os_error();
+                    if why.raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
+                        return Err(why);
+                    }
                 }
-            }
-            let _ = serve(&mut stream);
-            // SAFETY: as above. The answer is lost if it hasn't been read before the other end is let go.
-            unsafe {
-                FlushFileBuffers(pipe);
-                DisconnectNamedPipe(pipe);
+                let _ = serve(&mut stream);
+                // SAFETY: as above. The answer is lost if it hasn't been read before the other end is let go.
+                unsafe {
+                    FlushFileBuffers(pipe);
+                    DisconnectNamedPipe(pipe);
+                }
             }
         }
     }
@@ -207,11 +270,11 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{LONGEST, hand_over, listen};
+    use super::{LONGEST, first, hand_over, listen};
 
     #[test]
     fn a_link_reaches_the_copy_that_is_open_and_no_other() {
-        if cfg!(unix) && std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        if cfg!(target_os = "linux") && std::env::var_os("XDG_RUNTIME_DIR").is_none() {
             return;
         }
         let name = format!("test{}", std::process::id());
@@ -234,5 +297,32 @@ mod tests {
         assert!(!hand_over(&name, &"x".repeat(LONGEST + 1)), "one that never ends isn't heard");
         assert!(hand_over(&name, "ourapp://after"));
         assert_eq!(told.recv().unwrap().1, "ourapp://after");
+    }
+
+    #[test]
+    fn of_many_started_at_once_one_is_the_first_and_hears_of_the_rest() {
+        if cfg!(target_os = "linux") && std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+            return;
+        }
+        let name = format!("many{}", std::process::id());
+        let (tell, told) = channel();
+        let starting = (0..8).map(|copy| {
+            let (name, tell) = (name.clone(), tell.clone());
+            thread::spawn(move || {
+                let place = first(&name, &copy.to_string());
+                let is_first = place.is_some();
+                if let Some(place) = place {
+                    thread::sleep(Duration::from_millis(100));
+                    place.listen(move |said| tell.send(said.to_owned()).unwrap());
+                }
+                is_first
+            })
+        });
+        let copies: Vec<_> = starting.collect();
+        let first = copies.into_iter().map(|copy| copy.join().unwrap()).filter(|first| *first).count();
+        assert_eq!(first, 1);
+        let mut heard: Vec<String> = (0..7).map(|_| told.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        heard.dedup();
+        assert_eq!(heard.len(), 7);
     }
 }

@@ -9,8 +9,8 @@ use crate::ui::layout::Content;
 use crate::ui::tree::gather::{Gathered, Way};
 use crate::ui::{DRAG_SLOP, Press, Track, Ui};
 
-const PULL: f32 = 10.0;
-const FASTEST: f32 = 3000.0;
+pub(super) const PULL: f32 = 10.0;
+pub(super) const FASTEST: f32 = 3000.0;
 const FINGER_EDGE: f32 = 32.0;
 
 /// Where a selection begins or ends. What it's in may be a row that's been scrolled away, which `way` still finds.

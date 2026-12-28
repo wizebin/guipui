@@ -19,16 +19,6 @@ const DARK_SERIES: [Color; 6] = [
     Color::hex(0x0a_ac23),
 ];
 
-pub fn brightness(color: Color) -> f32 {
-    let [red, green, blue, _] = color.with_alpha(1.0).linear_premultiplied();
-    red * 0.2126 + green * 0.7152 + blue * 0.0722
-}
-
-pub fn ink_on(fill: Color) -> Color {
-    let light = brightness(fill);
-    if 1.05 / (light + 0.05) >= (light + 0.05) / 0.06 { Color::WHITE } else { Color::hex(0x11_1318) }
-}
-
 pub fn series_color(theme: &Theme, place: usize) -> Color {
     let hues = if theme.is_dark() { &DARK_SERIES } else { &LIGHT_SERIES };
     hues.get(place).copied().unwrap_or(theme.muted)
@@ -46,30 +36,4 @@ pub fn card(theme: &Theme) -> Paint {
 pub fn ring_ready(theme: &Theme, radius: f32) -> Paint {
     let clear = Border { width: 2.0, colors: Sides::all(theme.focus.with_alpha(0.0)) };
     Paint { border: Some(clear), radius, ..Paint::default() }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tint {
-    #[default]
-    Neutral,
-    Info,
-    Good,
-    Warning,
-    Bad,
-}
-
-impl Tint {
-    pub fn color(self, theme: &Theme) -> Color {
-        let dark = theme.is_dark();
-        match self {
-            Tint::Neutral => theme.muted,
-            Tint::Info => theme.accent,
-            Tint::Good if dark => Color::hex(0x3c_cb7f),
-            Tint::Good => Color::hex(0x0a_7a3b),
-            Tint::Warning if dark => Color::hex(0xfb_b315),
-            Tint::Warning => Color::hex(0x9a_5b00),
-            Tint::Bad if dark => Color::hex(0xff_8080),
-            Tint::Bad => Color::hex(0xc0_2323),
-        }
-    }
 }

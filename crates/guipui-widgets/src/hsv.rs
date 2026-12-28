@@ -1,3 +1,5 @@
+//! Colours as hue, saturation and brightness, and as text.
+
 use guipui::paint::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

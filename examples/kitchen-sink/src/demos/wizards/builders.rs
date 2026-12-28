@@ -7,8 +7,8 @@ use guipui_widgets::controls::{checkbox, field};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::choice::radio;
 use crate::kit::wizard::{WizardProps, wizard};
+use guipui_widgets::choice::radio;
 
 const PLANS: [&str; 3] = ["Just me", "A few of us", "A whole company"];
 

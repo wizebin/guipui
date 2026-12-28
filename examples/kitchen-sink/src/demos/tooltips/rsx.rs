@@ -6,7 +6,7 @@ use guipui_widgets::controls::{Tone, button};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::badge::avatar;
+use guipui_widgets::badge::avatar;
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -23,7 +23,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
                 paint={theme.boxed(theme.raised, theme.line)}
                 float={Float::right().gap(8).align(Align::Center)}
             >
-                {avatar(&theme, "Fern Hollow", 40.0)}
+                {avatar("Fern Hollow", 40.0)}
                 <column gap=2>
                     <text font_size=14 weight=600 color={theme.text}>"Fern Hollow"</text>
                     <text font_size=12 color={theme.muted}>"Joined in spring"</text>

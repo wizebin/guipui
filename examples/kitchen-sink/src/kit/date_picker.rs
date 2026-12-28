@@ -13,8 +13,8 @@ use guipui_widgets::menu::popup;
 use guipui_widgets::theme::{Theme, theme};
 
 use crate::kit::dates::{Date, WEEKDAYS};
-use crate::kit::icon::{Icon, icon};
 use crate::kit::look::{ring_ready, shadow};
+use guipui_widgets::icons::{Icon, icon};
 
 const DAY_WIDTH: f32 = 36.0;
 const DAY_HEIGHT: f32 = 30.0;

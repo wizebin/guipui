@@ -11,8 +11,8 @@ use guipui::style::{Align, TextAlign};
 use guipui_macros::component;
 use guipui_widgets::theme::theme;
 
+use crate::kit::arc::arc;
 use crate::kit::chart::number;
-use crate::kit::icon::arc;
 use crate::kit::look::{ring_ready, series_color};
 
 const THICKNESS: f32 = 26.0;

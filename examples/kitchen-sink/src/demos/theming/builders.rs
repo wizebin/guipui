@@ -6,9 +6,9 @@ use guipui_widgets::controls::slider;
 use guipui_widgets::theme::theme;
 
 use crate::app::{Msg, Preset, Swatch};
-use crate::kit::choice::segmented;
-use crate::kit::color::hex;
-use crate::kit::color_picker::{ColorPickerProps, color_picker};
+use guipui_widgets::choice::segmented;
+use guipui_widgets::color_picker::{ColorPickerProps, color_picker};
+use guipui_widgets::hsv::hex;
 
 const ROUNDEST: f32 = 16.0;
 

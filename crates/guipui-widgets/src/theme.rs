@@ -69,8 +69,7 @@ impl Theme {
     }
 
     pub fn is_dark(&self) -> bool {
-        let [red, green, blue, _] = self.surface.with_alpha(1.0).linear_premultiplied();
-        red * 0.2126 + green * 0.7152 + blue * 0.0722 < 0.25
+        brightness(self.surface) < 0.25
     }
 
     pub fn boxed(&self, fill: Color, edge: Color) -> Paint {
@@ -83,6 +82,12 @@ impl Theme {
         }
     }
 
+    /// With room for the ring that `focused` draws, so that nothing moves when it comes.
+    pub fn ready(&self, radius: f32) -> Paint {
+        let clear = Border { width: 2.0, colors: Sides::all(self.focus.with_alpha(0.0)) };
+        Paint { border: Some(clear), radius, ..Paint::default() }
+    }
+
     pub fn focused(&self, paint: Paint) -> Paint {
         Paint { border: Some(Border { width: 2.0, colors: Sides::all(self.focus) }), ..paint }
     }
@@ -92,4 +97,43 @@ impl Theme {
 pub fn theme(cx: &mut Cx) -> Theme {
     let provided = cx.context::<Theme>();
     provided.map_or_else(|| Theme::of(&cx.preferences()), |theme| *theme)
+}
+
+/// How bright it looks, from 0 to 1.
+pub fn brightness(color: Color) -> f32 {
+    let [red, green, blue, _] = color.with_alpha(1.0).linear_premultiplied();
+    red * 0.2126 + green * 0.7152 + blue * 0.0722
+}
+
+/// White or nearly black, whichever is easier to read on this.
+pub fn ink_on(fill: Color) -> Color {
+    let light = brightness(fill);
+    if 1.05 / (light + 0.05) >= (light + 0.05) / 0.06 { Color::WHITE } else { Color::hex(0x11_1318) }
+}
+
+/// What a badge, a notice or an icon means by its colour. Say it in words too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tint {
+    #[default]
+    Neutral,
+    Info,
+    Good,
+    Warning,
+    Bad,
+}
+
+impl Tint {
+    pub fn color(self, theme: &Theme) -> Color {
+        let dark = theme.is_dark();
+        match self {
+            Tint::Neutral => theme.muted,
+            Tint::Info => theme.accent,
+            Tint::Good if dark => Color::hex(0x3c_cb7f),
+            Tint::Good => Color::hex(0x0a_7a3b),
+            Tint::Warning if dark => Color::hex(0xfb_b315),
+            Tint::Warning => Color::hex(0x9a_5b00),
+            Tint::Bad if dark => Color::hex(0xff_8080),
+            Tint::Bad => Color::hex(0xc0_2323),
+        }
+    }
 }

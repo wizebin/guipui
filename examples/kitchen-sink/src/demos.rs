@@ -250,3 +250,23 @@ pub mod plugins {
     pub mod builders;
     pub mod rsx;
 }
+pub mod boards {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod conversation {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod icons {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod many_tiles {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod zooming {
+    pub mod builders;
+    pub mod rsx;
+}

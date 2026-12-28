@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::file::File;
 use crate::geometry::{Axis, Point, Size};
 
@@ -167,6 +169,37 @@ pub enum SwipeWay {
     UpOrDown,
 }
 
+/// Something being dragged inside the window, over an element that takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemOver {
+    /// As it was given to `drag_item`.
+    pub item: Arc<str>,
+    /// From the corner of what it's over.
+    pub position: Point,
+    /// Of what it's over.
+    pub size: Size,
+}
+
+impl ItemOver {
+    /// How far along what it's over it is, from 0 to 1. Less than a half is nearer to what's before it.
+    pub fn along(&self, axis: Axis) -> f32 {
+        (axis.of(self.position) / axis.main(self.size).max(1.0)).clamp(0.0, 1.0)
+    }
+}
+
+/// Two fingers moving apart or together, on a screen or a trackpad, or a wheel turned with Control held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pinch {
+    /// How much bigger things should be than when this was last told of: 1 is no change.
+    pub by: f32,
+    /// What's between the fingers, which should stay there, from the corner of the element.
+    pub position: Point,
+    /// How far that has moved since.
+    pub moved: Point,
+    /// Of the element.
+    pub size: Size,
+}
+
 impl SwipeWay {
     pub fn axis(self) -> Axis {
         match self {
@@ -268,6 +301,11 @@ pub enum Event {
         position: Point,
         delta: Point,
     },
+    /// `by` is how much bigger things should be: 1 is no change.
+    Pinch {
+        position: Point,
+        by: f32,
+    },
     /// In pixels per second; positive `y` is down.
     Fling {
         position: Point,
@@ -308,6 +346,7 @@ impl Event {
             }
             Event::FilesOver { position } | Event::FilesDropped { position, .. } => position.as_ref().is_none_or(whole),
             Event::Pressure { pressure, .. } => pressure.is_finite(),
+            Event::Pinch { position, by } => whole(position) && by.is_finite() && *by > 0.0,
             _ => true,
         }
     }
@@ -325,6 +364,7 @@ impl Event {
             Event::PointerLeave => "pointer leave",
             Event::Scroll { .. } => "scroll",
             Event::Fling { .. } => "fling",
+            Event::Pinch { .. } => "pinch",
             Event::Nav(_) => "navigate",
             Event::Activate => "activate",
             Event::Back => "back",

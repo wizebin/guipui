@@ -6,8 +6,8 @@ use guipui_widgets::controls::{Tone, button, icon_button};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::icon::{Icon, icon};
-use crate::kit::progress::spinner;
+use guipui_widgets::icons::{Icon, icon};
+use guipui_widgets::progress::spinner;
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {

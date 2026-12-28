@@ -24,6 +24,7 @@ impl<M: Clone> Ui<M> {
         self.seen.values_mut().for_each(|seen| seen.settled = true);
         let timing = profile::time(Phase::List, "display list");
         let mut commands = self.with_interaction(|interaction| display_list(&self.layout, interaction));
+        commands.extend(self.lifted_marks());
         commands.extend(self.touch_marks());
         commands.extend(self.hint());
         commands.extend(self.inspection());
@@ -83,6 +84,7 @@ impl<M: Clone> Ui<M> {
             less_motion: self.preferences.less_motion,
             focused: self.shown_focus(),
             hovered: self.hover,
+            lifted: self.lifted.as_ref().map(|lifted| lifted.id),
             pressed: self.pressed(),
             age: &age,
             time: now as f32,

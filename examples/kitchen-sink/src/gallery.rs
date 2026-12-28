@@ -41,6 +41,12 @@ macro_rules! part {
     () => {
         None
     };
+    (widget $part:ident) => {
+        Some(Part {
+            path: concat!("crates/guipui-widgets/src/", stringify!($part), ".rs"),
+            source: include_str!(concat!("../../../crates/guipui-widgets/src/", stringify!($part), ".rs")),
+        })
+    };
     ($part:ident) => {
         Some(Part {
             path: concat!("src/kit/", stringify!($part), ".rs"),
@@ -50,7 +56,7 @@ macro_rules! part {
 }
 
 macro_rules! entry {
-    ($name:ident $(from $part:ident)?, $title:literal, $about:literal, $words:literal) => {
+    ($name:ident $(from $($part:ident)+)?, $title:literal, $about:literal, $words:literal) => {
         Entry {
             id: stringify!($name),
             title: $title,
@@ -58,7 +64,7 @@ macro_rules! entry {
             words: $words,
             rsx: written!($name, rsx),
             builders: written!($name, builders),
-            part: part!($($part)?),
+            part: part!($($($part)+)?),
         }
     };
 }
@@ -133,6 +139,12 @@ pub const GROUPS: &[Group] = &[
                 "motion transition spring move easing bounce sequence steps tween finished callback"
             ),
             entry!(
+                zooming,
+                "Zooming",
+                "Two fingers on a screen or a trackpad, or the wheel with Control held.",
+                "pinch gesture zoom map scale touch"
+            ),
+            entry!(
                 swipes,
                 "Swipes",
                 "Drag one of these away with a finger or the mouse. How fast it's let go counts as well as how far.",
@@ -152,13 +164,13 @@ pub const GROUPS: &[Group] = &[
             entry!(checkboxes, "Checkboxes", "One for each thing, and one for them all.", "tick check select all"),
             entry!(switches, "Switches", "On or off, at once.", "toggle on off"),
             entry!(
-                radios from choice,
+                radios from widget choice,
                 "Radio buttons and segments",
                 "One of a few.",
                 "option choice segmented group"
             ),
             entry!(
-                sliders from choice,
+                sliders from widget choice,
                 "Sliders and steppers",
                 "A value along a line, snapped if you like, or counted up and down.",
                 "range number volume spin increment"
@@ -225,7 +237,7 @@ pub const GROUPS: &[Group] = &[
                 "calendar day month time range"
             ),
             entry!(
-                color_pickers from color_picker,
+                color_pickers from widget color_picker,
                 "Colour picker",
                 "A square, a strip of hues and a hex code.",
                 "color hue hex rgb swatch"
@@ -283,7 +295,12 @@ pub const GROUPS: &[Group] = &[
                 "A hundred thousand rows, with columns to drag wider and a menu on each cell.",
                 "grid spreadsheet columns rows cells resize"
             ),
-            entry!(tree, "Tree", "Branches that open and close.", "files folders outline nested hierarchy"),
+            entry!(
+                tree,
+                "Tree",
+                "Branches that open and close, with one selected, a count beside each, and dragging to move them.",
+                "files folders outline nested hierarchy"
+            ),
             entry!(
                 long_list,
                 "Virtual list",
@@ -295,6 +312,24 @@ pub const GROUPS: &[Group] = &[
                 "Selecting a log",
                 "Text selected and copied across rows, whether or not they've been built.",
                 "select copy text chat console group rows"
+            ),
+            entry!(
+                many_tiles,
+                "Virtual tiles",
+                "A hundred thousand tiles, as many across as fit.",
+                "grid gallery pictures photos performance reflow"
+            ),
+            entry!(
+                conversation,
+                "Conversation",
+                "Rows of any height that stay at the newest, and hold still while older ones are read.",
+                "chat messages log list bottom stick virtual"
+            ),
+            entry!(
+                boards,
+                "Drag between lists",
+                "Cards that go from one column to another, with a line where they'd land.",
+                "kanban board drag drop move columns cards"
             ),
             entry!(
                 reorder from reorder,
@@ -321,19 +356,25 @@ pub const GROUPS: &[Group] = &[
                 "pie graph share percent data"
             ),
             entry!(
-                badges from badge,
+                badges from widget badge,
                 "Badges",
                 "A state in a word, and a count of what's waiting.",
                 "tag chip label status pill count"
             ),
             entry!(
-                avatars from badge,
+                icons from widget icons,
+                "Icons",
+                "The ones the widgets draw, for buttons and toolbars.",
+                "symbols pictures toolbar glyph play pause bin search"
+            ),
+            entry!(
+                avatars from widget badge,
                 "Avatars",
                 "Initials, status and overlapping groups.",
                 "person user profile picture initials"
             ),
             entry!(
-                progress from progress,
+                progress from widget progress,
                 "Progress",
                 "How far along, or just that it's busy.",
                 "loading spinner bar ring busy"
@@ -364,7 +405,7 @@ pub const GROUPS: &[Group] = &[
                 "side panel sheet menu slide swipe navigation hamburger bottom"
             ),
             entry!(
-                toasts from toast,
+                toasts from widget toast,
                 "Toasts",
                 "A note in the corner that leaves by itself.",
                 "notification snackbar message alert"
