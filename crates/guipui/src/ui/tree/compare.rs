@@ -34,6 +34,7 @@ pub(super) fn props_of<M: Clone>(element: &Element<M>) -> Props<M> {
         hint: element.hint.clone(),
         selectable: element.selectable,
         bare: element.bare,
+        sticks: element.sticks,
         culls: element.culls,
         selection_group: element.selection_group,
         transition: element.transition,
@@ -77,6 +78,7 @@ pub(super) fn same_props<M>(props: &Props<M>, element: &Element<M>) -> bool {
         && props.hint == element.hint
         && props.selectable == element.selectable
         && props.bare == element.bare
+        && props.sticks == element.sticks
         && props.culls == element.culls
         && props.selection_group == element.selection_group
         && props.transition == element.transition
@@ -96,9 +98,9 @@ pub(super) fn same_shape<M>(old: &Kind<M>, new: &Kind<M>) -> bool {
         (Kind::Stack, Kind::Stack) | (Kind::Hole, Kind::Hole) => true,
         (Kind::Tiles { min }, Kind::Tiles { min: other }) => min == other,
         (
-            Kind::List { axis, count, extent, .. },
-            Kind::List { axis: other_axis, count: other_count, extent: other_extent, .. },
-        ) => axis == other_axis && count == other_count && extent == other_extent,
+            Kind::List { axis, count, extent, rows, .. },
+            Kind::List { axis: other_axis, count: other_count, extent: other_extent, rows: other_rows, .. },
+        ) => axis == other_axis && count == other_count && extent == other_extent && rows == other_rows,
         (
             Kind::Grid { rows, columns, pinned_rows, pinned_columns, .. },
             Kind::Grid {
@@ -123,6 +125,17 @@ pub(super) fn same_shape<M>(old: &Kind<M>, new: &Kind<M>) -> bool {
                 && content.code.is_some() == other.code.is_some()
         }
         (Kind::Image(source), Kind::Image(other)) => source == other,
+        _ => false,
+    }
+}
+
+/// Whether what one made is still of use to the other, as when there's only another row.
+pub(super) fn same_rows<M>(old: &Kind<M>, new: &Kind<M>) -> bool {
+    match (old, new) {
+        (Kind::List { axis, rows, .. }, Kind::List { axis: other_axis, rows: other_rows, .. }) => {
+            axis == other_axis && rows == other_rows
+        }
+        (Kind::Grid { .. }, Kind::Grid { .. }) => true,
         _ => false,
     }
 }

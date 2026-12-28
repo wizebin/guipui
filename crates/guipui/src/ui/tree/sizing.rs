@@ -28,6 +28,10 @@ pub(super) fn with_aspect(style: &Style, width: Option<f32>, height: Option<f32>
     }
 }
 
+pub(super) fn tiles_across(across: f32, min: f32, gap: f32) -> usize {
+    if across.is_finite() { (((across + gap) / (min + gap).max(1.0)).floor() as usize).max(1) } else { 1 }
+}
+
 pub(super) fn list_length(count: usize, extent: f32, gap: f32) -> f32 {
     count as f32 * extent + count.saturating_sub(1) as f32 * gap
 }

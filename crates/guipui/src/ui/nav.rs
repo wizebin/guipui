@@ -274,13 +274,13 @@ impl<M: Clone> Ui<M> {
             return Response::consumed();
         }
         if let Some(target) = target {
+            let id = self.layout.nodes[target].id;
             if let Some(region) = self.region_of(target).filter(|region| !self.layout.is_within(current, *region))
                 && let Some(info) = self.layout.nodes[region].track(axis)
             {
                 let end = if direction.forward() { 0.0 } else { info.max_offset() };
                 self.scroll_region(self.track(region, &info), end - info.offset);
             }
-            let id = self.layout.nodes[target].id;
             self.set_focus(Some(id));
         }
         Response::consumed()

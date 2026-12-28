@@ -196,6 +196,17 @@ impl InputContent {
     }
 }
 
+/// How a list lays out what it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rows {
+    /// Each is as tall as the list says.
+    Even,
+    /// Each is as tall as what's in it.
+    Fitted,
+    /// As many beside each other as fit at `min` wide or more.
+    Tiled { min: f32 },
+}
+
 #[derive(Clone)]
 pub enum Kind<M> {
     Line {
@@ -215,6 +226,7 @@ pub enum Kind<M> {
         axis: Axis,
         count: usize,
         extent: f32,
+        rows: Rows,
         build: RowBuilder<M>,
     },
     Grid {
@@ -431,6 +443,7 @@ pub struct Element<M> {
     pub(crate) hint: Option<Arc<str>>,
     pub(crate) selectable: bool,
     pub(crate) bare: bool,
+    pub(crate) sticks: bool,
     pub(crate) culls: bool,
     pub(crate) selection_group: bool,
     pub(crate) transition: Option<f32>,
@@ -484,7 +497,33 @@ pub fn list<M>(
     extent: impl Number,
     build: impl Fn(usize) -> Element<M> + Send + Sync + 'static,
 ) -> Element<M> {
-    Element::from_kind(Kind::List { axis: Axis::Vertical, count, extent: extent.to_f32(), build: Arc::new(build) })
+    list_of(count, extent.to_f32(), Rows::Even, Arc::new(build))
+}
+
+/// A `list` whose rows are each as tall as what's in them, as for messages. `guess` is about how tall one is, for the
+/// scrollbar to go by until it's been seen. What's being read stays where it is as rows come and go around it or change
+/// their size, for which each needs a `key` of its own. Give the list a height, or have it fill what it's in.
+pub fn uneven_list<M>(
+    count: usize,
+    guess: impl Number,
+    build: impl Fn(usize) -> Element<M> + Send + Sync + 'static,
+) -> Element<M> {
+    list_of(count, guess.to_f32(), Rows::Fitted, Arc::new(build))
+}
+
+/// Any number of tiles that are all `extent` tall, as many across as fit at `min` wide or more, of which only those near the
+/// view are made. `tiles` is the same with all of them made.
+pub fn tile_list<M>(
+    count: usize,
+    min: impl Number,
+    extent: impl Number,
+    build: impl Fn(usize) -> Element<M> + Send + Sync + 'static,
+) -> Element<M> {
+    list_of(count, extent.to_f32(), Rows::Tiled { min: min.to_f32() }, Arc::new(build))
+}
+
+fn list_of<M>(count: usize, extent: f32, rows: Rows, build: RowBuilder<M>) -> Element<M> {
+    Element::from_kind(Kind::List { axis: Axis::Vertical, count, extent, rows, build })
 }
 
 /// Cells that scroll both ways, of which only those near the view are made. `.pin(..)` keeps the first few in place.
@@ -600,6 +639,7 @@ impl<M> Element<M> {
             hint: None,
             selectable: false,
             bare: false,
+            sticks: false,
             culls: false,
             selection_group: false,
             transition: None,
@@ -686,7 +726,7 @@ impl<M> Element<M> {
     fn is_bare_of_all_but_paint(&self) -> bool {
         self.style == Style::default()
             && self.provides.is_empty()
-            && !(self.focusable || self.blocks_pointer || self.clips || self.selectable || self.bare)
+            && !(self.focusable || self.blocks_pointer || self.clips || self.selectable || self.bare || self.sticks)
             && !(self.culls || self.selection_group || self.focus_scope || self.autofocus)
             && self.states.is_none()
             && self.handlers.is_none()
@@ -746,6 +786,7 @@ impl<M> Element<M> {
             hint: outer.hint.or(self.hint),
             selectable: outer.selectable || self.selectable,
             bare: outer.bare || self.bare,
+            sticks: outer.sticks || self.sticks,
             culls: outer.culls || self.culls,
             selection_group: outer.selection_group || self.selection_group,
             transition: outer.transition.or(self.transition),
@@ -1381,6 +1422,12 @@ impl<M> Element<M> {
         self
     }
 
+    /// Starts at the end and stays there as more is added, as for a chat or a log, unless it's been scrolled away from it.
+    pub fn sticks_to_end(mut self) -> Self {
+        self.sticks = true;
+        self
+    }
+
     pub fn scrollbars(mut self, shown: bool) -> Self {
         self.bare = !shown;
         self
@@ -1718,10 +1765,11 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             Kind::Stack => Kind::Stack,
             Kind::Tiles { min } => Kind::Tiles { min },
             Kind::Scroll { axis } => Kind::Scroll { axis },
-            Kind::List { axis, count, extent, build } => Kind::List {
+            Kind::List { axis, count, extent, rows, build } => Kind::List {
                 axis,
                 count,
                 extent,
+                rows,
                 build: carrying!(map, RowBuilder<N>, move |index| build(index).mapped(&map)),
             },
             Kind::Grid { rows, columns, pinned_rows, pinned_columns, build } => Kind::Grid {
@@ -1877,6 +1925,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             hint: self.hint,
             selectable: self.selectable,
             bare: self.bare,
+            sticks: self.sticks,
             culls: self.culls,
             selection_group: self.selection_group,
             transition: self.transition,

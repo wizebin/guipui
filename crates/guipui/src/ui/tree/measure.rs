@@ -1,7 +1,7 @@
-use crate::element::{Kind, MASK, TextContent, Truncate};
+use crate::element::{Kind, MASK, Rows, TextContent, Truncate};
 use crate::geometry::{Axis, Point, Size};
 use crate::ui::tree::sizing::{
-    bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, resolve, with_aspect,
+    bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, resolve, tiles_across, with_aspect,
 };
 use crate::ui::tree::{CARET_ROOM, Flowed, MEASURE_MEMORY, Pass, Tree, WrapLine, child_id};
 
@@ -136,6 +136,15 @@ impl<M: Clone> Tree<M> {
                     widest.height = widest.height.max(size.height + margin_total(&style, Axis::Vertical));
                 }
                 widest
+            }
+            Kind::List { axis, count, extent, rows: Rows::Tiled { min }, .. } => {
+                let (axis, across) = (*axis, axis.cross(available));
+                let lines = count.div_ceil(tiles_across(across, *min, gap));
+                axis.size(list_length(lines, *extent, gap), if across.is_finite() { across } else { *min })
+            }
+            Kind::List { axis, .. } if node.uneven.is_some() => {
+                let (axis, length) = (*axis, node.uneven.as_ref().map_or(0.0, |uneven| uneven.total()));
+                axis.size(length, self.row_cross(index, axis.size(f32::INFINITY, axis.cross(available)), pass))
             }
             Kind::List { axis, count, extent, .. } => {
                 let (axis, count, extent) = (*axis, *count, *extent);

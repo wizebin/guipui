@@ -4,33 +4,39 @@ mod measure;
 mod place;
 mod sizing;
 mod snapshot;
+mod uneven;
 
 use crate::platform::Preferences;
 use crate::ui::tree::compare::{
-    border_of, builds_children, fits_rows, holds_children, props_of, same_props, same_shape,
+    border_of, builds_children, fits_rows, holds_children, props_of, same_props, same_rows, same_shape,
 };
 use std::sync::Arc;
 
 use crate::access::Semantics;
 use crate::component::{Action, Provided, Screen};
-use crate::element::{Element, Kind};
+use crate::element::{Element, Kind, Rows};
 use crate::geometry::{Axis, Point, Rect, Size};
 use crate::id::{IdMap, NodeId};
 use crate::profile::{self, Phase, component_name};
 use crate::style::{Align, Justify, Style};
 use crate::text::TextMeasure;
 use crate::ui::layout::{Components, Content, Node, Props};
+use crate::ui::tree::sizing::tiles_across;
+use crate::ui::tree::uneven::Uneven;
 
 const OVERSCAN: usize = 1;
 const MEASURE_MEMORY: usize = 6;
 /// Keeps the ids of links apart from those of the elements in the same text.
 const FIRST_LINK: usize = 1 << 24;
 
+/// How far each region is scrolled. None is for one that hasn't been, or that's at its end and stays there.
+pub(crate) type Offsets<'a> = &'a dyn Fn(NodeId, Axis) -> Option<f32>;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Pass<'a> {
     pub screen: Size,
     pub measure: &'a dyn TextMeasure,
-    pub offsets: &'a dyn Fn(NodeId, Axis) -> f32,
+    pub offsets: Offsets<'a>,
     pub keep: Option<NodeId>,
     pub snap: Option<f32>,
 }
@@ -105,9 +111,17 @@ struct Retained<M> {
     pinned: (bool, bool),
     rows: (usize, usize),
     cells: Vec<(usize, usize)>,
+    uneven: Option<Box<Uneven>>,
     pieces: Vec<Rect>,
     rows_stale: bool,
     seen: u64,
+}
+
+impl<M> Retained<M> {
+    /// The end is however far that turns out to be.
+    fn offset_on(&self, axis: Axis, offsets: Offsets) -> f32 {
+        offsets(self.id, axis).unwrap_or(if self.props.sticks { f32::INFINITY } else { 0.0 })
+    }
 }
 
 pub(crate) struct Tree<M> {
@@ -125,6 +139,7 @@ pub(crate) struct Tree<M> {
     context: Vec<Provided>,
     screen: Option<Provided>,
     preferences: Option<Provided>,
+    moved: Vec<(NodeId, Axis, f32)>,
 }
 
 pub(super) const CARET_ROOM: f32 = 2.0;
@@ -146,6 +161,7 @@ impl<M> Default for Tree<M> {
             context: Vec::new(),
             screen: None,
             preferences: None,
+            moved: Vec::new(),
         }
     }
 }
@@ -173,7 +189,7 @@ struct Floating {
 }
 
 struct Taken<'a, M> {
-    offsets: &'a dyn Fn(NodeId, Axis) -> f32,
+    offsets: Offsets<'a>,
     snap: Option<f32>,
     nodes: Vec<Node<M>>,
     floats: Vec<Floating>,
@@ -430,6 +446,7 @@ impl<M: Clone> Tree<M> {
             pinned: (false, false),
             rows: (0, 0),
             cells: Vec::new(),
+            uneven: None,
             pieces: Vec::new(),
             rows_stale: true,
             seen: self.epoch,
@@ -543,6 +560,12 @@ impl<M: Clone> Tree<M> {
         let node = self.at_mut(index);
         let reshaped = !same_shape(&node.kind, &element.kind) || node.style != element.style || node.border != border;
         let lists = builds_children(&element.kind);
+        let rows_kept = same_rows(&node.kind, &element.kind);
+        if !rows_kept {
+            node.uneven = None;
+            node.rows = (0, 0);
+            node.cells = Vec::new();
+        }
         if reshaped || lists {
             node.kind = element.kind.clone();
         }
@@ -569,7 +592,6 @@ impl<M: Clone> Tree<M> {
         node.rows_stale |= lists;
         let (id, scope) = (node.id, node.scope);
         self.provide(index, &element.provides);
-        let rows_kept = lists && !reshaped;
         let children = if holds_children(&element.kind) {
             let outside = self.context.len();
             self.context.extend(element.provides.iter().cloned());
@@ -709,8 +731,17 @@ impl<M: Clone> Tree<M> {
     pub(crate) fn row_span(&self, id: NodeId, row: usize) -> Option<(Axis, f32, f32)> {
         let node = self.at(*self.index.get(&id)?);
         match &node.kind {
-            Kind::List { axis, count, extent, .. } if row < *count => {
-                Some((*axis, row as f32 * (extent + node.style.gap), *extent))
+            Kind::List { axis, count, extent, rows, .. } if row < *count => {
+                let (start, extent) = match (&node.uneven, rows) {
+                    (Some(uneven), _) => uneven.span(row)?,
+                    (None, Rows::Tiled { min }) => {
+                        let across = axis.cross(node.scroll?.viewport.size());
+                        let line = row / tiles_across(across, *min, node.style.gap);
+                        (line as f32 * (extent + node.style.gap), *extent)
+                    }
+                    (None, _) => (row as f32 * (extent + node.style.gap), *extent),
+                };
+                Some((*axis, start, extent))
             }
             Kind::Grid { rows, pinned_rows, .. } if row < rows.count() => {
                 let pinned = rows.start((*pinned_rows).min(rows.count()));

@@ -3,7 +3,7 @@ use crate::command::{CommandError, CommandInfo, Impact, Pending, Value};
 use crate::component::Action;
 use crate::element::Handlers;
 use crate::event::{Direction, Event, Key, Modifiers, Response, Shortcut};
-use crate::geometry::{Axis, Point, Rect};
+use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::text::TextLayout;
 use crate::text::commands::TextCommand;
@@ -379,7 +379,11 @@ impl<M: Clone> Ui<M> {
                 }
                 let (axis, start, _) = self.tree.row_span(id, *row).ok_or(Refusal::BadValue)?;
                 let info = self.layout.nodes[index].track(axis).ok_or(Refusal::Unsupported)?;
-                self.scroll_region((id, axis), start - info.offset);
+                if self.tree.place_row(id, *row, 0.0) {
+                    self.stale = true;
+                } else {
+                    self.scroll_region((id, axis), start - info.offset);
+                }
                 Ok(Response::consumed())
             }
             AccessAction::OpenMenu => {
@@ -482,14 +486,7 @@ impl<M: Clone> Ui<M> {
         if chain.is_empty() {
             return Err(Refusal::Unsupported);
         }
-        let mut left = amount;
-        for (region, info) in chain {
-            let leftover = self.scroll_region(self.track(region, &info), info.axis.of(left));
-            match info.axis {
-                Axis::Horizontal => left.x = leftover,
-                Axis::Vertical => left.y = leftover,
-            }
-        }
+        self.scroll_along(&chain, amount);
         Ok(Response::consumed())
     }
 

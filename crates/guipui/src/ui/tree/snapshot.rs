@@ -1,14 +1,14 @@
 use crate::element::Kind;
-use crate::geometry::{Axis, Point, Rect, Size};
-use crate::id::{IdMap, NodeId};
+use crate::geometry::{Point, Rect, Size};
+use crate::id::IdMap;
 use crate::paint::Color;
 use crate::ui::layout::{Layout, Node, ScrollInfo};
 use crate::ui::tree::compare::builds_children;
 use crate::ui::tree::sizing::snapped;
-use crate::ui::tree::{Floating, Geometry, Taken, Tree};
+use crate::ui::tree::{Floating, Geometry, Offsets, Taken, Tree};
 
 impl<M: Clone> Tree<M> {
-    pub(crate) fn snapshot(&self, screen: Size, offsets: &dyn Fn(NodeId, Axis) -> f32, snap: Option<f32>) -> Layout<M> {
+    pub(crate) fn snapshot(&self, screen: Size, offsets: Offsets, snap: Option<f32>) -> Layout<M> {
         let bounds = Rect::new(0.0, 0.0, screen.width, screen.height);
         let mut taken = Taken { offsets, snap, nodes: Vec::with_capacity(self.index.len()), floats: Vec::new() };
         if let Some(root) = self.root {
@@ -73,7 +73,7 @@ impl<M: Clone> Tree<M> {
         let track = |geometry: Geometry| {
             let Geometry { axis, viewport, edge, content } = geometry;
             let furthest = (content - axis.main(viewport.size())).max(0.0);
-            let offset = (taken.offsets)(node.id, axis).clamp(0.0, furthest);
+            let offset = node.offset_on(axis, taken.offsets).clamp(0.0, furthest);
             ScrollInfo { axis, viewport: viewport.translate(corner), edge: edge.translate(corner), content, offset }
         };
         let (scroll, across) = (node.scroll.map(track), node.across.map(track));

@@ -13,6 +13,16 @@ impl<M: Clone> Ui<M> {
         self.undrawn = true;
     }
 
+    /// The regions that are at their end and stay there.
+    pub(super) fn stuck_to_end(&self) -> Vec<Track> {
+        let at_end = |node: &Node<M>| {
+            let info = node.scroll.filter(|_| node.sticks)?;
+            let state = self.scrolls.get(&(node.id, info.axis))?;
+            (state.offset + state.owed >= info.max_offset() - 1.0).then_some((node.id, info.axis))
+        };
+        self.layout.nodes.iter().filter_map(at_end).collect()
+    }
+
     pub(super) fn thumb_at(&self, position: Point) -> Option<(Track, f32)> {
         let style = self.scrollbars?;
         let top = self.hit(position, |_| true)?;
@@ -115,7 +125,19 @@ impl<M: Clone> Ui<M> {
         let Some(info) = self.layout.get(id).and_then(|node| node.track(axis)) else { return amount };
         let state = self.scrolls.entry(track).or_default();
         let was = f64::from(state.offset) + f64::from(state.owed);
-        let target = (was + f64::from(amount)).clamp(0.0, f64::from(info.max_offset()));
+        let wanted = was + f64::from(amount);
+        let target = wanted.clamp(0.0, f64::from(info.max_offset()));
+        // To exactly one end is a wish to be there, whatever is on the way.
+        let ends = target == wanted && (target == 0.0 || target == f64::from(info.max_offset()));
+        let uneven = self.tree.scroll_uneven(id, amount, ends);
+        if target != wanted && uneven {
+            state.stirred = self.now;
+            self.stale = true;
+            self.reading_on = false;
+            self.refresh();
+            let left = self.tree.left_over(id);
+            return if left.abs() < 1e-3 { 0.0 } else { left };
+        }
         let moved = (target - was) as f32;
         if moved != 0.0 {
             state.offset = target as f32;
@@ -157,15 +179,7 @@ impl<M: Clone> Ui<M> {
             return Response { messages, consumed: true };
         }
         let chain = self.scroll_chain(index);
-        let mut remaining = delta;
-        for (region, info) in &chain {
-            let axis = info.axis;
-            let leftover = self.scroll_region(self.track(*region, info), axis.of(remaining));
-            match axis {
-                Axis::Horizontal => remaining.x = leftover,
-                Axis::Vertical => remaining.y = leftover,
-            }
-        }
+        self.scroll_along(&chain, delta);
         let blocked = self.hit(position, Node::claims_pointer).is_some();
         Response { messages: Vec::new(), consumed: !chain.is_empty() || blocked }
     }
@@ -220,10 +234,16 @@ impl<M: Clone> Ui<M> {
             let nodes = self.layout.nodes.iter().enumerate();
             chain = nodes.flat_map(|(index, node)| node.tracks().map(move |info| (index, info))).collect();
         }
+        self.scroll_along(&chain, amount);
+    }
+
+    /// What the first can't take goes to the next.
+    pub(super) fn scroll_along(&mut self, chain: &[(usize, ScrollInfo)], amount: Point) {
+        let tracks: Vec<Track> = chain.iter().map(|(region, info)| self.track(*region, info)).collect();
         let mut left = amount;
-        for (region, info) in chain {
-            let leftover = self.scroll_region(self.track(region, &info), info.axis.of(left));
-            match info.axis {
+        for track in tracks {
+            let leftover = self.scroll_region(track, track.1.of(left));
+            match track.1 {
                 Axis::Horizontal => left.x = leftover,
                 Axis::Vertical => left.y = leftover,
             }
@@ -234,15 +254,38 @@ impl<M: Clone> Ui<M> {
     /// moves no further than it has to. False if there's no such row.
     pub fn scroll_to_row(&mut self, key: &str, row: usize) -> bool {
         self.refresh();
-        let Some(node) = self.layout.find(key) else { return false };
-        let Some((axis, start, extent)) = self.tree.row_span(node.id, row) else { return false };
-        let Some(info) = node.track(axis) else { return false };
-        let track = (node.id, axis);
-        let length = axis.main(info.viewport.size());
-        let (before, after) = (start - info.offset, start + extent - info.offset - length);
-        let shift = if before < 0.0 { before } else { after.max(0.0).min(before) };
-        self.scrolls.entry(track).or_default().velocity = 0.0;
-        self.scroll_region(track, shift);
+        // How tall the rows on the way are may only be known once they're there.
+        for _ in 0..16 {
+            self.refresh();
+            let Some(node) = self.layout.find(key) else { return false };
+            let Some((axis, start, extent)) = self.tree.row_span(node.id, row) else { return false };
+            let Some(info) = node.track(axis) else { return false };
+            let node_id = node.id;
+            let track = (node_id, axis);
+            let length = axis.main(info.viewport.size());
+            let (before, after) = (start - info.offset, start + extent - info.offset - length);
+            let shift = if before < 0.0 { before } else { after.max(0.0).min(before) };
+            self.scrolls.entry(track).or_default().velocity = 0.0;
+            if shift.abs() < 0.01 {
+                break;
+            }
+            if self.tree.place_row(node_id, row, if before < 0.0 { 0.0 } else { (length - extent).max(0.0) }) {
+                self.stale = true;
+            } else if self.scroll_region(track, shift) == shift {
+                break;
+            }
+        }
+        true
+    }
+
+    /// Scrolls the region with this key to so far from its start. False if nothing with the key scrolls.
+    pub fn scroll_to(&mut self, key: &str, offset: f32) -> bool {
+        self.refresh();
+        let Some((id, info)) = self.layout.find(key).and_then(|node| Some((node.id, node.scroll?))) else {
+            return false;
+        };
+        self.scrolls.entry((id, info.axis)).or_default().velocity = 0.0;
+        self.scroll_region((id, info.axis), offset - info.offset);
         true
     }
 

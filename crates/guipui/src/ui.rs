@@ -494,18 +494,28 @@ impl<M: Clone> Ui<M> {
                 break;
             }
         }
-        let scrolls = &self.scrolls;
-        let offset_of = |id: NodeId, axis: Axis| scrolls.get(&(id, axis)).map_or(0.0, |state| state.offset);
+        let stuck = self.stuck_to_end();
+        let offset_of = |scrolls: &HashMap<Track, ScrollState>, id: NodeId, axis: Axis| {
+            scrolls.get(&(id, axis)).filter(|_| !stuck.contains(&(id, axis))).map(|state| state.offset)
+        };
         if self.tree.needs_layout(self.size) {
             let _timing = profile::time(Phase::Layout, "layout");
             let keep = self.focus;
+            let scrolls = &self.scrolls;
             self.tree.layout(Pass {
                 screen: self.size,
                 measure: &*self.measure,
-                offsets: &offset_of,
+                offsets: &|id, axis| offset_of(scrolls, id, axis),
                 keep,
                 snap: self.pixel_snap,
             });
+            for (id, axis, offset) in self.tree.take_moved() {
+                let state = self
+                    .scrolls
+                    .entry((id, axis))
+                    .or_insert(ScrollState { stirred: self.now, ..ScrollState::default() });
+                (state.offset, state.owed) = (offset, 0.0);
+            }
             changed = true;
         }
         if !changed {
@@ -514,7 +524,8 @@ impl<M: Clone> Ui<M> {
         }
         self.undrawn = true;
         let timing = profile::time(Phase::Layout, "places");
-        self.layout = self.tree.snapshot(self.size, &offset_of, self.pixel_snap);
+        let scrolls = &self.scrolls;
+        self.layout = self.tree.snapshot(self.size, &|id, axis| offset_of(scrolls, id, axis), self.pixel_snap);
         drop(timing);
         if self.text_menu.as_ref().is_some_and(|menu| self.layout.get(menu.target()).is_none()) {
             self.text_menu = None;

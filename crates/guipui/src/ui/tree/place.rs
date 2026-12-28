@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::element::Kind;
+use crate::element::{Kind, Rows};
 use crate::geometry::{Axis, Insets, Point, Rect, Size};
 use crate::style::{Align, Anchor, Length, Style};
 use crate::text::rich::HOLE;
@@ -9,12 +9,12 @@ use crate::ui::layout::Content;
 use crate::ui::tree::compare::holds_children;
 use crate::ui::tree::sizing::{
     align_on, bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, margins_on, resolve,
-    with_aspect,
+    tiles_across, with_aspect,
 };
 use crate::ui::tree::{Area, Flowed, Geometry, OVERSCAN, Pass, Tree, child_id};
 
 impl<M: Clone> Tree<M> {
-    fn place_at(&mut self, child: usize, rect: Rect, pass: Pass) {
+    pub(super) fn place_at(&mut self, child: usize, rect: Rect, pass: Pass) {
         let node = self.at_mut(child);
         node.offset = Point::new(rect.x, rect.y);
         node.pinned = (false, false);
@@ -74,6 +74,7 @@ impl<M: Clone> Tree<M> {
                     }
                 }
             }
+            Kind::List { rows: Rows::Fitted, .. } => self.place_uneven(index, area, pass),
             Kind::List { .. } => self.place_list(index, area, pass),
             Kind::Grid { .. } => self.place_grid(index, area, pass),
             Kind::Text(_) if !node.children.is_empty() => self.place_in_words(index, area, pass),
@@ -379,20 +380,27 @@ impl<M: Clone> Tree<M> {
 
     fn place_list(&mut self, index: usize, area: Area, pass: Pass) {
         let node = self.at(index);
-        let Kind::List { axis, count, extent, build } = &node.kind else { return };
-        let (axis, count, extent, build) = (*axis, *count, *extent, build.clone());
+        let Kind::List { axis, count, extent, rows, build } = &node.kind else { return };
+        let (axis, count, extent, layout, build) = (*axis, *count, *extent, *rows, build.clone());
         let (id, gap, border) = (node.id, node.style.gap, node.border);
         let inner = area.inner;
         let viewport_main = axis.main(inner.size());
         let pitch = extent + gap;
-        let content_main = list_length(count, extent, gap).max(viewport_main);
-        let offset = (pass.offsets)(id, axis).clamp(0.0, content_main - viewport_main);
+        let viewport_cross = axis.cross(inner.size());
+        let across = match layout {
+            Rows::Tiled { min } => tiles_across(viewport_cross, min, gap),
+            _ => 1,
+        };
+        let wide = (viewport_cross - (across - 1) as f32 * gap) / across as f32;
+        let content_main = list_length(count.div_ceil(across), extent, gap).max(viewport_main);
+        let offset = node.offset_on(axis, pass.offsets).clamp(0.0, content_main - viewport_main);
         let edge = area.outer.inset(Insets::all(border));
         let (first, last) = if extent <= 0.0 || pitch <= 0.0 || count == 0 {
             (0, 0)
         } else {
             let first = ((offset / pitch).floor() as usize).saturating_sub(OVERSCAN);
-            (first, (((offset + viewport_main) / pitch).ceil() as usize + OVERSCAN).min(count))
+            let last = ((offset + viewport_main) / pitch).ceil() as usize + OVERSCAN;
+            ((first * across).min(count), (last * across).min(count))
         };
         let held = self.child_holding(index, pass.keep);
         let node = self.at_mut(index);
@@ -435,8 +443,9 @@ impl<M: Clone> Tree<M> {
         node.cells = apart.map(|row_index| (row_index, 0)).into_iter().collect();
         self.flush_orphans();
         for (row_index, child) in wanted.into_iter().zip(rows) {
-            let start = axis.start(&inner) + row_index as f32 * pitch;
-            let rect = axis.rect(start, axis.other().start(&inner), extent, axis.cross(inner.size()));
+            let start = axis.start(&inner) + (row_index / across) as f32 * pitch;
+            let beside = axis.other().start(&inner) + (row_index % across) as f32 * (wide + gap);
+            let rect = axis.rect(start, beside, extent, wide);
             self.place_at(child, rect, pass);
         }
         self.boundary = outer;
@@ -460,7 +469,8 @@ impl<M: Clone> Tree<M> {
         let track = |axis: Axis, tracks: &Tracks, pinned: f32| {
             let viewport = axis.main(body.size());
             let content = (tracks.total() - pinned).max(viewport);
-            let offset = (pass.offsets)(id, axis).clamp(0.0, content - viewport);
+            let sticks = if node.props.sticks && axis == Axis::Vertical { f32::INFINITY } else { 0.0 };
+            let offset = (pass.offsets)(id, axis).unwrap_or(sticks).clamp(0.0, content - viewport);
             let first = tracks.at(pinned + offset).saturating_sub(OVERSCAN);
             let last = (tracks.at(pinned + offset + viewport) + 1 + OVERSCAN).min(tracks.count());
             (Geometry { axis, viewport: body, edge: inner, content }, first, last)

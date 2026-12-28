@@ -85,6 +85,7 @@ pub struct Props<M> {
     pub hint: Option<Arc<str>>,
     pub selectable: bool,
     pub bare: bool,
+    pub sticks: bool,
     pub culls: bool,
     pub selection_group: bool,
     pub transition: Option<f32>,
