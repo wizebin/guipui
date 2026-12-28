@@ -361,3 +361,16 @@ impl<M> Response<M> {
         self.consumed |= other.consumed;
     }
 }
+
+/// What a key does when nothing takes it as a key: the arrows steer the focus, Enter presses and Escape goes back.
+pub fn steer(key: Key) -> Option<Event> {
+    match key {
+        Key::Up => Some(Event::Nav(Direction::Up)),
+        Key::Down => Some(Event::Nav(Direction::Down)),
+        Key::Left => Some(Event::Nav(Direction::Left)),
+        Key::Right => Some(Event::Nav(Direction::Right)),
+        Key::Enter => Some(Event::Activate),
+        Key::Escape => Some(Event::Back),
+        _ => None,
+    }
+}

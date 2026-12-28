@@ -85,6 +85,7 @@ pub fn form_row<M>(theme: &Theme, name: &str, field: Element<M>, problem: Option
 pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
     let theme = *theme;
     input(value)
+        .placeholder_color(theme.muted)
         .font_size(theme.text_size)
         .height(theme.control)
         .pad_xy(10, 0)

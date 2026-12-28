@@ -7,7 +7,7 @@ pub mod clipboard;
 #[cfg_attr(windows, path = "windows.rs")]
 mod kinds;
 
-use guipui::event::{Direction, Event, Key};
+use guipui::event::Direction;
 
 pub const REPEAT_DELAY: f32 = 0.35;
 pub const REPEAT_EVERY: f32 = 0.09;
@@ -29,18 +29,6 @@ pub fn default_families() -> Vec<String> {
         "Arial",
     ];
     families.map(str::to_owned).to_vec()
-}
-
-pub fn steer(key: Key) -> Option<Event> {
-    match key {
-        Key::Up => Some(Event::Nav(Direction::Up)),
-        Key::Down => Some(Event::Nav(Direction::Down)),
-        Key::Left => Some(Event::Nav(Direction::Left)),
-        Key::Right => Some(Event::Nav(Direction::Right)),
-        Key::Enter => Some(Event::Activate),
-        Key::Escape => Some(Event::Back),
-        _ => None,
-    }
 }
 
 pub fn leaning(across: f32, up: f32) -> Option<Direction> {

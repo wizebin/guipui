@@ -522,9 +522,9 @@ These methods of `App` hear of the rest:
 | --- | --- |
 | `opened` | Once, with the interface in place. |
 | `idle` | After anything has happened, and not otherwise. Return true if there's something new to show. |
-| `tick` | How often `idle` should run at least, for a clock, or for what's done once nobody has touched the application for a while. |
+| `tick` | How often `idle` should run at least. It's asked again whenever anything happens, so it can be often only while something moves. Also for a clock, or for what's done once nobody has touched the application for a while. |
 | `dropped` | A file dropped where no element takes it. |
-| `close_requested` | The user is closing the window. Return false to keep it open. |
+| `close_requested` | The user is closing the window or quitting, and which. Return false to keep it open. |
 | `closing` | Once, as it closes. |
 | `raw` | Every key and button, before the interface has it, for a game or for controlling another computer. Return true to keep one from the interface. |
 | `show` | Whenever there may be something new to show. It sets the root to `view()`, unless you do more or less in one of your own. |
@@ -557,7 +557,7 @@ These methods of `App` hear of the rest:
 While it's open, change it from any thread with a `Request` through the `Handle`:
 
 ```rust
-fn close_requested(&mut self, _ui: &mut Ui<Msg>) -> bool {
+fn close_requested(&mut self, _why: Closing, _ui: &mut Ui<Msg>) -> bool {
     self.handle.request(Request::Visible(false));
     false
 }
@@ -773,16 +773,24 @@ Windows, or the panel on Linux. Its menu names commands, as the menu bar's do:
 
 ```rust
 let menu = Menu::new("Drawing").command("show_window").separator().command("quit");
-let tray = Tray::new("Drawing", canvas_picture.into()).template().menu(menu);
+let tray = Tray::new("Drawing", canvas.picture().into()).template().menu(menu);
 run_app(Window { tray: Some(tray), ..Window::default() }, |handle, _| App::new(handle))
 ```
 
 - `Request::Tray` changes it later, such as `.words(Some("0:07".to_owned()))` for words beside the icon, or takes it away
   with `None`.
-- Pressing the icon opens the menu. To do something else, such as show a panel under it, use `App::tray`: it's told where
-  the icon is, and the menu moves to the other mouse button.
-- To live in the tray, set `visible` and `in_dock` to false, and have `close_requested` send `Request::Visible(false)` and
-  return false.
+- Pressing the icon opens the menu, whose commands run even while a dialog is open in the window. To do something else, such
+  as show a panel under it, add `.hears_presses()` and use `App::tray`: it's told where the icon is, and the menu moves to
+  the other mouse button.
+- To live in the tray, set `visible` and `in_dock` to false, and hide the window when it's closed. Command and Q still quits:
+
+```rust
+fn close_requested(&mut self, why: Closing, _ui: &mut Ui<Msg>) -> bool {
+    self.handle.request(Request::Visible(false));
+    why == Closing::Quit
+}
+```
+
 - On Linux there's no saying where the icon is, some desktops show no tray without an extension, and the desktop decides
   which button opens the menu. Under Wayland a window can't be hidden, or brought to the front by the application.
 

@@ -469,7 +469,8 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
             }
             match &node.content {
                 Content::Text(content) => {
-                    let corner = Point::new(node.rect.x, node.rect.y);
+                    let inner = node.content_rect();
+                    let corner = Point::new(inner.x, inner.y);
                     for (rect, fill) in (interaction.under)(index) {
                         commands.push(DrawCommand::Rect {
                             rect: rect.translate(corner),
@@ -487,13 +488,13 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
                         });
                     }
                     if let Some(shadow) = paint.shadow {
-                        let rect = node.rect.translate(shadow.offset);
+                        let rect = inner.translate(shadow.offset);
                         let content =
                             TextContent { spans: content.spans.as_ref().map(Spans::in_shadow), ..content.clone() };
                         commands.push(DrawCommand::Text { rect, content, color: shadow.color });
                     }
                     commands.push(DrawCommand::Text {
-                        rect: node.rect,
+                        rect: inner,
                         content: content.clone(),
                         color: paint.color.unwrap_or(node.ink),
                     });
@@ -526,7 +527,8 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
                     for selected in editing.map(|editing| editing.selection.as_slice()).unwrap_or_default() {
                         commands.push(plain(selected.translate(origin), selection_fill(&paint, node.ink)));
                     }
-                    let ink = if content.is_empty() && composed.is_none() { faint(PLACEHOLDER_ALPHA) } else { color };
+                    let hint = content.placeholder_color.unwrap_or_else(|| faint(PLACEHOLDER_ALPHA));
+                    let ink = if content.is_empty() && composed.is_none() { hint } else { color };
                     let wide = (interaction.wide)(index);
                     let shown = composed.map_or_else(|| content.shown(), |(shown, _)| shown.clone());
                     commands.push(DrawCommand::Text {

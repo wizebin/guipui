@@ -33,10 +33,10 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
-    pub fn show<M: Clone>(look: Tray, hears: bool, ui: &mut Ui<M>) -> Result<Shown, String> {
-        let mut items = Items::default();
-        let mut builder =
-            TrayIconBuilder::new().with_id(look.name.clone()).with_tooltip(look.hint()).with_menu_on_left_click(!hears);
+    pub fn show<M: Clone>(look: Tray, ui: &mut Ui<M>) -> Result<Shown, String> {
+        let mut items = Items::apart();
+        let builder = TrayIconBuilder::new().with_id(look.name.clone()).with_tooltip(look.hint());
+        let mut builder = builder.with_menu_on_left_click(!look.hears_presses);
         if let Some(menu) = &look.menu {
             let menu = items.fill(menu);
             items.update(ui);
@@ -55,14 +55,21 @@ impl Shown {
             self.draw();
         }
         if before.menu != self.look.menu {
-            self.items = Items::default();
+            self.items = Items::apart();
             let menu = self.look.menu.as_ref().map(|menu| Box::new(self.items.fill(menu)) as Box<dyn ContextMenu>);
             self.items.update(ui);
             self.system.set_menu(menu);
         }
+        if before.hears_presses != self.look.hears_presses {
+            self.system.set_show_menu_on_left_click(!self.look.hears_presses);
+        }
         if (&before.name, &before.words) != (&self.look.name, &self.look.words) {
             self.write();
         }
+    }
+
+    pub fn hears(&self) -> bool {
+        self.look.hears_presses || self.look.menu.is_none()
     }
 
     fn draw(&self) {

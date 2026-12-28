@@ -62,9 +62,26 @@ mod system {
         if !folder.exists() {
             private_folder(folder).ok()?;
         }
-        let path = folder.join(Path::new(file.name()).file_name()?);
-        fs::File::create_new(&path).and_then(|mut made| made.write_all(&file.read()?)).ok()?;
-        Some(path)
+        let name = Path::new(file.name());
+        let ending = name.extension().map(|ending| format!(".{}", ending.to_string_lossy())).unwrap_or_default();
+        let stem = name.file_stem()?.to_string_lossy();
+        // Several can have the same name.
+        let numbered = (2..).map(|number| folder.join(format!("{stem} {number}{ending}")));
+        for path in std::iter::once(folder.join(name.file_name()?)).chain(numbered) {
+            match fs::File::create_new(&path) {
+                Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {}
+                made => {
+                    return match made.and_then(|mut made| made.write_all(&file.read()?)) {
+                        Ok(()) => Some(path),
+                        Err(why) => {
+                            log::error!("{:?} can't be dragged out: {why}", file.name());
+                            None
+                        }
+                    };
+                }
+            }
+        }
+        None
     }
 
     fn sheet() -> Vec<u8> {
@@ -98,6 +115,25 @@ mod system {
         }
         if let Err(problem) = carry(window, paths, sheet()) {
             log::error!("files can't be dragged from this window: {problem}");
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use std::fs;
+
+        use guipui::file::File;
+
+        use super::placed;
+
+        #[test]
+        fn files_with_one_name_between_them_are_all_carried() {
+            let folder = std::env::temp_dir().join(format!("guipui-carried-{}", std::process::id()));
+            let files = [File::held("home.svg", *b"one"), File::held("home.svg", *b"two"), File::held("bare", *b"3")];
+            let paths = files.iter().map(|file| placed(&folder, file).expect("it's written")).collect::<Vec<_>>();
+            let found = paths.iter().map(|path| fs::read(path).expect("it's there")).collect::<Vec<_>>();
+            fs::remove_dir_all(&folder).ok();
+            assert_eq!(found, [b"one".to_vec(), b"two".to_vec(), b"3".to_vec()]);
+            assert!(paths[1].ends_with("home 2.svg"));
         }
     }
 }

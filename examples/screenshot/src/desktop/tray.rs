@@ -31,5 +31,5 @@ fn drawn(recording: bool) -> Pixmap {
 }
 
 pub fn tray(words: Option<String>) -> Tray {
-    Tray::new(NAME, drawn(words.is_some()).into()).template().words(words)
+    Tray::new(NAME, drawn(words.is_some()).into()).template().words(words).hears_presses()
 }

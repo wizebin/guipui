@@ -5,7 +5,7 @@ use guipui::file::File;
 use guipui::ui::Ui;
 use guipui_window::app::{Handle, run_app};
 use guipui_window::dialog::Dialog;
-use guipui_window::{NATIVE_MENUS, Request, RunError, Window};
+use guipui_window::{Closing, NATIVE_MENUS, Request, RunError, Window};
 
 use svg_editor::app::documents::{Chosen, Errand, Saving};
 use svg_editor::app::{App, Msg};
@@ -98,7 +98,7 @@ impl guipui_window::app::App for Desk {
         self.tell(Msg::Dropped(file));
     }
 
-    fn close_requested(&mut self, _ui: &mut Ui<Msg>) -> bool {
+    fn close_requested(&mut self, _why: Closing, _ui: &mut Ui<Msg>) -> bool {
         self.changed = true;
         self.app.may_close()
     }

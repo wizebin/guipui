@@ -44,7 +44,7 @@ impl<M: Clone> Ui<M> {
             None if self.is_together() => return self.ends_together(),
             None => {
                 let index = self.layout.index.get(&self.marked.as_ref()?.id()).copied()?;
-                let rect = self.layout.nodes[index].rect;
+                let rect = self.layout.nodes[index].content_rect();
                 (index, self.marking(index), Point::new(rect.x, rect.y))
             }
         };

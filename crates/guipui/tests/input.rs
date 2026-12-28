@@ -148,7 +148,7 @@ fn enter_submits_and_other_keys_are_left_for_others() {
     let mut ui = ui("embo");
     assert_eq!(ui.press(Key::Enter).messages, [Msg::Sent("embo".to_owned())]);
     assert!(!ui.press(Key::Escape).consumed);
-    assert!(!ui.press(Key::Up).consumed);
+    assert!(!ui.handle(Event::Key(Key::Up)).consumed);
     assert!(ui.press(Key::Left).consumed);
 }
 

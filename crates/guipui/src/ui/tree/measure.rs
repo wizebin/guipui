@@ -1,9 +1,33 @@
-use crate::element::{Kind, MASK, TextContent};
+use crate::element::{Kind, MASK, TextContent, Truncate};
 use crate::geometry::{Axis, Point, Size};
-use crate::ui::tree::sizing::{bounds_on, clamp_on, content_inset, list_length, margin_total, resolve, with_aspect};
+use crate::ui::tree::sizing::{
+    bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, resolve, with_aspect,
+};
 use crate::ui::tree::{CARET_ROOM, Flowed, MEASURE_MEMORY, Pass, Tree, WrapLine, child_id};
 
 const MASKED_WIDTH: usize = 12;
+
+/// A word longer than this many letters' heights is broken rather than kept whole.
+const LONGEST_WORD: f32 = 16.0;
+
+/// The room that text needs for no word to be broken, as CSS's `min-content`.
+fn least_width(content: &TextContent, pass: Pass) -> f32 {
+    if content.truncate != Truncate::None {
+        return 0.0;
+    }
+    let mut longest: f32 = 0.0;
+    for line in pass.measure.lines(content, f32::INFINITY).iter() {
+        let mut word = 0.0;
+        for letter in &line.letters {
+            let first = content.text[letter.part.clone()].chars().next().unwrap_or(' ');
+            // Chinese and Japanese can break between any two.
+            let apart = first.is_whitespace() || first >= '\u{2E80}';
+            word = if apart { 0.0 } else { word + letter.width };
+            longest = longest.max(word);
+        }
+    }
+    longest.ceil().min(content.size * LONGEST_WORD)
+}
 
 impl<M: Clone> Tree<M> {
     pub(crate) fn layout(&mut self, pass: Pass) {
@@ -120,7 +144,10 @@ impl<M: Clone> Tree<M> {
                 axis.size(list_length(count, extent, gap), cross)
             }
             Kind::Grid { rows, columns, .. } => Size::new(columns.total(), rows.total()),
-            Kind::Text(content) if node.children.is_empty() => pass.measure.measure(content, available.width),
+            Kind::Text(content) if node.children.is_empty() => {
+                let width = if available.width > 0.0 { available.width } else { least_width(content, pass) };
+                pass.measure.measure(content, width)
+            }
             Kind::Text(_) => {
                 let content = self.with_rooms(index, available.width, pass);
                 pass.measure.measure(&content, available.width)
@@ -223,6 +250,22 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    /// How far it reaches across a line that has given it `main` along that, whatever it asked for.
+    pub(super) fn across(&mut self, index: usize, axis: Axis, main: f32, room: f32, pass: Pass) -> f32 {
+        let node = self.at(index);
+        let (style, cross_axis) = (node.style, axis.other());
+        let asked = resolve(length_on(&style, axis), main, axis.main(pass.screen));
+        let settled = resolve(length_on(&style, cross_axis), room, cross_axis.main(pass.screen)).is_some();
+        if settled || style.aspect.is_some() || asked.is_none_or(|asked| (asked - main).abs() < 0.01) {
+            return axis.cross(self.measure(index, axis.size(main, room), pass));
+        }
+        let inset = content_inset(&style, node.border);
+        let inset = Size::new(inset.horizontal(), inset.vertical());
+        let inner = axis.size((main - axis.main(inset)).max(0.0), (room - axis.cross(inset)).max(0.0));
+        let cross = axis.cross(self.content_size(index, inner, pass)) + axis.cross(inset);
+        clamp_on(&style, cross_axis, cross, room, pass.screen)
+    }
+
     pub(super) fn line_content(&mut self, index: usize, axis: Axis, available: Size, gap: f32, pass: Pass) -> Size {
         let mut main = 0.0;
         let mut cross: f32 = 0.0;
@@ -233,8 +276,8 @@ impl<M: Clone> Tree<M> {
             let size = self.measure(*child, available, pass);
             main += axis.main(size) + margin_total(style, axis);
             let across = match given.as_ref().map(|given| given[place]) {
-                Some(given) if given < axis.main(size) - 0.01 => {
-                    axis.cross(self.measure(*child, axis.size(given, axis.cross(available)), pass))
+                Some(given) if (given - axis.main(size)).abs() > 0.01 => {
+                    self.across(*child, axis, given, axis.cross(available), pass)
                 }
                 _ => axis.cross(size),
             };
@@ -266,7 +309,30 @@ impl<M: Clone> Tree<M> {
                 _ => lines.push(WrapLine { main, cross, items: vec![(child, size)] }),
             }
         }
+        if space.is_finite() {
+            lines.iter_mut().for_each(|line| self.grow(line, axis, space, axis.cross(available), pass));
+        }
         lines
+    }
+
+    /// Shares what's left of a line among those that `expand`.
+    fn grow(&mut self, line: &mut WrapLine, axis: Axis, space: f32, room: f32, pass: Pass) {
+        let weights: f32 = line.items.iter().map(|(child, _)| self.at(*child).style.expand).sum();
+        let left = space - line.main;
+        if weights <= 0.0 || left <= 0.01 {
+            return;
+        }
+        line.cross = 0.0;
+        for (child, size) in &mut line.items {
+            let style = self.at(*child).style;
+            if style.expand > 0.0 {
+                let grown = axis.main(*size) + left * style.expand / weights;
+                let main = clamp_on(&style, axis, grown, space, pass.screen);
+                line.main += main - axis.main(*size);
+                *size = axis.size(main, self.across(*child, axis, main, room, pass));
+            }
+            line.cross = line.cross.max(axis.cross(*size) + margin_total(&style, axis.other()));
+        }
     }
 
     pub(super) fn tile_rows(

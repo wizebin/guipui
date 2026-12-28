@@ -117,7 +117,7 @@ impl<M: Clone> Ui<M> {
             let index = self.layout.index.get(&end.id?).copied()?;
             let view = self.text_view(index)?;
             let (number, along) = view.place(settle(&view.shown.text, end.byte));
-            let (line, corner) = (&view.lines[number], self.layout.nodes[index].rect);
+            let (line, corner) = (&view.lines[number], self.layout.nodes[index].content_rect());
             Some((index, Rect::new(corner.x + along, corner.y + line.top, 0.0, line.height)))
         };
         Some(together.ends().map(seen))
@@ -198,7 +198,7 @@ impl<M: Clone> Ui<M> {
             .min_by(|(first, _), (second, _)| first.0.total_cmp(&second.0).then(first.1.total_cmp(&second.1)));
         let (_, index) = nearest?;
         let view = self.text_view(index)?;
-        let rect = nodes[index].rect;
+        let rect = nodes[index].content_rect();
         let under = match position.y {
             above if above < rect.y => 0,
             below if below > rect.bottom() => view.shown.text.len(),

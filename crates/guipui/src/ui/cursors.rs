@@ -405,7 +405,7 @@ impl<M: Clone> Ui<M> {
     fn show_mark(&mut self) {
         let Some((id, caret)) = self.marked.as_ref().map(|marked| (marked.id(), marked.caret())) else { return };
         self.reveal(id, |ui, index| {
-            let rect = ui.layout.nodes[index].rect;
+            let rect = ui.layout.nodes[index].content_rect();
             let Some(view) = ui.text_view(index) else { return rect };
             let (number, along) = view.place(caret);
             let line = &view.lines[number];

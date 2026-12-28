@@ -30,6 +30,7 @@ mod visit;
 pub mod web;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use accesskit_winit::Event as AccessEvent;
@@ -173,7 +174,13 @@ pub struct Icon {
 
 impl From<Pixmap> for Icon {
     fn from(picture: Pixmap) -> Icon {
-        Icon { rgba: picture.data, width: picture.width, height: picture.height }
+        Icon { rgba: picture.to_straight().data, width: picture.width, height: picture.height }
+    }
+}
+
+impl From<Arc<Pixmap>> for Icon {
+    fn from(picture: Arc<Pixmap>) -> Icon {
+        Pixmap::clone(&picture).into()
     }
 }
 
@@ -296,6 +303,7 @@ pub enum Request {
     Menus(Vec<Menu>),
     #[cfg(feature = "tray")]
     Tray(Option<Tray>),
+    /// Tells `App::tray` that the icon was pressed, and where it is, as if the user had. It doesn't open the menu.
     #[cfg(feature = "tray")]
     PressTray,
     Close,
@@ -327,8 +335,9 @@ pub struct ViewportFrame<'a> {
 pub struct Hooks<M: Clone> {
     pub each_frame: Option<EachFrame<M>>,
     pub idle: Option<Between<M>>,
-    /// Runs `idle` at least this often. Without it, `idle` waits for something to happen or for a `Waker`.
-    pub tick: Option<Duration>,
+    /// Runs `idle` at least this often. Asked again each time anything
+    /// happens. Without it, `idle` waits for something to happen or for a `Waker`.
+    pub tick: Option<Tick>,
     pub incoming: Option<Incoming<M>>,
     /// Asked when the user closes the window. Returns false to keep it open.
     pub close_requested: Option<CloseRequested<M>>,
@@ -369,7 +378,18 @@ impl<M: Clone> Default for Hooks<M> {
 
 pub type OnLink<M> = Box<dyn FnMut(&mut Ui<M>, &Link)>;
 
-pub type CloseRequested<M> = Box<dyn FnMut(&mut Ui<M>) -> bool>;
+pub type Tick = Box<dyn FnMut() -> Option<Duration>>;
+
+/// What the user is doing that would close the application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// The window's close button, or the keys that do the same.
+    Window,
+    /// Quit in a Mac's application menu, or Command and Q.
+    Quit,
+}
+
+pub type CloseRequested<M> = Box<dyn FnMut(&mut Ui<M>, Closing) -> bool>;
 
 pub type OnWindows<M> = Box<dyn FnMut(&mut Windows<M>)>;
 

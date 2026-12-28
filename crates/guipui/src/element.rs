@@ -108,6 +108,7 @@ impl Default for Code {
 pub struct InputContent {
     pub text: TextContent,
     pub placeholder: Option<Arc<str>>,
+    pub placeholder_color: Option<Color>,
     pub masked: bool,
     pub multiline: bool,
     pub group: Option<Arc<str>>,
@@ -502,8 +503,16 @@ pub fn rich<M>(text: impl Into<RichText>) -> Element<M> {
 /// the next `value`.
 pub fn input<M>(value: impl Into<String>) -> Element<M> {
     let text = TextContent::new(value.into());
-    let content =
-        InputContent { text, placeholder: None, masked: false, multiline: false, group: None, code: None, rich: false };
+    let content = InputContent {
+        text,
+        placeholder: None,
+        placeholder_color: None,
+        masked: false,
+        multiline: false,
+        group: None,
+        code: None,
+        rich: false,
+    };
     let mut element = Element::from_kind(Kind::Input(content));
     element.focusable = true;
     element.clips = true;
@@ -856,8 +865,15 @@ impl<M> Element<M> {
         self
     }
 
-    pub fn center(self) -> Self {
+    /// Puts this in the middle of its parent, both ways, as far as the parent leaves room. `center_content` is for what's
+    /// inside this.
+    pub fn center_self(self) -> Self {
         self.align_x(Align::Center).align_y(Align::Center)
+    }
+
+    /// Puts what's inside this in its middle, both ways. `center_self` is for this one in its parent.
+    pub fn center_content(self) -> Self {
+        self.align(Align::Center).justify(Justify::Center)
     }
 
     pub fn absolute(mut self) -> Self {
@@ -1141,6 +1157,14 @@ impl<M> Element<M> {
 
     pub fn on_submit<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().submit = Some(action.into_action());
+        self
+    }
+
+    /// A field's own colour made fainter, unless this says otherwise.
+    pub fn placeholder_color(mut self, color: Color) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.placeholder_color = Some(color);
+        }
         self
     }
 

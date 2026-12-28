@@ -31,7 +31,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let layers = stack()
         .height(70)
         .child(column().size(Length::Fill(1.0), Length::Fill(1.0)).radius(6).background(theme.line))
-        .child(part("A stack lays its children over each other").center())
+        .child(part("A stack lays its children over each other").center_self())
         .child(part("Corner").align_x(Align::End).align_y(Align::Start));
     column()
         .gap(16)

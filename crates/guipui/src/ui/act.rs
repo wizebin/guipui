@@ -68,7 +68,22 @@ impl<M: Clone> Ui<M> {
 
     pub fn commands(&mut self) -> Vec<CommandInfo> {
         self.refresh();
-        let scope = self.scope();
+        self.commands_over(self.scope())
+    }
+
+    /// As they are to what's outside the window, such as the menu of a tray, which a dialog open in it doesn't keep back.
+    pub fn commands_apart(&mut self) -> Vec<CommandInfo> {
+        self.refresh();
+        self.commands_over(None)
+    }
+
+    /// Runs one of `commands_apart`.
+    pub fn choose_command_apart(&mut self, name: &str) -> Response<M> {
+        let found = self.commands_apart();
+        self.run_one_of(found, name, &Value::empty()).map_or_else(|_| Response::ignored(), |(response, _)| response)
+    }
+
+    fn commands_over(&self, scope: Option<usize>) -> Vec<CommandInfo> {
         let mut found: Vec<CommandInfo> = Vec::new();
         for (index, node) in self.layout.nodes.iter().enumerate() {
             let Some(handlers) = node.handlers.as_ref().filter(|handlers| !handlers.commands.is_empty()) else {
@@ -159,7 +174,17 @@ impl<M: Clone> Ui<M> {
     }
 
     pub fn run_command(&mut self, name: &str, arguments: &Value) -> Result<(Response<M>, Pending), CommandError> {
-        let info = self.commands().into_iter().find(|info| *info.name == *name).ok_or(CommandError::Unknown)?;
+        let found = self.commands();
+        self.run_one_of(found, name, arguments)
+    }
+
+    fn run_one_of(
+        &mut self,
+        found: Vec<CommandInfo>,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<(Response<M>, Pending), CommandError> {
+        let info = found.into_iter().find(|info| *info.name == *name).ok_or(CommandError::Unknown)?;
         if let Some(why) = info.unavailable {
             return Err(CommandError::Unavailable(why));
         }

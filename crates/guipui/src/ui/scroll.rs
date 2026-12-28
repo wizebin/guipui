@@ -4,7 +4,7 @@ use crate::event::{Direction, Response, ScrollEvent};
 use crate::geometry::{Axis, Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{Bar, Scrollbars, pose_of, scrollbar};
-use crate::ui::layout::{Node, ScrollInfo};
+use crate::ui::layout::{Content, Node, ScrollInfo};
 use crate::ui::{BAR_GROWTH, FOCUS_MARGIN, SCROLL_STEP, Track, Ui};
 
 impl<M: Clone> Ui<M> {
@@ -130,8 +130,17 @@ impl<M: Clone> Ui<M> {
         if leftover.abs() < 1e-3 { 0.0 } else { leftover }
     }
 
+    /// What turning the wheel there is for. What's clear and does nothing is looked through, as a press does.
+    fn scrolls_under(&self, position: Point) -> Option<usize> {
+        self.hit(position, |node| {
+            let paint = &node.paint;
+            let seen = paint.background.is_some_and(|color| color.alpha > 0.0) || paint.gradient.is_some();
+            seen || node.claims_pointer() || !matches!(node.content, Content::None)
+        })
+    }
+
     pub(super) fn scroll_at(&mut self, position: Point, delta: Point) -> Response<M> {
-        let Some(index) = self.hit(position, |_| true) else { return Response::ignored() };
+        let Some(index) = self.scrolls_under(position) else { return Response::ignored() };
         let takes =
             |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.scroll.is_some());
         let nearest = self.nearest(index, |node| takes(node) || node.tracks().next().is_some());
@@ -162,7 +171,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn fling(&mut self, position: Point, velocity: Point) -> Response<M> {
-        let Some(index) = self.hit(position, |_| true) else { return Response::ignored() };
+        let Some(index) = self.scrolls_under(position) else { return Response::ignored() };
         let chain = self.scroll_chain(index);
         let along = chain.iter().find(|(_, info)| info.axis.of(velocity) != 0.0);
         if let Some((region, info)) = along {

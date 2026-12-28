@@ -12,9 +12,9 @@ use guipui::geometry::{Point, Rect, Size};
 use guipui::platform::{Platform, Preferences};
 use guipui::ui::Ui;
 use guipui_widgets::theme::Theme;
-use guipui_window::Request;
 use guipui_window::app::Handle;
 use guipui_window::dialog::Dialog;
+use guipui_window::{Closing, Request};
 
 use crate::disk::{self, Loaded};
 use crate::document::{Document, Snapshot};
@@ -1045,7 +1045,7 @@ impl guipui_window::app::App for App {
         self.leave(Leaving::Open(file));
     }
 
-    fn close_requested(&mut self, _ui: &mut Ui<Msg>) -> bool {
+    fn close_requested(&mut self, _why: Closing, _ui: &mut Ui<Msg>) -> bool {
         if self.is_unsaved() || self.busy.is_some() {
             self.leave(Leaving::Close);
             return false;

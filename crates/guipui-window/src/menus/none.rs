@@ -3,6 +3,7 @@ use guipui::ui::Ui;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Chosen {
     Command(String),
+    Apart(String),
     Quit,
 }
 

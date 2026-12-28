@@ -22,7 +22,7 @@ use crate::tray::TrayEvent;
 use crate::web;
 #[cfg(target_arch = "wasm32")]
 use crate::web::address::Address;
-use crate::{Hooks, Parts, RawInput, Request, RunError, Viewport, Waker, Window, start};
+use crate::{Closing, Hooks, Parts, RawInput, Request, RunError, Viewport, Waker, Window, start};
 
 /// An application: what it knows, what it shows of that, and what it does about each message. Only `view` and `update`
 /// are needed, and the rest say when something else happens.
@@ -41,7 +41,8 @@ pub trait App: 'static {
 
     fn opened(&mut self, _ui: &mut Ui<Self::Message>) {}
 
-    /// Runs `idle` at least this often. Asked once, as it starts.
+    /// Runs `idle` at least this often. Asked again each time anything happens, so it can be often while something moves
+    /// and never otherwise.
     fn tick(&self) -> Option<Duration> {
         None
     }
@@ -59,8 +60,8 @@ pub trait App: 'static {
     /// A file was dropped where nothing in the interface takes one.
     fn dropped(&mut self, _file: File, _ui: &mut Ui<Self::Message>) {}
 
-    /// The user is closing the window. Returns false to keep it open.
-    fn close_requested(&mut self, _ui: &mut Ui<Self::Message>) -> bool {
+    /// The user is closing the window, or quitting. Returns false to stay open.
+    fn close_requested(&mut self, _why: Closing, _ui: &mut Ui<Self::Message>) -> bool {
         true
     }
 
@@ -100,6 +101,7 @@ pub trait App: 'static {
         Vec::new()
     }
 
+    /// The tray's icon was pressed, if it has no menu or `Tray::hears_presses`, or the system wouldn't show it.
     #[cfg(feature = "tray")]
     fn tray(&mut self, _event: TrayEvent, _ui: &mut Ui<Self::Message>) {}
 }
@@ -220,7 +222,7 @@ pub fn run_app<Own: App>(
 }
 
 fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message> {
-    let (root, tick) = (app.view(), app.tick());
+    let root = app.view();
     let app = Rc::new(RefCell::new(app));
     let viewports = app.borrow_mut().viewports();
     let own = || app.clone();
@@ -228,7 +230,7 @@ fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
     #[cfg(feature = "tray")]
     let tray = own();
-    let linked = own();
+    let (linked, ticking) = (own(), own());
     let opened = Rc::new(Cell::new(false));
     let idled = opened.clone();
     let mut address = Address::default();
@@ -250,15 +252,15 @@ fn parts<Own: App>(app: Own, sent: Receiver<Own::Message>) -> Parts<Own::Message
                 address.show(now);
             }
         })),
-        tick,
+        tick: Some(Box::new(move || ticking.borrow().tick())),
         incoming: Some(Box::new(move |ui| {
             let mut messages: Vec<_> = sent.try_iter().collect();
             messages.extend(asking.borrow_mut().incoming(ui));
             messages
         })),
-        close_requested: Some(Box::new(move |ui| {
+        close_requested: Some(Box::new(move |ui, why| {
             let mut app = asked.borrow_mut();
-            let closes = app.close_requested(ui);
+            let closes = app.close_requested(why, ui);
             app.show(ui);
             closes
         })),

@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Cursor, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use resvg::tiny_skia;
 use resvg::usvg;
 use resvg::usvg::filter::Kind;
+use resvg::usvg::roxmltree;
 
 use crate::geometry::{Rect, Size};
 use crate::paint::canvas::Canvas;
@@ -283,6 +285,22 @@ fn labour(group: &usvg::Group, picture: usvg::Size) -> f32 {
     sum
 }
 
+/// Some malformed files make the parser or the renderer panic, which mustn't take the application with it.
+fn sturdily<Output>(work: impl FnOnce() -> Output) -> Option<Output> {
+    catch_unwind(AssertUnwindSafe(work)).ok()
+}
+
+fn left_out(data: &[u8]) -> LeftOut {
+    let Ok(words) = std::str::from_utf8(data) else { return LeftOut::default() };
+    let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    let Ok(document) = roxmltree::Document::parse_with_options(words, options) else { return LeftOut::default() };
+    let named = |name: &'static str| document.descendants().filter(move |node| node.tag_name().name() == name);
+    // Another drawing held inside this one is drawn.
+    let drawing = |link: roxmltree::Attribute| link.name() == "href" && link.value().starts_with("data:image/svg");
+    let pictures = named("image").any(|image| !image.attributes().any(drawing));
+    LeftOut { words: named("text").next().is_some(), pictures }
+}
+
 static NEXT_SVG: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,14 +314,34 @@ impl std::fmt::Display for SvgError {
 
 impl std::error::Error for SvgError {}
 
+/// What an SVG has that isn't drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub words: bool,
+    pub pictures: bool,
+}
+
+/// A drawing from an SVG file, kept sharp at every size it's shown at.
+///
+/// Shapes, gradients, masks and filters are drawn. Words and embedded pictures aren't, which `left_out` tells of and the
+/// log warns of, so turn words into outlines first. Nothing that a file names is ever read, from the disk or the web.
+///
+/// Each size is drawn once, on the thread that shows it, and the last sixteen are kept. For thousands of them, or for
+/// files from strangers, call `prepare` on a thread of your own first.
 pub struct Svg {
     id: u64,
     tree: usvg::Tree,
+    left_out: LeftOut,
     rasters: Mutex<HashMap<(u32, u32), Arc<Pixmap>>>,
 }
 
 impl Svg {
+    /// Refuses what isn't an SVG, and one whose filters would take more than a few seconds to draw.
     pub fn parse(data: &[u8]) -> Result<Svg, SvgError> {
+        sturdily(|| Svg::read(data)).unwrap_or_else(|| Err(SvgError("reading it went wrong".to_owned())))
+    }
+
+    fn read(data: &[u8]) -> Result<Svg, SvgError> {
         // The default resolver reads whatever files the SVG names.
         let image_href_resolver = usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
@@ -314,7 +352,11 @@ impl Svg {
         if labour(tree.root(), tree.size()) > MOST_LABOUR {
             return Err(SvgError("its filters would take too long to draw".to_owned()));
         }
-        Ok(Svg { id: NEXT_SVG.fetch_add(1, Ordering::Relaxed), tree, rasters: Mutex::default() })
+        let left_out = left_out(data);
+        if left_out != LeftOut::default() {
+            log::warn!("an SVG has words or pictures in it, which aren't drawn: {left_out:?}");
+        }
+        Ok(Svg { id: NEXT_SVG.fetch_add(1, Ordering::Relaxed), tree, left_out, rasters: Mutex::default() })
     }
 
     pub fn id(&self) -> u64 {
@@ -326,37 +368,51 @@ impl Svg {
         Size::new(size.width(), size.height())
     }
 
+    pub fn left_out(&self) -> LeftOut {
+        self.left_out
+    }
+
+    /// Draws it ahead of being shown at this size, so that the window needn't wait. It can be called from any thread, and
+    /// `scale` is `Ui::scale`.
+    pub fn prepare(&self, size: Size, scale: f32) {
+        self.raster((size.width * scale).round() as u32, (size.height * scale).round() as u32);
+    }
+
+    /// It drawn at this many pixels, in the middle if they're of another shape.
     pub fn raster(&self, width: u32, height: u32) -> Arc<Pixmap> {
-        let mut rasters = self.rasters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let kept = || self.rasters.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(raster) = kept().get(&(width, height)) {
+            return raster.clone();
+        }
+        let clear = || Pixmap::picture(width, height, vec![0; bytes(width, height)]);
+        let drawn = Arc::new(sturdily(|| self.draw(width, height)).flatten().unwrap_or_else(clear));
+        let mut rasters = kept();
         if rasters.len() >= RASTER_LIMIT && !rasters.contains_key(&(width, height)) {
             rasters.clear();
         }
-        rasters
-            .entry((width, height))
-            .or_insert_with(|| {
-                let Some(mut canvas) = tiny_skia::Pixmap::new(width.max(1), height.max(1)) else {
-                    return Arc::new(Pixmap::picture(width, height, vec![0; bytes(width, height)]));
-                };
-                let size = self.size();
-                let scale = (width as f32 / size.width).min(height as f32 / size.height);
-                let left = (width as f32 - size.width * scale) * 0.5;
-                let top = (height as f32 - size.height * scale) * 0.5;
-                let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, left, top);
-                resvg::render(&self.tree, transform, &mut canvas.as_mut());
-                let (raster_width, raster_height) = (canvas.width(), canvas.height());
-                let mut data = canvas.take();
-                // tiny-skia premultiplies in sRGB space; pictures are straight.
-                for pixel in data.as_chunks_mut::<4>().0 {
-                    let alpha = pixel[3] as u32;
-                    if alpha > 0 && alpha < 255 {
-                        for channel in &mut pixel[..3] {
-                            *channel = ((*channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
-                        }
-                    }
+        rasters.entry((width, height)).or_insert(drawn).clone()
+    }
+
+    fn draw(&self, width: u32, height: u32) -> Option<Pixmap> {
+        let mut canvas = tiny_skia::Pixmap::new(width.max(1), height.max(1))?;
+        let size = self.size();
+        let scale = (width as f32 / size.width).min(height as f32 / size.height);
+        let left = (width as f32 - size.width * scale) * 0.5;
+        let top = (height as f32 - size.height * scale) * 0.5;
+        let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, left, top);
+        resvg::render(&self.tree, transform, &mut canvas.as_mut());
+        let (raster_width, raster_height) = (canvas.width(), canvas.height());
+        let mut data = canvas.take();
+        // tiny-skia premultiplies in sRGB space; pictures are straight.
+        for pixel in data.as_chunks_mut::<4>().0 {
+            let alpha = pixel[3] as u32;
+            if alpha > 0 && alpha < 255 {
+                for channel in &mut pixel[..3] {
+                    *channel = ((*channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
                 }
-                Arc::new(Pixmap::picture(raster_width, raster_height, data))
-            })
-            .clone()
+            }
+        }
+        Some(Pixmap::picture(raster_width, raster_height, data))
     }
 }
 

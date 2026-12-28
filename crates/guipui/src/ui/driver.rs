@@ -1,5 +1,5 @@
 use crate::access::{AccessAction, AccessNode, Refusal, Role};
-use crate::event::{Direction, Event, Key, PointerId, PointerKind, Response};
+use crate::event::{Direction, Event, Key, PointerId, PointerKind, Response, steer};
 use crate::geometry::{Point, Rect};
 use crate::ui::Ui;
 use crate::ui::layout::Node;
@@ -44,8 +44,10 @@ impl<M: Clone> Ui<M> {
 
     /// With a finger, over this many frames.
     pub fn drag(&mut self, from: Point, to: Point, frames: usize) -> Response<M> {
-        let pointer = PointerId(1);
-        let kind = PointerKind::Touch;
+        self.dragged(PointerId(1), PointerKind::Touch, from, to, frames)
+    }
+
+    fn dragged(&mut self, pointer: PointerId, kind: PointerKind, from: Point, to: Point, frames: usize) -> Response<M> {
         let mut response = self.handle(Event::PointerDown { pointer, position: from, kind });
         for frame in 1..=frames {
             let progress = frame as f32 / frames as f32;
@@ -92,10 +94,29 @@ impl<M: Clone> Ui<M> {
         self.handle(Event::Text(text.to_owned()))
     }
 
-    /// As a window does it, so Escape goes back when nothing else takes it.
+    /// As a window does it: Space and letters are typed, and what nothing takes as a key steers the focus, presses or goes
+    /// back. Hold others with `set_modifiers`.
     pub fn press(&mut self, key: Key) -> Response<M> {
+        let held = self.modifiers;
+        let typed = match key {
+            Key::Space => Some(" ".to_owned()),
+            Key::Character(letter) if held.shift => Some(letter.to_uppercase().collect()),
+            Key::Character(letter) => Some(letter.to_string()),
+            _ => None,
+        };
+        if let Some(typed) = typed.filter(|_| !held.control && !held.meta && !held.alt) {
+            return self.handle(Event::Text(typed));
+        }
         let response = self.handle(Event::Key(key));
-        if key == Key::Escape && !response.consumed { self.handle(Event::Back) } else { response }
+        match steer(key).filter(|_| !response.consumed) {
+            Some(steered) => self.handle(steered),
+            None => response,
+        }
+    }
+
+    /// With a mouse, over this many frames.
+    pub fn drag_mouse(&mut self, from: Point, to: Point, frames: usize) -> Response<M> {
+        self.dragged(PointerId::MOUSE, PointerKind::Mouse, from, to, frames)
     }
 
     /// As an arrow key or a controller steers the focus.

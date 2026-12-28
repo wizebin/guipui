@@ -9,11 +9,14 @@ use muda::accelerator::{Accelerator, Key as MenuKey, KeyAccelerator, Modifiers};
 use muda::{CheckMenuItem, IsMenuItem, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
 const COMMAND: &str = "guipui.command.";
+const APART: &str = "guipui.apart.";
 pub(crate) const QUIT: &str = "guipui.quit";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Chosen {
     Command(String),
+    /// From a menu that isn't the window's, so a dialog open there doesn't keep it back.
+    Apart(String),
     Quit,
 }
 
@@ -36,10 +39,14 @@ struct Item {
     shown: Line,
     key: Option<Shortcut>,
     look: Option<Look>,
+    apart: bool,
 }
 
 #[derive(Default)]
-pub(crate) struct Items(Vec<Item>);
+pub(crate) struct Items {
+    items: Vec<Item>,
+    apart: bool,
+}
 
 /// A letter on its own can't be a menu's key, as the menu would take it from every text field.
 fn fits_a_menu(shortcut: &Shortcut) -> bool {
@@ -80,8 +87,8 @@ fn set_shortcut(line: &Line, shortcut: &Shortcut) {
 }
 
 impl Line {
-    fn new(command: &str, ticked: bool) -> Line {
-        let id = format!("{COMMAND}{command}");
+    fn new(command: &str, ticked: bool, apart: bool) -> Line {
+        let id = format!("{}{command}", if apart { APART } else { COMMAND });
         if ticked {
             Line::Ticked(CheckMenuItem::with_id(id, "", false, false, None))
         } else {
@@ -121,24 +128,25 @@ impl Line {
 impl Item {
     fn replace(&mut self, ticked: bool) {
         let place = self.menu.items().iter().position(|item| item.id() == self.shown.item().id());
-        let line = Line::new(&self.command, ticked);
+        let line = Line::new(&self.command, ticked, self.apart);
         self.menu.remove(self.shown.item()).ok();
         self.menu.insert(line.item(), place.unwrap_or(0)).ok();
         self.shown = line;
     }
 }
 
-fn filled(menu: &Menu, items: &mut Vec<Item>) -> Submenu {
+fn filled(menu: &Menu, apart: bool, items: &mut Vec<Item>) -> Submenu {
     let shown = Submenu::new(escaped(&menu.title), true);
     for entry in &menu.entries {
         match entry {
             Entry::Command(name) => {
-                let line = Line::new(name, false);
+                let line = Line::new(name, false, apart);
                 shown.append(line.item()).ok();
-                items.push(Item { command: name.clone(), menu: shown.clone(), shown: line, key: None, look: None });
+                let (command, menu) = (name.clone(), shown.clone());
+                items.push(Item { command, menu, shown: line, key: None, look: None, apart });
             }
             Entry::Menu(inner) => {
-                shown.append(&filled(inner, items)).ok();
+                shown.append(&filled(inner, apart, items)).ok();
             }
             _ => {
                 shown.append(&PredefinedMenuItem::separator()).ok();
@@ -161,6 +169,8 @@ pub(crate) fn listen(send: impl Fn(Chosen) + Send + Sync + 'static) {
             send(Chosen::Quit);
         } else if let Some(name) = id.strip_prefix(COMMAND) {
             send(Chosen::Command(name.to_owned()));
+        } else if let Some(name) = id.strip_prefix(APART) {
+            send(Chosen::Apart(name.to_owned()));
         } else if let Some(before) = &before {
             before(event);
         }
@@ -168,23 +178,29 @@ pub(crate) fn listen(send: impl Fn(Chosen) + Send + Sync + 'static) {
 }
 
 impl Items {
+    /// For a menu that isn't the window's.
+    #[cfg(feature = "tray")]
+    pub fn apart() -> Items {
+        Items { apart: true, ..Items::default() }
+    }
+
     pub fn fill(&mut self, menu: &Menu) -> Submenu {
-        filled(menu, &mut self.0)
+        filled(menu, self.apart, &mut self.items)
     }
 
     /// The system ticks and unticks an item by itself when it's chosen, so what it shows can't be relied on after.
     pub fn forget(&mut self, command: &str) {
-        self.0.iter_mut().filter(|item| *item.command == *command).for_each(|item| item.look = None);
+        self.items.iter_mut().filter(|item| *item.command == *command).for_each(|item| item.look = None);
     }
 
     pub fn update<M: Clone>(&mut self, ui: &mut Ui<M>) {
-        if self.0.is_empty() {
+        if self.items.is_empty() {
             return;
         }
-        let commands = ui.commands();
+        let commands = if self.apart { ui.commands_apart() } else { ui.commands() };
         let known: HashMap<&str, &CommandInfo> = commands.iter().map(|info| (&*info.name, info)).collect();
         let choosing = ui.takes_shortcuts();
-        for item in &mut self.0 {
+        for item in &mut self.items {
             let info = known.get(&*item.command);
             let shortcut = info.and_then(|info| info.shortcut);
             let edits = shortcut.is_some_and(|shortcut| ui.text_takes(&shortcut));

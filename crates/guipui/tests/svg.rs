@@ -1,4 +1,8 @@
-use guipui::paint::image::{Pixmap, Svg};
+use std::sync::Arc;
+use std::thread;
+
+use guipui::geometry::Size;
+use guipui::paint::image::{LeftOut, Pixmap, Svg};
 
 const RED: &str =
     "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='red'/></svg>";
@@ -40,4 +44,23 @@ fn a_picture_is_made_smaller_only_when_it_has_to_be() {
     assert_eq!((picture.fitted(4).width, picture.fitted(4).height), (4, 2));
     let half = picture.fitted(2);
     assert_eq!((half.width, half.height, half.pixel(1, 0)), (2, 1, [3; 4]));
+}
+
+#[test]
+fn an_svg_says_what_of_it_is_not_drawn() {
+    let left_out = |inside: &str| {
+        let whole = format!("<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'>{inside}</svg>");
+        Svg::parse(whole.as_bytes()).expect("it's valid").left_out()
+    };
+    assert_eq!(left_out("<rect width='4' height='4'/>"), LeftOut::default());
+    assert_eq!(left_out("<g><text>Hello</text></g>"), LeftOut { words: true, pictures: false });
+    assert_eq!(left_out("<image href='data:image/png;base64,AAAA'/>"), LeftOut { words: false, pictures: true });
+}
+
+#[test]
+fn a_drawing_prepared_on_another_thread_is_the_one_shown() {
+    let drawing = Arc::new(Svg::parse(RED.as_bytes()).expect("it's valid"));
+    let other = drawing.clone();
+    thread::spawn(move || other.prepare(Size::new(10.0, 10.0), 1.5)).join().expect("it draws");
+    assert!(Arc::ptr_eq(&drawing.raster(15, 15), &drawing.raster(15, 15)));
 }

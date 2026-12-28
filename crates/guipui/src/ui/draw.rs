@@ -121,6 +121,11 @@ impl<M: Clone> Ui<M> {
         Some(rasterize(&commands, self.size, scale, fonts, &Textures::new()))
     }
 
+    /// How many of the screen's pixels there are to each unit, which is 1 until a window has said.
+    pub fn scale(&self) -> f32 {
+        self.pixel_snap.unwrap_or(1.0)
+    }
+
     pub fn pixel_snap(&self) -> Option<f32> {
         self.pixel_snap
     }

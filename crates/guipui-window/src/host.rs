@@ -9,7 +9,7 @@ use accesskit_winit::WindowEvent as AccessAsked;
 use guipui::element::Element;
 #[cfg(target_arch = "wasm32")]
 use guipui::event::Shortcut;
-use guipui::event::{Direction, Event, Key, KeyChange, Modifiers, PointerButton, PointerId, PointerKind};
+use guipui::event::{Direction, Event, Key, KeyChange, Modifiers, PointerButton, PointerId, PointerKind, steer};
 use guipui::file::File;
 use guipui::geometry::Point;
 use guipui::platform::Preferences;
@@ -19,7 +19,7 @@ use guipui::text::fonts::Fonts;
 use guipui_host::clipboard::leave_clipboard;
 #[cfg(target_os = "linux")]
 use guipui_host::clipboard::provide_clipboard;
-use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, leaning, steer};
+use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, leaning};
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -66,13 +66,14 @@ use crate::visit::visit;
 #[cfg(target_arch = "wasm32")]
 use crate::web::typing::{Typed, follow, typed};
 use crate::{
-    Between, CloseRequested, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences, OnWindows,
-    Raw, RawInput, Request, RunError, Wake, Window,
+    Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
+    OnWindows, Raw, RawInput, Request, RunError, Tick, Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
 const PAD_POLL: Duration = Duration::from_millis(16);
 const CARRY_POLL: Duration = Duration::from_millis(30);
+const SOONEST: Duration = Duration::from_millis(1);
 const PAD_WATCH: Duration = Duration::from_millis(500);
 const MAIN: usize = 0;
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,7 +93,8 @@ pub struct Host<M: Clone> {
     on_message: OnMessage<M>,
     each_frame: Option<EachFrame<M>>,
     idle: Option<Between<M>>,
-    tick: Option<Duration>,
+    tick: Option<Tick>,
+    ticked: Instant,
     incoming: Option<Incoming<M>>,
     on_windows: Option<OnWindows<M>>,
     proxy: EventLoopProxy<Wake>,
@@ -152,6 +154,7 @@ impl<M: Clone> Host<M> {
             each_frame: hooks.each_frame,
             idle: hooks.idle,
             tick: hooks.tick,
+            ticked: Instant::now(),
             incoming: hooks.incoming,
             on_windows: hooks.windows,
             proxy,
@@ -333,8 +336,8 @@ impl<M: Clone> Host<M> {
         }
     }
 
-    fn close(&mut self, event_loop: &ActiveEventLoop) {
-        if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui)) {
+    fn close(&mut self, event_loop: &ActiveEventLoop, why: Closing) {
+        if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui, why)) {
             event_loop.exit();
         } else {
             self.main.redraw();
@@ -343,7 +346,7 @@ impl<M: Clone> Host<M> {
 
     fn close_asked(&mut self, event_loop: &ActiveEventLoop, at: usize) {
         if at == MAIN {
-            return self.close(event_loop);
+            return self.close(event_loop, Closing::Window);
         }
         match self.pane(at).on_close.clone() {
             Some(message) => self.deliver(vec![message]),
@@ -424,7 +427,16 @@ impl<M: Clone> Host<M> {
     #[cfg(any(target_os = "macos", windows, feature = "tray"))]
     fn chosen(&mut self, event_loop: &ActiveEventLoop, chosen: Chosen) {
         let name = match chosen {
-            Chosen::Quit => return self.close(event_loop),
+            Chosen::Quit => return self.close(event_loop, Closing::Quit),
+            Chosen::Apart(name) => {
+                let response = self.main.ui.choose_command_apart(&name);
+                self.deliver(response.messages);
+                #[cfg(feature = "tray")]
+                if let Some(tray) = &mut self.tray {
+                    tray.items.forget(&name);
+                }
+                return self.main.redraw();
+            }
             Chosen::Command(name) => name,
         };
         // The menus are the main window's, and copying and the like are still for a field in the one being used.
@@ -445,10 +457,6 @@ impl<M: Clone> Host<M> {
         #[cfg(any(target_os = "macos", windows))]
         if let Some(bar) = &mut self.bar {
             bar.items.forget(&name);
-        }
-        #[cfg(feature = "tray")]
-        if let Some(tray) = &mut self.tray {
-            tray.items.forget(&name);
         }
         self.main.redraw();
     }
@@ -478,7 +486,7 @@ impl<M: Clone> Host<M> {
         system::listen(move |place| {
             proxy.send_event(Wake::TrayPressed(place)).ok();
         });
-        match ShownTray::show(look, self.on_tray.is_some(), &mut self.main.ui) {
+        match ShownTray::show(look, &mut self.main.ui) {
             Ok(tray) => self.tray = Some(tray),
             Err(why) => self.tell_tray(TrayEvent::Refused(why)),
         }
@@ -821,7 +829,11 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             #[cfg(target_arch = "wasm32")]
             Wake::Composing(letters) => drop(self.handle(MAIN, Event::Compose(letters))),
             #[cfg(feature = "tray")]
-            Wake::TrayPressed(place) => self.tell_tray(TrayEvent::Pressed(place)),
+            Wake::TrayPressed(place) => {
+                if self.tray.as_ref().is_some_and(|tray| tray.hears()) {
+                    self.tell_tray(TrayEvent::Pressed(place));
+                }
+            }
             #[cfg(feature = "tray")]
             Wake::Do(Request::Tray(look)) => self.set_tray(look),
             #[cfg(feature = "tray")]
@@ -1043,9 +1055,6 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         self.follow_files();
         let carrying = (0..=self.windows.panes.len()).any(|at| self.pane(at).carrying.is_some());
         waits.extend(carrying.then_some(CARRY_POLL));
-        waits.extend(self.tick);
-        let next = waits.into_iter().min();
-        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, |wait| ControlFlow::WaitUntil(now + wait)));
         if let Some(idle) = &mut self.idle {
             idle(&mut self.main.ui);
         }
@@ -1064,6 +1073,17 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 self.tell_tray(TrayEvent::Pressed(place));
             }
         }
+        if let Some(every) = self.tick.as_mut().and_then(|tick| tick()) {
+            // Counted from when the last was due and not from when it came, or each would be a little later.
+            while self.ticked <= now {
+                let behind = now.duration_since(self.ticked);
+                self.ticked = if behind > every { now + every.max(SOONEST) } else { self.ticked + every.max(SOONEST) };
+            }
+            self.ticked = self.ticked.min(now + every.max(SOONEST));
+            waits.push(self.ticked.duration_since(now));
+        }
+        let next = waits.into_iter().min();
+        event_loop.set_control_flow(next.map_or(ControlFlow::Wait, |wait| ControlFlow::WaitUntil(now + wait)));
         self.arrange(event_loop);
         for at in 0..=self.windows.panes.len() {
             self.keep_time(at, now);

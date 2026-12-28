@@ -127,7 +127,7 @@ pub fn donut<M: Clone + Send + Sync + 'static>(
         text(words).font_size(size).color(ink).text_align(TextAlign::Center).decorative()
     };
     let middle = column()
-        .center()
+        .center_self()
         .width(side - (THICKNESS + GROWS) * 2.0 - 12.0)
         .gap(2)
         .child(word(big, 24.0, theme.text).weight(600))

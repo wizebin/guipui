@@ -3,7 +3,7 @@ use guipui::file::File;
 use guipui::ui::Ui;
 use guipui_window::app::{Handle, run_app};
 use guipui_window::dialog::Dialog as FileDialog;
-use guipui_window::{RawInput, Request, RunError, Window};
+use guipui_window::{Closing, RawInput, Request, RunError, Window};
 
 use crate::app::{Dialog, Effect, Msg, News, Purpose};
 use crate::format::{EXTENSION, load};
@@ -94,7 +94,7 @@ impl guipui_window::app::App for Desktop {
         kept
     }
 
-    fn close_requested(&mut self, ui: &mut Ui<Msg>) -> bool {
+    fn close_requested(&mut self, _why: Closing, ui: &mut Ui<Msg>) -> bool {
         let closes = !self.session.app.unsaved();
         if !closes {
             self.update(Msg::Close, ui);

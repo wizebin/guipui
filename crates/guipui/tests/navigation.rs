@@ -123,8 +123,10 @@ fn aspect_ratios_fill_in_the_missing_side() {
     let root = column().child(column().key("logo").height(Length::Parent(0.5)).aspect(2.0).align_x(Align::Center));
     let mut ui = ui(root, Options::default());
     assert_eq!(ui.rect("logo"), Rect::new(50.0, 0.0, 300.0, 150.0));
-    let mut stacked =
-        self::ui(stack().child(column().key("logo").width(Length::Px(100.0)).aspect(4.0).center()), Options::default());
+    let mut stacked = self::ui(
+        stack().child(column().key("logo").width(Length::Px(100.0)).aspect(4.0).center_self()),
+        Options::default(),
+    );
     assert_eq!(stacked.rect("logo"), Rect::new(150.0, 137.5, 100.0, 25.0));
 }
 

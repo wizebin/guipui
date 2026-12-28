@@ -14,7 +14,7 @@ use guipui::element::Element;
 use guipui::paint::display::{Hints, Scrollbars};
 use std::sync::{Arc, OnceLock};
 
-use guipui::event::{Direction, Event, Key, PointerKind};
+use guipui::event::{Direction, Event, Key, PointerKind, steer};
 use guipui::geometry::{Point, Size};
 use guipui::paint::Color as Ink;
 use guipui::platform::Cursor;
@@ -24,7 +24,7 @@ use guipui_bevy::input::{PointerInput, cursor_icon};
 use guipui_bevy::surface::{DrawSurfaces, GuipuiFonts, GuipuiPlugin, Surface, surface_camera};
 #[cfg(not(target_arch = "wasm32"))]
 use guipui_host::clipboard::SystemClipboard;
-use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, default_families, leaning, steer};
+use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, default_families, leaning};
 
 const UI_LAYER: usize = 1;
 

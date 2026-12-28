@@ -15,12 +15,15 @@ pub struct Tray {
     pub template: bool,
     pub name: String,
     pub words: Option<String>,
+    /// Its commands run even while a dialog is open in the window.
     pub menu: Option<Menu>,
+    /// Tells `App::tray` of a press rather than opening the menu, which moves to the other mouse button.
+    pub hears_presses: bool,
 }
 
 impl Tray {
     pub fn new(name: impl Into<String>, icon: Icon) -> Tray {
-        Tray { icon, template: false, name: name.into(), words: None, menu: None }
+        Tray { icon, template: false, name: name.into(), words: None, menu: None, hears_presses: false }
     }
 
     pub fn template(mut self) -> Tray {
@@ -35,6 +38,11 @@ impl Tray {
 
     pub fn menu(mut self, menu: Menu) -> Tray {
         self.menu = Some(menu);
+        self
+    }
+
+    pub fn hears_presses(mut self) -> Tray {
+        self.hears_presses = true;
         self
     }
 

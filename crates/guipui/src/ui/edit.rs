@@ -850,7 +850,8 @@ impl<M: Clone> Ui<M> {
             Content::Input(content) if content.multiline => {
                 node.content_rect().y - self.edits.get(&node.id).map_or(0.0, Edit::scroll)
             }
-            _ => node.rect.y,
+            Content::Input(_) => node.rect.y,
+            _ => node.content_rect().y,
         };
         let (top, bottom) = (node.own_clip().y - corner, node.own_clip().bottom() - corner);
         let first = view.lines.iter().position(|line| line.top + line.height >= top).unwrap_or(0);
@@ -1121,14 +1122,14 @@ impl<M: Clone> Ui<M> {
     pub(super) fn text_view(&self, index: usize) -> Option<View> {
         let node = &self.layout.nodes[index];
         let Content::Text(content) = &node.content else { return None };
-        let lines = self.measure.lines(content, node.rect.width);
+        let lines = self.measure.lines(content, node.content_rect().width);
         node.selectable.then(|| View { shown: content.clone(), lines, composed: None, masked: None })
     }
 
     pub(super) fn mark_under(&self, index: usize, view: &View, position: Point) -> usize {
-        let node = &self.layout.nodes[index];
+        let inner = self.layout.nodes[index].content_rect();
         let local = self.local_point(index, position).unwrap_or(position);
-        view.nearest(view.line_at(local.y - node.rect.y), local.x - node.rect.x).0
+        view.nearest(view.line_at(local.y - inner.y), local.x - inner.x).0
     }
 
     pub(super) fn count_click(&mut self, position: Point) -> u32 {

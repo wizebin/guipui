@@ -128,12 +128,13 @@ fn the_arrows_stay_in_a_field_of_many_lines_unless_told_otherwise() {
     }
     staying.handle(Event::Nav(Direction::Down));
     assert_eq!(staying.focused_key().as_deref(), Some("line"), "a controller can still leave");
-    assert!(!staying.press(Key::Down).consumed, "and so can the keys from a field of one line");
+    assert!(!staying.handle(Event::Key(Key::Down)).consumed, "and so can the keys from a field of one line");
 
     let options = Options { arrows_leave_text: true, ..Options::default() };
     let mut leaving = ui(THREE, false).with_options(options);
     run(&mut leaving, &[TextCommand::Move(Motion::Start)]);
-    assert!(!leaving.press(Key::Up).consumed && !leaving.press(Key::Left).consumed);
+    let left_alone = |ui: &mut Ui<SeenKey>, key: Key| !ui.handle(Event::Key(key)).consumed;
+    assert!(left_alone(&mut leaving, Key::Up) && left_alone(&mut leaving, Key::Left));
     assert!(leaving.press(Key::Right).consumed);
 }
 
@@ -171,7 +172,7 @@ fn a_keymap_changes_what_the_keys_do_to_text() {
     ui.press(Key::End);
     ui.press_shortcut(&Shortcut::new(Key::Character('q')).alt());
     assert_eq!(shown(&mut ui), "one\n    two two\n|three");
-    assert!(!ui.press(Key::Home).consumed && !ui.press(Key::Left).consumed, "their usual keys are free");
+    assert!(!ui.press(Key::Home).consumed && !ui.handle(Event::Key(Key::Left)).consumed, "their usual keys are free");
     run(&mut ui, &[TextCommand::Select(Motion::LineEnd)]);
     ui.press(Key::Function(5));
     assert_eq!(said(&mut ui), THREE);

@@ -110,10 +110,11 @@ fn block_value(block: &NodeBlock) -> Expr {
 }
 
 /// Builder methods with no argument, where a name alone would otherwise pass `true`.
-const WITH_NOTHING: [&str; 18] = [
+const WITH_NOTHING: &[&str] = &[
     "absolute",
     "autofocus",
-    "center",
+    "center_content",
+    "center_self",
     "clip",
     "cull",
     "decorative",

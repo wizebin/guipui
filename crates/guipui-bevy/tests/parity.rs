@@ -348,7 +348,7 @@ fn a_full_screen_matches() {
     let root = stack().background(PLUM).child(
         column()
             .size(260, 300)
-            .center()
+            .center_self()
             .pad(12)
             .gap(10)
             .background(PLUM.with_alpha(0.94))

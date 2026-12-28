@@ -71,7 +71,7 @@ pub fn progress_ring<M>(theme: &Theme, done: f32, side: f32, label: impl Into<St
         .label(label)
         .value(done)
         .child(painted(ring, paint_ring))
-        .child((side >= 48.0).then(|| percent.center()))
+        .child((side >= 48.0).then(|| percent.center_self()))
 }
 
 pub fn spinner<M>(theme: &Theme, side: f32) -> Element<M> {

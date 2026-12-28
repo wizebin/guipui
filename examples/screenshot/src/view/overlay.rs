@@ -255,8 +255,9 @@ pub fn choose_window(app: &App, theme: &Theme, index: usize, lit: Option<u32>) -
         .align_y(Align::End)
         .margin(Insets { bottom: 60.0, ..Insets::ZERO })
         .child(tools.height(TOOLBAR.height));
-    let empty = nothing
-        .then(|| column().absolute().center().child(advice(&theme, "No windows on this display", "Escape goes back.")));
+    let empty = nothing.then(|| {
+        column().absolute().center_self().child(advice(&theme, "No windows on this display", "Escape goes back."))
+    });
     stack()
         .key("windows")
         .size(Length::Fill(1.0), Length::Fill(1.0))

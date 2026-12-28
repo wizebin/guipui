@@ -1,5 +1,6 @@
 use crate::command::{Command as Offer, Value};
-use crate::event::{Key, Modifiers, Response, Shortcut};
+use crate::component::Action;
+use crate::event::{Direction, Event, Key, Modifiers, Response, Shortcut, steer};
 use crate::geometry::Axis;
 use crate::keymap::Keymap;
 use crate::text::commands::{SeenKey, TextCommand};
@@ -141,10 +142,22 @@ impl<M: Clone> Ui<M> {
         let Some(Bound { action, name, .. }) = self.bound(&pressed) else {
             return if self.page_key(&pressed) { Response::consumed() } else { Response::ignored() };
         };
+        // Whatever has the focus and uses the arrows, as a slider does, has them before a command that does.
+        if let Some(Event::Nav(direction)) = steer(key).filter(|_| pressed.modifiers == Modifiers::NONE)
+            && let Some(action) = self.steered(direction)
+        {
+            return self.answer(action);
+        }
         self.did = name;
         let mut messages = Vec::new();
         self.act(action, &mut messages);
         Response { messages, consumed: true }
+    }
+
+    /// What the focused element, or what it's in, does with an arrow.
+    pub(super) fn steered(&self, direction: Direction) -> Option<Action<M>> {
+        let nodes = self.chain(self.focus).into_iter().filter_map(|id| self.layout.get(id));
+        nodes.filter(|node| !node.disabled).find_map(|node| node.handlers.as_ref()?.nav.clone()?(direction))
     }
 
     fn page_key(&mut self, pressed: &Shortcut) -> bool {

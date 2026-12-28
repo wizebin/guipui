@@ -84,8 +84,9 @@ impl<M: Clone> Tree<M> {
     }
 
     fn place_in_words(&mut self, index: usize, area: Area, pass: Pass) {
-        let content = self.with_rooms(index, area.outer.width, pass);
-        let lines = pass.measure.lines(&content, area.outer.width);
+        let (corner, width) = (Point::new(area.inner.x, area.inner.y), area.inner.width);
+        let content = self.with_rooms(index, width, pass);
+        let lines = pass.measure.lines(&content, width);
         let among = self.among_words(index);
         let rooms: Vec<usize> = content.spans.iter().flat_map(|spans| spans.rooms()).collect();
         for (child, at) in among.into_iter().zip(rooms) {
@@ -102,11 +103,12 @@ impl<M: Clone> Tree<M> {
                 continue;
             };
             let style = self.at(child).style;
-            let size = self.measure(child, Size::new(area.outer.width, f32::INFINITY), pass);
+            let size = self.measure(child, Size::new(width, f32::INFINITY), pass);
             let (before, _) = margins_on(&style, Axis::Horizontal);
             let (above, below) = margins_on(&style, Axis::Vertical);
             let top = line.top + (line.height - size.height - above - below) * 0.5 + above;
-            self.place_at(child, Rect::new(letter.left + before, pass.whole(top), size.width, size.height), pass);
+            let (left, top) = (corner.x + letter.left + before, pass.whole(corner.y + top));
+            self.place_at(child, Rect::new(left, top, size.width, size.height), pass);
         }
         for child in self.at(index).children.clone() {
             let Kind::Part(part) = &self.at(child).kind else { continue };
@@ -115,7 +117,7 @@ impl<M: Clone> Tree<M> {
                 .iter()
                 .flat_map(|line| {
                     let stretches = line.stretches(part.start, part.end).into_iter();
-                    stretches.map(|(left, width)| Rect::new(left, line.top, width, line.height))
+                    stretches.map(|(left, width)| Rect::new(corner.x + left, corner.y + line.top, width, line.height))
                 })
                 .collect();
             let Some(around) = pieces.iter().copied().reduce(|one, other| one.around(&other)) else {
@@ -274,7 +276,7 @@ impl<M: Clone> Tree<M> {
                     Axis::Vertical => main * ratio,
                 },
                 (Length::Fit, None) if align == Align::Stretch => room,
-                (Length::Fit, None) => axis.cross(self.measure(*child, axis.size(main, room), pass)),
+                (Length::Fit, None) => self.across(*child, axis, main, room, pass),
             };
             let cross = clamp_on(child_style, cross_axis, cross, cross_space, pass.screen);
             let rect = axis.rect(
