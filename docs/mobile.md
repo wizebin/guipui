@@ -108,13 +108,30 @@ takes its colours from the theme that's provided over it. For a strip of your ow
 from iOS 27.1 on. It can be empty even there, so don't count on it. iOS blurs what's drawn behind the clock, so keep lines and words
 from crossing it.
 
-For anything else, `cx.safe_area()` gives a component the four distances. They're zero on a desk, and where the interface
-doesn't fill the edges, so the same code is right everywhere. Menus and other floating things stay clear of them by themselves.
+For anything else, `cx.safe_area()` gives a component the four distances. An iPhone Duo's clock is counted at the side, open as well as
+folded, unless it's held upright. They're zero on a desk, and where the interface doesn't fill the edges, so the same code is right
+everywhere. Menus and other floating things stay clear of them by themselves.
+
+**A page that scrolls under the clock** has the room for it in the scroll's own padding, which also keeps what's brought into view from
+stopping behind a tab bar. `fade_edges` fades it out on the way, so the clock can be read:
+
+```rust
+let safe = cx.safe_area();
+let around = Insets { top: safe.top, bottom: safe.bottom + TAB_BAR, ..Insets::ZERO };
+fade_edges(Insets { bottom: 0.0, ..safe }, scroll().fill().padding(around).children(cards))
+```
+
+`guipui_widgets::pages` has the pages of a tab bar follow a finger, as the guide's "Swipes" says.
+
+**The clock** is black or white by whichever shows on `Window::background`. Where that isn't what's under it, as with a picture,
+`Request::Clock(Clock::White)` says so.
 
 ## The keyboard
 
 It opens when a text field has the focus. The interface is made shorter while it's there, and the field that's typed in is
 scrolled to where it can be seen, so there's nothing to do. `cx.safe_area()` never counts it.
+
+`.keyboard(Keyboard::Number)` on a field opens one with only digits, and there's `Decimal`, `Phone`, `Email` and `Web`.
 
 Suggestions, corrections and capitals are the system's own. A `.password()` field has none of them, nor
 does a `.verbatim()` one, as for an address, a code, or a password that's being shown.
@@ -178,8 +195,8 @@ how to use a library made for the phone, and how to put a map, a camera or a pag
 
 A `Bench` runs all of the Rust, calls included. To press what's on a phone from outside, XCUITest and Android's UI Automator find
 elements by the names and labels a screen reader has. With XCUITest press the keyboard's own keys, `app.keyboards.keys["a"].tap()`: its
-`typeText` looks for a field of the system's, and there is none. Android's tools may see nothing the first time they ask, as it's only
-then that the interface begins to say what's in it.
+`typeText` looks for a field of the system's, and there is none. Just after it opens, Android's tools may see
+nothing yet. Ask again.
 
 ## Screen readers
 
@@ -204,6 +221,10 @@ Management.
 cargo guipui build ios --release --team ABCDE12345
 cargo guipui build android --release
 ```
+
+The Android one is only signed if you've given it a key, as below. `cargo guipui run android --release` needs none: it uses the one
+Android's tools keep on this computer for trying things out. A phone takes an update only from the key it had, so going from that
+to your own means removing the application, with what it kept.
 
 For the App Store, use Product and then Archive in Xcode. For Google Play, make a key with `keytool`, name it in
 `android/keystore.properties` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, and run

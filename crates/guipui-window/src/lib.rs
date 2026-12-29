@@ -114,6 +114,16 @@ use crate::web::{INTER, prepare};
 /// it is comes from the system they were made on.
 pub const NATIVE_MENUS: bool = cfg!(any(target_os = "macos", windows));
 
+/// What a phone writes its clock in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clock {
+    /// Whichever of the two shows on `Window::background`.
+    #[default]
+    ByBackground,
+    Black,
+    White,
+}
+
 /// How a window opens. Begin with `..Window::default()`.
 pub struct Window {
     /// In the title bar, and on the tab of a browser.
@@ -125,9 +135,12 @@ pub struct Window {
     pub assets: Option<PathBuf>,
     /// The whole interface is written in the first, unless it asks for another by name. `families` then goes unused.
     pub fonts: Vec<Vec<u8>>,
+    /// Used only by what asks for one by name with `.font(..)`, as an icon is. They leave the interface's own font as it is.
+    pub extra_fonts: Vec<Vec<u8>>,
     /// Uses the computer's fonts for letters that `fonts` don't have.
     pub system_fonts: bool,
-    /// Fonts of the computer's to write the interface in, by name: the first of them that there is.
+    /// Fonts to write the interface in, by name: the first of them that there is. Inter is asked for first, which a phone
+    /// always has from guipui, and a computer only if it's installed. `["System Font", "Roboto"]` is a phone's own.
     pub families: Vec<String>,
     /// Fits letters to the pixels, which is sharper on a screen that isn't dense.
     pub hinting: bool,
@@ -139,6 +152,7 @@ pub struct Window {
     pub hints: Option<Hints>,
     /// Before the first frame, while it's resized, and behind everything.
     pub background: Color,
+    pub clock: Clock,
     /// How many pixels there are to a logical one, in place of what the screen says.
     pub scale: Option<f32>,
     /// Opens filling the screen.
@@ -275,6 +289,9 @@ impl Window {
                 fonts.prefer(&families);
             }
         }
+        for font in &self.extra_fonts {
+            fonts.load(font.clone());
+        }
         fonts
     }
 }
@@ -287,6 +304,7 @@ impl Default for Window {
             height: 800,
             assets: None,
             fonts: Vec::new(),
+            extra_fonts: Vec::new(),
             system_fonts: true,
             families: default_families(),
             hinting: true,
@@ -294,6 +312,7 @@ impl Default for Window {
             options: Options { tab_moves_focus: true, ..Options::default() },
             hints: Some(Hints::default()),
             background: Color::BLACK,
+            clock: Clock::ByBackground,
             scale: std::env::var("GUIPUI_SCALE").ok().and_then(|scale| scale.parse().ok()),
             fullscreen: std::env::var_os("GUIPUI_FULLSCREEN").is_some(),
             decorated: true,
@@ -434,6 +453,8 @@ pub enum Request {
     ClickThrough(bool),
     /// What `Window::background` is from now on. A phone writes its clock in whichever of black and white shows on it.
     Background(Color),
+    /// What `Window::clock` is from now on, as when the page under it changes.
+    Clock(Clock),
     Drag,
     /// Opens a web page in the browser, or begins a letter with `mailto:`. In a browser it leaves for it.
     Visit(String),

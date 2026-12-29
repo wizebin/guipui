@@ -182,6 +182,7 @@ line between the rest. Text that isn't `.selectable()`, such as line numbers, is
 haven't been built are built to be copied, and dropped again.
 
 `.placeholder(..)` shows while it's empty and `.password()` shows dots and keeps the text off the clipboard.
+`.keyboard(Keyboard::Number)` has a phone open its keyboard for numbers, and there are others.
 `.verbatim()` is for what's to be kept as it's typed, such as a name to sign in with: a phone's keyboard doesn't correct it. Text
 longer than the box scrolls to keep the caret in view. `ui.text_input_area()` says where typing is happening, for
 raising an on-screen keyboard, and `ui.cursor()` what the pointer should look like (an element's `.cursor(..)`, or a
@@ -295,7 +296,7 @@ facing the `PanelViewer`, and `panel_point` turns a pointer ray into the panel's
 
 Elements say what they are, as distinct from how they look, with `.role(Role::Checkbox)`, `.label(..)`,
 `.description(..)`, `.checked(..)`, `.selected(..)`, `.expanded(..)`, `.value(..)`, `.disabled(..)`, `.live(..)` and
-`.decorative()`. What they don't say is worked out where it can be: an input is a text field, something pressable a
+`.decorative()`, which hides all that's in it too. What they don't say is worked out where it can be: an input is a text field, something pressable a
 button, and a control with no label is named by the text inside it. `ui.access_tree()` gives the whole UI that way. It
 costs nothing until it's called.
 
@@ -317,7 +318,7 @@ shows one, and [guide.md](guide.md#menus-and-shortcuts) puts them in menus with 
 read with `theme(cx)`, which without one follows the system. Controls with nothing of their own to remember are functions that return an element the app
 finishes off: `button(&theme, "Save", Tone::Primary).on_press(Msg::Save)`, `field(&theme, value).on_change(..)`,
 `icon_button`, `checkbox`, `radio`, `switch`, `segmented`, `stepper`, `slider(&theme, fraction, callback)`,
-`stepped_slider(&theme, value, steps, callback)`, `progress_bar`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
+`stepped_slider(&theme, value, steps, callback)`, `progress_bar(&theme, done, label)`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
 menu's box and lines, `popup(content, float, close)` floats anything with focus held inside and closing on a press
 outside or `Back`, and `dialog(&theme, title, body, close)` dims and blocks everything behind it, commands
 and shortcuts too, but for commands that only read. It's as wide as `Theme::dialog_width`, 420 unless set, and one too tall for the window scrolls. `close` is done by

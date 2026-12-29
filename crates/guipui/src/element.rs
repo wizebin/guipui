@@ -24,7 +24,7 @@ use crate::paint::stroke::{Stroke, Strokes};
 use crate::paint::{
     Blend, Border, Color, Corners, Gradient, Look, Outline, Paint, Pose, Shadow, Sides, StatePaint, Transform,
 };
-use crate::platform::Cursor;
+use crate::platform::{Cursor, Keyboard};
 use crate::style::{Align, Float, Justify, Length, Number, Style, TextAlign};
 use crate::text::commands::SeenKey;
 use crate::text::line::TextLine;
@@ -43,6 +43,8 @@ pub struct MotionInput {
     pub focused: bool,
     pub hovered: bool,
     pub pressed: bool,
+    /// The element's, before anything moves it.
+    pub size: Size,
     /// From the element's corner, before anything moves it, and wherever in the window it is.
     pub pointer: Option<Point>,
     /// The last press anywhere in the window, from the same corner, and its `time`.
@@ -147,6 +149,7 @@ pub struct InputContent {
     pub placeholder_color: Option<Color>,
     pub masked: bool,
     pub verbatim: bool,
+    pub keyboard: Keyboard,
     pub multiline: bool,
     pub group: Option<Arc<str>>,
     pub code: Option<Code>,
@@ -160,7 +163,7 @@ impl fmt::Debug for InputContent {
         let text: &dyn fmt::Debug = if self.masked { &"(masked)" } else { &self.text };
         let mut shown = words.debug_struct("InputContent");
         shown.field("text", text).field("placeholder", &self.placeholder).field("masked", &self.masked);
-        shown.field("verbatim", &self.verbatim);
+        shown.field("verbatim", &self.verbatim).field("keyboard", &self.keyboard);
         shown.field("multiline", &self.multiline).field("group", &self.group).field("code", &self.code);
         shown.field("rich", &self.rich).field("enter_submits", &self.enter_submits).finish()
     }
@@ -667,6 +670,7 @@ pub fn input<M>(value: impl Into<String>) -> Element<M> {
         placeholder_color: None,
         masked: false,
         verbatim: false,
+        keyboard: Keyboard::Words,
         multiline: false,
         group: None,
         code: None,
@@ -1512,6 +1516,15 @@ impl<M> Element<M> {
         self
     }
 
+    /// Which keyboard a phone opens for it. Any but `Keyboard::Words` makes it `verbatim`. It's only what's offered: check
+    /// what comes, as anything can be pasted.
+    pub fn keyboard(mut self, keyboard: Keyboard) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.keyboard = keyboard;
+        }
+        self
+    }
+
     /// Words that show beside it once the pointer has rested on it, or while it has the focus.
     pub fn hint(mut self, words: impl Into<Arc<str>>) -> Self {
         self.hint = Some(words.into());
@@ -1666,7 +1679,8 @@ impl<M> Element<M> {
         self
     }
 
-    /// Keeps it from screen readers, for a picture that says nothing the words don't.
+    /// Keeps it and all that's in it from screen readers, for a picture that says nothing the words don't, or a page that's
+    /// out of sight.
     pub fn decorative(mut self) -> Self {
         self.semantics_mut().hidden = true;
         self

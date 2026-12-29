@@ -26,8 +26,6 @@ const DOT: f32 = 8.0;
 const CLOCK: f32 = 174.0;
 /// How far in from the edge of the screen its middle is, which isn't the middle of the strip.
 const CLOCK_IN: f32 = 48.0;
-/// Over what's beside a clock in a corner, for the screen's own corners are round.
-const CORNER: f32 = 8.0;
 /// The least that's worth having beside a clock at the top.
 const BESIDE: f32 = 240.0;
 
@@ -90,8 +88,6 @@ struct Strip {
     middle: f32,
     top: f32,
     bottom: f32,
-    /// What's kept clear over the page beside it.
-    over: f32,
 }
 
 /// The longest part of a stretch that nothing is over.
@@ -143,35 +139,18 @@ fn top_of(screen: &Screen) -> Top {
     Top { height, clear }
 }
 
-/// A clock that's a column in a corner has a strip as well, or everything beside it would have to begin under it. One
-/// that's wider than it's tall leaves room for a bar beside it.
-fn strip_under(screen: &Screen) -> Option<(Edge, Rect)> {
-    let Screen { size, safe_area: safe, covered, keyboard } = screen;
-    let hangs = |rect: &&Rect| rect.y <= 0.0 && rect.height > rect.width && rect.width >= STRIP;
-    let clock = covered.iter().filter(hangs).find(|rect| rect.x <= 0.0 || rect.right() >= size.width)?;
-    if safe.top == 0.0 || size.width - clock.width < BESIDE {
-        return None;
-    }
-    let edge = if clock.x <= 0.0 { Edge::Left } else { Edge::Right };
-    Some((edge, Rect::new(clock.x, 0.0, clock.width, size.height + keyboard)))
-}
-
 /// A phone on its side has as much at both sides, and its bars where they always are.
 fn strip_of(screen: &Screen, wants: f32) -> Option<Strip> {
     let Screen { size, safe_area: safe, covered, keyboard } = screen;
-    let height = size.height + keyboard;
-    let (edge, whole, over) = if safe.right.max(safe.left) >= STRIP && safe.left != safe.right {
-        let (edge, x, width) = if safe.right > safe.left {
-            (Edge::Right, size.width - safe.right, safe.right)
-        } else {
-            (Edge::Left, 0.0, safe.left)
-        };
-        (edge, Rect::new(x, 0.0, width, height), safe.top)
+    let (edge, width, x) = if safe.right > safe.left {
+        (Edge::Right, safe.right, size.width - safe.right)
     } else {
-        let (edge, whole) = strip_under(screen)?;
-        (edge, whole, CORNER)
+        (Edge::Left, safe.left, 0.0)
     };
-    let width = whole.width;
+    if width < STRIP || safe.left == safe.right {
+        return None;
+    }
+    let whole = Rect::new(x, 0.0, width, size.height + keyboard);
     let mut taken: Vec<(f32, f32)> =
         covered.iter().filter(|rect| rect.intersects(&whole)).map(|rect| (rect.y, rect.bottom())).collect();
     if taken.is_empty() {
@@ -182,7 +161,7 @@ fn strip_of(screen: &Screen, wants: f32) -> Option<Strip> {
     let middle = if edge == Edge::Right { width - middle } else { middle };
     let (top, bottom) = (top.max(safe.top) + APART, bottom.min(whole.height - safe.bottom.max(APART)));
     // It stays there while the keyboard is up, with less of it in sight.
-    (bottom - top >= wants).then_some(Strip { edge, width, middle, top, bottom: bottom.min(size.height - APART), over })
+    (bottom - top >= wants).then_some(Strip { edge, width, middle, top, bottom: bottom.min(size.height - APART) })
 }
 
 fn target<M: Clone>(theme: &Theme, item: &BarItem<M>) -> Element<M> {
@@ -298,13 +277,13 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
         let named = !props.title.is_empty();
         let heading = named.then(|| {
             row()
-                .height(TITLE + strip.over)
+                .height(TITLE + safe.top)
                 .shrink(0)
                 .align(Align::Center)
-                .padding(Insets { top: strip.over, left: 16.0, right: 16.0, bottom: 0.0 })
+                .padding(Insets { top: safe.top, left: 16.0, right: 16.0, bottom: 0.0 })
                 .child(title.font_size(16))
         });
-        let inside = Insets { top: if named { 0.0 } else { strip.over }, bottom: safe.bottom, ..Insets::ZERO };
+        let inside = Insets { top: if named { 0.0 } else { safe.top }, bottom: safe.bottom, ..Insets::ZERO };
         let middle = column().expand(1).child(heading).child(page_in(inside, page));
         let across = row().fill();
         return whole.child(if strip.edge == Edge::Right {

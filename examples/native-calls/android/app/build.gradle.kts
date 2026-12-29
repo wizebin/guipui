@@ -31,7 +31,9 @@ android {
     }
 
     buildTypes {
-        release { signingConfig = signingConfigs.findByName("release") }
+        // `cargo guipui run --release` may use the key this computer has for trying things out. A build never does.
+        val trying = signingConfigs.getByName("debug").takeIf { project.hasProperty("forTrying") }
+        release { signingConfig = signingConfigs.findByName("release") ?: trying }
     }
 }
 

@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 
 use guipui::id::NodeId;
+use guipui::platform::Keyboard;
 use guipui::ui::edit::Typing;
 use js_sys::{Function, Reflect};
 use wasm_bindgen::JsCast;
@@ -300,6 +301,15 @@ pub fn follow(typing: Option<Typing>, lifted: bool) {
             let area = field.area.element();
             area.set_attribute("autocorrect", plain).ok();
             area.set_attribute("autocapitalize", if typing.verbatim { "off" } else { "sentences" }).ok();
+            let keys = match typing.keyboard {
+                Keyboard::Words => "text",
+                Keyboard::Number => "numeric",
+                Keyboard::Decimal => "decimal",
+                Keyboard::Phone => "tel",
+                Keyboard::Email => "email",
+                Keyboard::Web => "url",
+            };
+            area.set_attribute("inputmode", keys).ok();
             area.set_attribute("enterkeyhint", if typing.multiline { "enter" } else { "done" }).ok();
         }
         field.following = Some(typing.id);

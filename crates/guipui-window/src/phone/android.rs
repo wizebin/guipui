@@ -8,7 +8,7 @@ use android_system_properties::AndroidSystemProperties;
 use guipui::geometry::{Insets, Rect};
 use guipui::native::Data;
 use guipui::paint::Color;
-use guipui::platform::Preferences;
+use guipui::platform::{Keyboard, Preferences};
 use guipui::ui::edit::Typing;
 use guipui_host::phone::java::{ask, words};
 use jni::errors::LogErrorAndDefault;
@@ -222,6 +222,8 @@ pub fn follow(typing: Option<Typing>, native: bool) {
     };
     let told = mirror.follow(&typing);
     if told.new {
+        let digits =
+            |kind: InputType| if typing.masked { InputType::TYPE_NUMBER_VARIATION_PASSWORD | kind } else { kind };
         let kind = if typing.masked {
             InputType::TYPE_TEXT_VARIATION_PASSWORD
         } else if typing.verbatim {
@@ -231,7 +233,15 @@ pub fn follow(typing: Option<Typing>, native: bool) {
             InputType::TYPE_TEXT_FLAG_CAP_SENTENCES | InputType::TYPE_TEXT_FLAG_AUTO_CORRECT
         };
         // Enter is never heard of from a field of one line, so all of them have several.
-        let kind = InputType::TYPE_CLASS_TEXT | InputType::TYPE_TEXT_FLAG_MULTI_LINE | kind;
+        let words = InputType::TYPE_CLASS_TEXT | InputType::TYPE_TEXT_FLAG_MULTI_LINE | kind;
+        let kind = match typing.keyboard {
+            Keyboard::Words => words,
+            Keyboard::Number => digits(InputType::TYPE_CLASS_NUMBER),
+            Keyboard::Decimal => digits(InputType::TYPE_CLASS_NUMBER | InputType::TYPE_NUMBER_FLAG_DECIMAL),
+            Keyboard::Phone => InputType::TYPE_CLASS_PHONE,
+            Keyboard::Email => words | InputType::TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            Keyboard::Web => words | InputType::TYPE_TEXT_VARIATION_URI,
+        };
         activity.set_ime_editor_info(kind, TextInputAction::None, ImeOptions::IME_FLAG_NO_FULLSCREEN);
     }
     if let Some(held) = told.held {

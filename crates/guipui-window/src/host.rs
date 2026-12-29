@@ -967,6 +967,7 @@ impl<M: Clone> Host<M> {
                 window.set_cursor_hittest(!through).ok();
             }
             Request::Background(background) => self.pane(at).set_background(background),
+            Request::Clock(clock) => self.pane(at).set_clock(clock),
             Request::Drag => {
                 window.drag_window().ok();
             }

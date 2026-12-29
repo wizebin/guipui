@@ -271,6 +271,12 @@ pub const GROUPS: &[Group] = &[
                 "Down, across, by wheel, drag or keyboard.",
                 "scrollbar overflow horizontal vertical"
             ),
+            entry!(
+                swiped_pages from widget pages,
+                "Swiped pages",
+                "Pages that follow a finger, with tabs of your own and a mark that goes along.",
+                "tabs carousel onboarding slide gesture phone mobile pager"
+            ),
             entry!(tabs, "Tabs", "One page at a time.", "pages sections navigation"),
             entry!(
                 accordion from accordion,

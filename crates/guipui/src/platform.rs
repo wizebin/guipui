@@ -33,6 +33,21 @@ pub struct Preferences {
     pub double_click: Option<Duration>,
 }
 
+/// What a phone's keyboard has on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Keyboard {
+    #[default]
+    Words,
+    /// Digits and nothing else, not even a minus.
+    Number,
+    /// Digits and what's between the whole and the rest.
+    Decimal,
+    Phone,
+    Email,
+    /// For the address of a page.
+    Web,
+}
+
 /// The system's clipboard, or something standing in for it.
 pub trait Platform: Send + Sync {
     fn read_clipboard(&mut self) -> Option<String> {

@@ -13,7 +13,7 @@ use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::paint::Color;
 use crate::paint::display::Editing;
-use crate::platform::Cursor;
+use crate::platform::{Cursor, Keyboard};
 use crate::style::TextAlign;
 use crate::text::commands::{Motion, TextCommand};
 use crate::text::copied;
@@ -163,6 +163,7 @@ pub struct Typing {
     pub masked: bool,
     /// Not to be corrected, given capitals or learnt, as nothing masked is either.
     pub verbatim: bool,
+    pub keyboard: Keyboard,
     pub several: bool,
     pub area: Rect,
 }
@@ -173,7 +174,7 @@ impl fmt::Debug for Typing {
         let mut shown = words.debug_struct("Typing");
         shown.field("id", &self.id).field("text", text).field("anchor", &self.anchor).field("caret", &self.caret);
         shown.field("multiline", &self.multiline).field("masked", &self.masked);
-        shown.field("verbatim", &self.verbatim).field("several", &self.several);
+        shown.field("verbatim", &self.verbatim).field("keyboard", &self.keyboard).field("several", &self.several);
         shown.field("area", &self.area).finish()
     }
 }
@@ -1334,7 +1335,8 @@ impl<M: Clone> Ui<M> {
             caret,
             multiline: content.multiline,
             masked: content.masked,
-            verbatim: content.verbatim || content.masked,
+            verbatim: content.verbatim || content.masked || content.keyboard != Keyboard::Words,
+            keyboard: content.keyboard,
             several: self.has_several(index, &content),
             area: node.visible_rect(),
         })

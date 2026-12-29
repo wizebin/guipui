@@ -212,6 +212,8 @@ struct Taken<'a, M> {
 }
 
 struct WrapLine {
+    /// Before any that `expand` have grown.
+    fit: f32,
     main: f32,
     cross: f32,
     items: Vec<(usize, Size)>,

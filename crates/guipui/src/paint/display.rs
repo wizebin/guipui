@@ -249,6 +249,7 @@ fn input_of<M>(node: &Node<M>, interaction: &Interaction) -> MotionInput {
         focused: interaction.focused == Some(node.id),
         hovered: interaction.hovered == Some(node.id),
         pressed: interaction.pressed == Some(node.id),
+        size: node.rect.size(),
         pointer: interaction.pointer.map(|pointer| pointer - corner),
         pressed_at: interaction.pressed_at.map(|(position, time)| (position - corner, time)),
         less_motion: interaction.less_motion,

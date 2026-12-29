@@ -9,6 +9,7 @@
 //! | [`choice`], [`color_picker`] | `radio`, `segmented`, `stepper`, and a colour |
 //! | [`line_chart`] | Lines over an axis, with the values under the pointer |
 //! | [`bars`], [`safe_area`] | A page on a phone: its title, the way back, tabs, and staying clear of the clock |
+//! | [`pages`], [`fade`] | Pages a finger swipes between, and fading out at the edges |
 //! | [`plane`] | Things on a surface that moves and zooms, such as a map or a board |
 //! | [`scrollbar`] | For what an application scrolls itself |
 //! | [`badge`], [`progress`], [`toast`] | Counts, faces, how far along things are, and notices |
@@ -27,6 +28,7 @@ pub mod dates;
 pub mod dialog;
 pub mod dock;
 pub mod drawer;
+pub mod fade;
 pub mod hsv;
 pub mod icons;
 pub mod language;
@@ -34,6 +36,7 @@ pub mod line_chart;
 pub mod menu;
 pub mod menu_bar;
 pub mod menu_button;
+pub mod pages;
 pub mod palette;
 pub mod plane;
 pub mod progress;

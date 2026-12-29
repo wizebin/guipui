@@ -2,7 +2,7 @@
 
 use guipui::access::Role;
 use guipui::component::IntoCallback;
-use guipui::element::{Element, column, row, text};
+use guipui::element::{Element, column, row, text, wrap};
 use guipui::event::Direction;
 use guipui::geometry::Axis;
 use guipui::group::Group;
@@ -41,7 +41,8 @@ pub fn radio<M, Words>(theme: &Theme, chosen: bool, label: impl IntoText<Words>)
         .child(text(label).font_size(theme.text_size).color(theme.text))
 }
 
-/// A few choices side by side in one control, of which one is chosen. `name` is its key.
+/// A few choices side by side in one control, of which one is chosen. They share what room there is, and go on to another
+/// line rather than be cut short. `name` is its key.
 pub fn segmented<M: 'static, Marker>(
     theme: &Theme,
     name: &str,
@@ -57,6 +58,7 @@ pub fn segmented<M: 'static, Marker>(
         let lit = if chosen { theme.accent } else { theme.accent.with_alpha(0.18) };
         row()
             .key(format!("{name}-{place}"))
+            .expand(1)
             .pad_xy(8, 0)
             .height(theme.control - 8.0)
             .align(Align::Center)
@@ -75,7 +77,7 @@ pub fn segmented<M: 'static, Marker>(
                 theme.text
             }))
     };
-    row()
+    wrap()
         .key(name)
         .pad(3)
         .gap(2)

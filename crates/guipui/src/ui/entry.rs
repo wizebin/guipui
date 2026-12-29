@@ -7,6 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::element::Replaced;
 use crate::event::Response;
 use crate::geometry::Point;
+use crate::platform::Keyboard;
 use crate::ui::Ui;
 use crate::ui::edit::Typing;
 
@@ -32,6 +33,7 @@ impl<M: Clone> Ui<M> {
             multiline: entry.multiline,
             masked: false,
             verbatim: false,
+            keyboard: Keyboard::Words,
             several: false,
             area: node.visible_rect(),
         })

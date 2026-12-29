@@ -56,7 +56,7 @@ use crate::web::reader::Adapter;
 use crate::web::typing;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
-use crate::{Request, Wake, Window};
+use crate::{Clock, Request, Wake, Window};
 
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
@@ -354,11 +354,21 @@ impl<M: Clone> Pane<M> {
         if let Some(Open { window, screen: Screen::Gpu { .. }, .. }) = &self.open {
             macos::keep_frames_unstretched(window, background);
         }
+        self.set_clock(self.settings.clock);
+        self.redraw();
+    }
+
+    pub fn set_clock(&mut self, clock: Clock) {
+        self.settings.clock = clock;
         #[cfg(any(target_os = "ios", target_os = "android"))]
         if let Some(open) = &self.open {
-            show_clock_on(&open.window, background);
+            let behind = match clock {
+                Clock::ByBackground => self.settings.background,
+                Clock::Black => Color::WHITE,
+                Clock::White => Color::BLACK,
+            };
+            show_clock_on(&open.window, behind);
         }
-        self.redraw();
     }
 
     pub fn announce(&mut self) {

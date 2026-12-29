@@ -11,12 +11,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.4.1" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.4.1" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.4.1" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.4.1", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -344,6 +344,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `bars`, `safe_area`, `safe_edges` | `guipui_widgets::bars`, `guipui_widgets::safe_area` |
+| `pages`, `fade_edges` | `guipui_widgets::pages`, `guipui_widgets::fade` |
 | `menu`, `popup` | `guipui_widgets::menu` |
 | `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
@@ -737,6 +738,44 @@ row().on_swipe(SwipeWay::Sideways, move |swipe| match swipe.phase {
 - Give a button or a key for the same thing. A swipe is hard to find, and not everybody can make one.
 
 `drawer(props, panel, page)` is a side panel made this way: a finger pulls it out from an edge and pushes it back.
+
+**Pages to swipe between**, as under tabs, are a behavior you give your own elements, from `guipui_widgets::pages`:
+
+```rust
+let pages = pages(cx, PagesProps::new(*open.get(), 3, open.setter().into()));
+let near = (0..3).filter(|place| pages.is_near(*place)).map(|place| pages.page(place, page_of(place)));
+let mark = row().size(60, 3).background(theme.accent).motion(
+    pages.along().motion(|along| Transform { translate: Point::new(along * 60.0, 0.0), ..Transform::default() }),
+);
+column().fill().child(pages.swiped(stack().expand(1)).children(near)).child(mark).child(tabs)
+```
+
+- They go to whichever is `open`, however it came to be: a finger, a tab of yours, or a link.
+- `on_change` is told where a finger went. Opening another instead, or none, takes them there.
+- `along()` is which page is in sight as a number that moves, for a mark, dots, or a background that changes on the way.
+- `page_by(place, page, |away, size| ..)` has a page come and go another way, such as fading or turning.
+- `PagesProps::feel` is how they spring.
+- Pages that aren't open are kept from keys and screen readers. `is_near` says which need making at all.
+
+## Fonts
+
+The interface is written in the first of `Window::families` that there is. Inter comes first, which a phone and a browser get from
+guipui, and a computer has only if it's installed: without it a Mac shows its own. So words can be a little wider on a phone than in a
+picture made by a test.
+
+```rust
+let window = Window {
+    families: vec!["System Font".to_owned(), "Roboto".to_owned()], // what the phone's own applications have
+    extra_fonts: vec![include_bytes!("../fonts/MaterialIcons.ttf").to_vec()],
+    ..Window::default()
+};
+
+text("\u{e88a}").font("Material Icons").font_size(24).label("Home")
+```
+
+- `fonts` are your own to write everything in, and `families` then goes unused.
+- `extra_fonts` leave that as it is, and are for what asks for one by name with `.font(..)`, as an icon does.
+- An icon can also be an `svg`, which takes the color you give it and needs no font.
 
 ## Shaders
 

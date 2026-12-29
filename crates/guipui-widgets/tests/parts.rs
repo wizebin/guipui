@@ -10,7 +10,7 @@ use guipui::ui::Ui;
 use guipui_widgets::badge::{avatar, count_badge};
 use guipui_widgets::choice::{segmented, stepper};
 use guipui_widgets::color_picker::{ColorPickerProps, color_picker};
-use guipui_widgets::controls::{Steps, slider, stepped_slider};
+use guipui_widgets::controls::{Steps, slider, stepped_slider, switch};
 use guipui_widgets::menu::MenuItem;
 use guipui_widgets::menu_button::{MenuButtonProps, menu_button};
 use guipui_widgets::progress::{level_meter, progress_bar};
@@ -271,4 +271,22 @@ fn long_rows_that_differ_are_only_made_in_view() {
     assert!(ui.find("row-4000").is_some());
     let (from, below) = (ui.rect("row-4000").center(), ui.rect("row-3998").center());
     assert_eq!(ui.drag_mouse(from, below, 10).messages.len(), 1);
+}
+
+#[test]
+fn choices_share_the_room_and_are_never_cut_short_and_a_switch_with_no_words_is_no_wider() {
+    let choices = |width: Option<f32>| {
+        let control = segmented(&THEME, "span", &["Day", "The whole week"], 0, Msg::Chosen);
+        let around = if let Some(width) = width { column().width(width) } else { row() };
+        let mut ui = ui(around.child(control));
+        (ui.rect("span-0"), ui.rect("span-1"))
+    };
+    let ((day, week), (wide_day, wide_week)) = (choices(None), choices(Some(300.0)));
+    assert!(week.width > day.width + 30.0, "{day:?} {week:?}");
+    assert!((wide_week.right() - 296.0).abs() < 1.5, "{wide_week:?}");
+    assert!((wide_day.width - day.width - (wide_week.width - week.width)).abs() < 0.5);
+    let (over, under) = choices(Some(130.0));
+    assert!(under.y >= over.bottom() && under.width >= week.width, "{over:?} {under:?} {week:?}");
+    let mut bare = ui(row().child(switch(&THEME, true, "").key("bare")));
+    assert_eq!(bare.rect("bare").width, 48.0);
 }

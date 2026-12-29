@@ -238,3 +238,16 @@ fn shares_are_of_what_is_left_whatever_is_inside() {
     let ui = &mut Ui::new(Size::new(100.0, 300.0), page);
     assert_eq!(["small", "large"].map(|key| ui.layout().find(key).unwrap().rect.height), [120.0, 120.0]);
 }
+
+#[test]
+fn a_wrap_asks_for_what_is_in_it_and_grows_that_in_what_it_is_given() {
+    let parts =
+        || wrap().key("wrap").children([20, 60].map(|wide| row().key(format!("{wide}")).size(wide, 10).expand(1)));
+    let mut ui: Ui<()> = Ui::new(Size::new(200.0, 100.0), column().fill().child(row().child(parts())));
+    assert_eq!(ui.rect("wrap").width, 80.0);
+    let mut stretched: Ui<()> = Ui::new(Size::new(200.0, 100.0), column().fill().child(parts()));
+    assert_eq!(
+        (stretched.rect("wrap").width, stretched.rect("20").width, stretched.rect("60").width),
+        (200.0, 80.0, 120.0)
+    );
+}

@@ -145,6 +145,7 @@ pub fn switch<M, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) ->
 
 fn labelled<M, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
+    let label = label.into_text();
     row()
         .gap(8)
         .pad_xy(4, 3)
@@ -154,7 +155,7 @@ fn labelled<M, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<W
         .cursor(Cursor::Pointer)
         .focusable(true)
         .child(control)
-        .child(text(label).font_size(theme.text_size).color(theme.text))
+        .child((!label.is_empty()).then(|| text(label).font_size(theme.text_size).color(theme.text)))
 }
 
 /// What a slider goes between, by how much, and how its value is said to a screen reader, as in

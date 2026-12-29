@@ -1,6 +1,6 @@
 use guipui::component::{Action, Cx, bring_into_view, component, copy_with, focus_key, scroll_to_row};
 use guipui::element::{Element, column, input, list, row, scroll, text};
-use guipui::geometry::{Point, Size};
+use guipui::geometry::{Insets, Point, Size};
 use guipui::platform::MemoryClipboard;
 use guipui::ui::Ui;
 
@@ -51,4 +51,15 @@ fn text_to_copy_is_only_made_once_it_is_copied() {
     assert_eq!(clipboard.contents().as_deref(), Some("made"));
     ui.clipboard().write_clipboard("by the application");
     assert_eq!(clipboard.contents().as_deref(), Some("by the application"));
+}
+
+#[test]
+fn whats_brought_into_view_stays_clear_of_the_padding_that_the_rest_shows_through() {
+    let part = |place: i32| row().size(300, 20).key(format!("part-{place}")).on_press(());
+    let bar = Insets { bottom: 60.0, ..Insets::ZERO };
+    let parts = scroll().key("parts").height(180).padding(bar).children((0..50).map(part));
+    let mut ui = pressed(bring_into_view("part-30"), parts);
+    let shown = ui.rect("part-30");
+    assert!(shown.y >= 20.0 && shown.bottom() <= 140.0, "{shown:?}");
+    assert_eq!(ui.key_at(Point::new(10.0, 170.0)).as_deref(), Some("part-32"), "others go on under it");
 }

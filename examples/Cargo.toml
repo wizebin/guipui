@@ -5,7 +5,7 @@ members = ["animator", "byte-explorer", "contacts", "disk-space", "home", "kitch
 [workspace.package]
 edition = "2024"
 rust-version = "1.92"
-version = "0.4.1"
+version = "0.5.0"
 license = "MIT"
 publish = false
 

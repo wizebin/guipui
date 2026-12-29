@@ -214,6 +214,10 @@ pub mod table {
     pub mod builders;
     pub mod rsx;
 }
+pub mod swiped_pages {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod tabs {
     pub mod builders;
     pub mod rsx;

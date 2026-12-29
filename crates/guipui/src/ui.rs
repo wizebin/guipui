@@ -69,6 +69,10 @@ pub const STALE_PRESS_SECONDS: f32 = 5.0;
 pub const FRICTION: f32 = 2.0;
 pub const STOP_SPEED: f32 = 10.0;
 pub const FOCUS_MARGIN: f32 = 8.0;
+/// The least a clock takes that has a side of the screen to itself.
+const CLOCK_COLUMN: f32 = 56.0;
+/// Kept clear at the top where nothing is, for the screen's own corners are round.
+const CORNER: f32 = 8.0;
 pub const MOTION_MEMORY: f64 = 0.5;
 pub const SCROLL_MEMORY: f64 = 600.0;
 pub const SCROLL_STEP: f32 = 0.4;
@@ -532,8 +536,9 @@ impl<M: Clone> Ui<M> {
 
     fn fit_room(&mut self) {
         // What the keyboard covers at the bottom is no longer the interface's to stay clear of.
-        let bottom = (self.safe_area.bottom - self.keyboard).max(0.0);
-        let told = if self.fills_edges { Insets { bottom, ..self.safe_area } } else { Insets::ZERO };
+        let clear = self.clear_edges();
+        let bottom = (clear.bottom - self.keyboard).max(0.0);
+        let told = if self.fills_edges { Insets { bottom, ..clear } } else { Insets::ZERO };
         let covered = if self.fills_edges { self.covered.clone() } else { Vec::new() };
         let screen = Screen { size: self.room().size(), safe_area: told, covered, keyboard: self.keyboard };
         self.tree.set_screen(screen);
@@ -548,7 +553,28 @@ impl<M: Clone> Ui<M> {
 
     /// The part of it nothing of the system's is over, where menus and the like are kept.
     fn clear_room(&self) -> Rect {
-        self.within(Insets { bottom: self.safe_area.bottom.max(self.keyboard), ..self.safe_area })
+        let clear = self.clear_edges();
+        self.within(Insets { bottom: clear.bottom.max(self.keyboard), ..clear })
+    }
+
+    /// Where a folding phone is open, its clock is a column in a corner, and the system would have everything begin under
+    /// it. Staying beside it leaves far more room, and it's how the same phone has it folded.
+    fn clear_edges(&self) -> Insets {
+        let safe = self.safe_area;
+        let is_column = |rect: &&Rect| rect.y <= 0.0 && rect.height > rect.width && rect.width >= CLOCK_COLUMN;
+        let Some(clock) = self.covered.iter().find(is_column).filter(|_| safe.top > 0.0) else { return safe };
+        let within = |rect: &Rect| rect.x >= clock.x && rect.right() <= clock.right();
+        let at_right = clock.right() >= self.size.width;
+        let corner = at_right || clock.x <= 0.0;
+        if !corner || !self.covered.iter().all(within) || self.size.width < clock.width * 4.0 {
+            return safe;
+        }
+        let top = safe.top.min(CORNER);
+        if at_right {
+            Insets { top, right: safe.right.max(clock.width), ..safe }
+        } else {
+            Insets { top, left: safe.left.max(clock.width), ..safe }
+        }
     }
 
     fn within(&self, edges: Insets) -> Rect {

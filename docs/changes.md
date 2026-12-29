@@ -2,15 +2,26 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.5.0
 
-Nothing to change, unless you fill in every field of `Window`, `TextMenu` or `InputContent`, or match on every `Anchor` or `Blend`. They have
-a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
+`group::Edge` is now `AtEdge`, as there was another `Edge`. Otherwise there's nothing to change, unless you fill in every field of
+`Window`, `TextMenu`, `InputContent` or `MotionInput`, or match on every `Anchor`, `Blend` or `Request`. They have more than they had.
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **`cargo guipui update`** renews guipui's own files in a phone's project, and **`cargo guipui doctor`** says what's missing to build for one.
+- **`pages`** has pages follow a finger from one to the next, with tabs and marks of your own.
+- **`fade_edges`** fades what scrolls under a phone's clock.
+- **`.keyboard(Keyboard::Number)`** and others choose what a phone's keyboard has.
+- `Window::extra_fonts` adds fonts for icons and leaves the interface's own. `Window::clock` and `Request::Clock` make a phone's clock
+  black or white.
+- An iPhone Duo's clock counts as being at the side while the phone is open, as it does folded, so pages begin near the top.
+- The choices of `segmented` share the room it's given, and go on to another line rather than be cut short. A `switch` with no words has
+  no gap for them.
+- `cargo guipui run android --release` works before there's a key to sign with. In a project made earlier, copy the `release` lines of
+  a new one's `app/build.gradle.kts`.
+- A `wrap` is only as wide as what's in it, even if some of that has `.expand(..)`, as a `row` is.
+- `MotionInput::size` is how large the element is.
 - **`folder::own_folder`** is where an application can keep its files, on every system but the web.
-- `group::Edge` is now `AtEdge`, as there was another `Edge`.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
 - **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::on_told`** is told what
   they have to say. `Bench::called`, `Bench::answer` and `Bench::tell` stand in for them in a test.

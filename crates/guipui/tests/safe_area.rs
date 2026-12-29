@@ -63,3 +63,25 @@ fn the_field_thats_typed_in_moves_out_from_under_the_keyboard() {
     let after = ui.rect("field-13");
     assert!(after.y >= 50.0 && after.y + after.height <= 450.0, "{after:?}");
 }
+
+#[test]
+fn a_clock_thats_a_column_in_a_corner_is_stayed_beside_and_not_under() {
+    let size = Size::new(951.0, 669.0);
+    let edges = Insets { top: 82.0, ..BARS };
+    let told = |clock: Rect, fills: bool| {
+        let mut ui = Ui::new(size, component(page, ()));
+        ui.set_fills_edges(fills);
+        ui.set_safe_area(edges);
+        ui.set_covered(vec![Rect::new(clock.x + 18.0, 60.0, 37.0, 37.0), clock]);
+        (ui.rect("page"), ui.visible_texts().remove(0))
+    };
+    let clock = Rect::new(867.0, 0.0, 84.0, 110.0);
+    assert_eq!(told(clock, true).1, "669 8 30");
+    assert_eq!(told(clock, false).0, Rect::new(0.0, 8.0, 867.0, 631.0));
+    let recording = Rect { height: 177.0, ..clock };
+    assert_eq!(told(clock, false), told(recording, false), "it stays put as the clock grows");
+    let left = told(Rect { x: 0.0, ..clock }, false).0;
+    assert_eq!((left.x, left.right()), (84.0, 951.0));
+    let upright = Rect::new(530.0, 0.0, 139.0, 82.0);
+    assert_eq!(told(upright, true).1, "669 82 30", "one that's wider than tall has a band to itself");
+}

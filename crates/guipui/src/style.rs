@@ -34,10 +34,14 @@ impl<Across: Number, Down: Number> From<(Across, Down)> for Insets {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Length {
     Px(f32),
+    /// As large as what's in it.
     #[default]
     Fit,
+    /// A share of the room that's left, against the others that fill.
     Fill(f32),
+    /// A part of what it's in, where 1 is all.
     Parent(f32),
+    /// A part of the window, where 1 is all.
     Screen(f32),
 }
 

@@ -22,11 +22,22 @@ fn kind(asked: &Asked) -> &'static str {
 }
 
 /// Builds it, and gives the folder it's in.
-fn made(folder: &Path, asked: &Asked) -> Result<PathBuf, String> {
+fn made(folder: &Path, asked: &Asked, for_trying: bool) -> Result<PathBuf, String> {
     let script = folder.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
     let task = if asked.release { ":app:assembleRelease" } else { ":app:assembleDebug" };
-    show(Command::new(script).current_dir(folder).env("ANDROID_HOME", tools()?).args([task, "--quiet"]))?;
+    let mut gradle = Command::new(script);
+    gradle.current_dir(folder).env("ANDROID_HOME", tools()?).args([task, "--quiet"]);
+    if for_trying {
+        gradle.arg("-PforTrying");
+    }
+    show(&mut gradle)?;
     Ok(folder.join("app/build/outputs/apk").join(kind(asked)))
+}
+
+const UNSIGNED: &str = "It isn't signed, and no phone takes one that isn't. android/keystore.properties says what with";
+
+fn is_unsigned(package: &Path) -> bool {
+    package.to_string_lossy().ends_with("-unsigned.apk")
 }
 
 fn package_in(folder: &Path, kind: &str) -> Result<PathBuf, String> {
@@ -36,10 +47,10 @@ fn package_in(folder: &Path, kind: &str) -> Result<PathBuf, String> {
 }
 
 pub fn build(folder: &Path, asked: &Asked) -> Result<(), String> {
-    let package = package_in(&made(folder, asked)?, kind(asked))?;
+    let package = package_in(&made(folder, asked, false)?, kind(asked))?;
     println!("{}", package.display());
-    if package.to_string_lossy().ends_with("-unsigned.apk") {
-        println!("It isn't signed, and no phone takes one that isn't. android/keystore.properties says what with");
+    if is_unsigned(&package) {
+        println!("{UNSIGNED}");
     }
     Ok(())
 }
@@ -71,7 +82,10 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
     };
     let settings = std::fs::read_to_string(folder.join("app/build.gradle.kts")).map_err(|why| why.to_string())?;
     let id = id_in(&settings).ok_or("app/build.gradle.kts has no applicationId")?;
-    let package = package_in(&made(folder, asked)?, kind(asked))?;
+    let package = package_in(&made(folder, asked, true)?, kind(asked))?;
+    if is_unsigned(&package) {
+        return Err(UNSIGNED.to_owned());
+    }
     let phone = |doing: &[&str]| {
         let mut command = Command::new(&program);
         command.args(["-s", device]).args(doing);

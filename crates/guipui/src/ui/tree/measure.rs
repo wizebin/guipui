@@ -115,7 +115,7 @@ impl<M: Clone> Tree<M> {
             Kind::Wrap { axis } => {
                 let axis = *axis;
                 let lines = self.wrap_lines(index, axis, available, gap, pass);
-                let main = lines.iter().map(|line| line.main).fold(0.0, f32::max);
+                let main = lines.iter().map(|line| line.fit).fold(0.0, f32::max);
                 let crosses = lines.iter().map(|line| line.cross).sum::<f32>();
                 axis.size(main, crosses + gap * lines.len().saturating_sub(1) as f32)
             }
@@ -313,10 +313,11 @@ impl<M: Clone> Tree<M> {
             match lines.last_mut() {
                 Some(line) if line.main + gap + main <= space + 0.01 => {
                     line.main += gap + main;
+                    line.fit = line.main;
                     line.cross = line.cross.max(cross);
                     line.items.push((child, size));
                 }
-                _ => lines.push(WrapLine { main, cross, items: vec![(child, size)] }),
+                _ => lines.push(WrapLine { fit: main, main, cross, items: vec![(child, size)] }),
             }
         }
         if space.is_finite() {

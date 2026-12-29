@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use dispatch2::MainThreadBound;
 use guipui::geometry::{Insets, Point, Rect};
 use guipui::paint::Color;
-use guipui::platform::Preferences;
+use guipui::platform::{self, Preferences};
 use guipui::ui::edit::Typing;
 use objc2::ffi::objc_msgSend;
 use objc2::rc::Retained;
@@ -17,11 +17,11 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     NSValueUIGeometryExtensions, UIAccessibilityDarkerSystemColorsEnabled, UIAccessibilityIsReduceMotionEnabled,
-    UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UIOpenURLContext,
-    UIReturnKeyType, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIScrollViewDelegate,
-    UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextPosition, UITextSpellCheckingType,
-    UITextView, UITextViewDelegate, UITraitEnvironment, UIUserInterfaceStyle, UIView, UIWindowScene,
-    UIWindowSceneDelegate,
+    UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardType, UIKeyboardWillChangeFrameNotification,
+    UIOpenURLContext, UIReturnKeyType, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession,
+    UIScrollViewDelegate, UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextPosition,
+    UITextSpellCheckingType, UITextView, UITextViewDelegate, UITraitEnvironment, UIUserInterfaceStyle, UIView,
+    UIWindowScene, UIWindowSceneDelegate,
 };
 use winit::event_loop::EventLoopProxy;
 use winit::platform::ios::{StatusBarStyle, WindowExtIOS};
@@ -206,11 +206,20 @@ impl Writer {
                 UITextSpellCheckingType::Default,
             )
         };
+        let keys = match typing.keyboard {
+            platform::Keyboard::Words => UIKeyboardType::Default,
+            platform::Keyboard::Number => UIKeyboardType::NumberPad,
+            platform::Keyboard::Decimal => UIKeyboardType::DecimalPad,
+            platform::Keyboard::Phone => UIKeyboardType::PhonePad,
+            platform::Keyboard::Email => UIKeyboardType::EmailAddress,
+            platform::Keyboard::Web => UIKeyboardType::URL,
+        };
         let enter = if typing.multiline { UIReturnKeyType::Default } else { UIReturnKeyType::Done };
         self.set(sel!(setAutocapitalizationType:), capitals.0);
         self.set(sel!(setAutocorrectionType:), corrects.0);
         self.set(sel!(setSpellCheckingType:), checks.0);
         self.set(sel!(setReturnKeyType:), enter.0);
+        self.set(sel!(setKeyboardType:), keys.0);
         self.set(sel!(setSecureTextEntry:), isize::from(typing.masked));
         // It only looks at them as it opens.
         self.area.reloadInputViews();

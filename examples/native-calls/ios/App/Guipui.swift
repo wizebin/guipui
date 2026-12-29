@@ -1,7 +1,7 @@
 import UIKit
 
 /// The guipui this is from. `cargo guipui update` renews it.
-private let version = "0.4.1"
+private let version = "0.5.0"
 
 /// Rust's way to Swift, and back. Add your own calls in Calls.swift, and leave this as it is.
 @MainActor
