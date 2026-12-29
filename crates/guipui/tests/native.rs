@@ -148,3 +148,20 @@ fn touching_a_view_scrolls_nothing() {
     assert_eq!(ui.focused(), Some(before.id));
     assert_eq!(ui.native_views()[0].rect, before.rect);
 }
+
+#[test]
+fn a_view_stays_one_size_as_its_scrolled() {
+    let card = column().pad(17).child(column().height(40).radius(6).clip().child(web()));
+    let page = scroll().key("feed").fill().child(row().height(44)).child(card).child(row().height(3000));
+    for pixels in [1.0, 2.111, 3.0] {
+        let mut ui = on_a_phone(page.clone());
+        ui.set_pixel_snap(Some(pixels));
+        let first = ui.native_views()[0].clone();
+        for step in 1..100 {
+            ui.scroll_to("feed", f64::from(step) * 0.37);
+            let view = ui.native_views()[0].clone();
+            assert_eq!((view.size, view.scale), (first.size, 1.0), "at {pixels}, step {step}");
+            assert!(view.size.width >= view.rect.width - 0.001 && view.size.height >= view.rect.height - 0.001);
+        }
+    }
+}

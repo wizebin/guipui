@@ -188,6 +188,7 @@ final class NativeView {
 private struct Place {
     var rect = CGRect.zero
     var scale: CGFloat = 1
+    var size = CGSize.zero
     var seen = CGRect.zero
     var ways = 0
     var reachable = false
@@ -264,15 +265,16 @@ enum Natives {
         var at = 0
         order = []
         while at < numbers.count {
-            let covers = Int(numbers[at + 12])
-            var place = Place(rect: rect(at + 1), scale: numbers[at + 5], seen: rect(at + 6))
-            place.ways = Int(numbers[at + 10])
-            place.reachable = numbers[at + 11] == 1
-            place.covers = (0..<covers).map { rect(at + 13 + $0 * 4) }
+            let covers = Int(numbers[at + 14])
+            var place = Place(rect: rect(at + 1), scale: numbers[at + 5], seen: rect(at + 8))
+            place.size = CGSize(width: numbers[at + 6], height: numbers[at + 7])
+            place.ways = Int(numbers[at + 12])
+            place.reachable = numbers[at + 13] == 1
+            place.covers = (0..<covers).map { rect(at + 15 + $0 * 4) }
             let id = UInt32(numbers[at])
             order.append(id)
             if let native = views[id] { put(native, place) }
-            at += 13 + covers * 4
+            at += 15 + covers * 4
         }
     }
 
@@ -284,8 +286,8 @@ enum Natives {
         view.isHidden = !now
         view.accessibilityElementsHidden = !place.reachable
         if !now { return }
-        let size = CGSize(width: place.rect.width / place.scale, height: place.rect.height / place.scale)
-        let center = CGPoint(x: place.rect.midX, y: place.rect.midY)
+        let (size, corner) = (place.size, place.rect.origin)
+        let center = CGPoint(x: corner.x + size.width * place.scale / 2, y: corner.y + size.height * place.scale / 2)
         let scale = CGAffineTransform(scaleX: place.scale, y: place.scale)
         if view.transform != scale { view.transform = scale }
         if view.bounds.size != size { view.bounds.size = size }

@@ -1,6 +1,6 @@
 use crate::element::Kind;
 use crate::geometry::{Point, Rect, Size};
-use crate::id::IdMap;
+use crate::id::{IdMap, NodeId};
 use crate::paint::Color;
 use crate::style::Anchor;
 use crate::ui::layout::{Layout, Node, ScrollInfo};
@@ -31,6 +31,11 @@ impl<M: Clone> Tree<M> {
         index.reserve(nodes.len());
         index.extend(nodes.iter().enumerate().map(|(index, node)| (node.id, index)));
         Layout { nodes, index }
+    }
+
+    /// As it was laid out, whatever it's rounded to where it is.
+    pub(crate) fn size_of(&self, id: NodeId) -> Option<Size> {
+        self.index.get(&id).map(|index| self.at(*index).size)
     }
 
     fn emit_floats(&self, bounds: Rect, [room, clear]: [Rect; 2], taken: &mut Taken<M>) {

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fmt::{Debug, Formatter, Result as Written};
 use std::sync::Arc;
 
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::id::NodeId;
 
 /// What goes either way between Rust and Swift or Kotlin: words, or anything else as bytes.
@@ -79,6 +79,9 @@ pub struct NativeView {
     pub native: Arc<Native>,
     /// As it's shown, in the window.
     pub rect: Rect,
+    /// Its own, in whole pixels, which only laying it out again changes. `rect` can be a little off that as it moves, and a
+    /// view that's made another size for that would draw itself anew each time.
+    pub size: Size,
     /// How much larger than its own size it's shown.
     pub scale: f32,
     /// The part of it that nothing it's in cuts off, and empty when it's scrolled out of sight.

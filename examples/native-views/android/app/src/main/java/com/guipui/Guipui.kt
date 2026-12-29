@@ -170,6 +170,8 @@ class NativeView internal constructor(
 internal class Place(
     val rect: RectF = RectF(),
     val scale: Float = 1f,
+    val width: Int = 0,
+    val height: Int = 0,
     val seen: RectF = RectF(),
     val ways: Int = 0,
     val reachable: Boolean = false,
@@ -311,11 +313,13 @@ class Stage private constructor(
         val ids = mutableListOf<Int>()
         while (at < places.size) {
             val id = places[at].toInt()
-            val covers = List(places[at + 12].toInt()) { rect(at + 13 + it * 4) }
-            val (ways, reachable) = places[at + 10].toInt() to (places[at + 11] == 1f)
+            val covers = List(places[at + 14].toInt()) { rect(at + 15 + it * 4) }
+            val (ways, reachable) = places[at + 12].toInt() to (places[at + 13] == 1f)
             ids.add(id)
-            views[id]?.let { put(it, Place(rect(at + 1), places[at + 5], rect(at + 6), ways, reachable, covers)) }
-            at += 13 + covers.size * 4
+            val (width, height) = places[at + 6].roundToInt() to places[at + 7].roundToInt()
+            val place = Place(rect(at + 1), places[at + 5], width, height, rect(at + 8), ways, reachable, covers)
+            views[id]?.let { put(it, place) }
+            at += 15 + covers.size * 4
         }
         order = ids
         if (opaque) invalidate()
@@ -330,10 +334,8 @@ class Stage private constructor(
         if (!now) return
         view.importantForAccessibility =
             if (place.reachable) IMPORTANT_FOR_ACCESSIBILITY_AUTO else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        val width = (place.rect.width() / place.scale).roundToInt()
-        val height = (place.rect.height() / place.scale).roundToInt()
-        if (view.layoutParams.width != width || view.layoutParams.height != height) {
-            view.layoutParams = LayoutParams(width, height)
+        if (view.layoutParams.width != place.width || view.layoutParams.height != place.height) {
+            view.layoutParams = LayoutParams(place.width, place.height)
         }
         view.scaleX = place.scale
         view.scaleY = place.scale

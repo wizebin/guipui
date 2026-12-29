@@ -137,7 +137,7 @@ fn ways(ways: Ways) -> f32 {
     f32::from(u8::from(ways.up) | u8::from(ways.down) << 1 | u8::from(ways.left) << 2 | u8::from(ways.right) << 3)
 }
 
-/// For each: its number, where it is, how much larger than its size it's shown, what's seen of it, the ways things around
+/// For each: its number, where it is, how much larger than its size it's shown, that size, what's seen of it, the ways things around
 /// it scroll, whether it can be used, how many things cover it and where those are.
 fn places(views: &[NativeView], number: impl Fn(NodeId) -> u32, scale: f32) -> Vec<f32> {
     let rect = |rect: &Rect| [rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale];
@@ -145,7 +145,7 @@ fn places(views: &[NativeView], number: impl Fn(NodeId) -> u32, scale: f32) -> V
     for view in views {
         all.push(number(view.id) as f32);
         all.extend(rect(&view.rect));
-        all.push(view.scale);
+        all.extend([view.scale, view.size.width * scale, view.size.height * scale]);
         all.extend(rect(&view.seen));
         all.extend([ways(view.ways), f32::from(u8::from(view.reachable)), view.covers.len() as f32]);
         all.extend(view.covers.iter().flat_map(rect));

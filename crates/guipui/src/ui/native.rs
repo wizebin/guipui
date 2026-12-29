@@ -1,7 +1,7 @@
 use std::iter::successors;
 
 use crate::event::Response;
-use crate::geometry::{Axis, Point, Rect};
+use crate::geometry::{Axis, Point, Rect, Size};
 use crate::id::NodeId;
 use crate::native::{Data, NativeView, Ways};
 use crate::paint::display::transforms;
@@ -44,6 +44,9 @@ impl<M: Clone> Ui<M> {
             let native = node.native.clone()?;
             let rect = shown(&node.rect, moved(index));
             let seen = shown(&node.visible_rect(), moved(index));
+            let size = self.tree.size_of(node.id)?;
+            let pixels = self.pixel_snap.unwrap_or(1.0);
+            let whole = |along: f32| (along * pixels).ceil() / pixels;
             let over = nodes.iter().enumerate().skip(index + 1).filter(|(_, over)| over.is_there() && !over.disabled);
             let covers = over.filter(|(over, _)| !self.layout.is_within(*over, index));
             let covers = covers.map(|(over, node)| shown(&node.visible_rect(), moved(over)).intersect(&seen));
@@ -53,6 +56,7 @@ impl<M: Clone> Ui<M> {
                 label: node.semantics.as_ref().and_then(|semantics| semantics.label.clone()),
                 native,
                 rect,
+                size: Size::new(whole(size.width), whole(size.height)),
                 scale: if node.rect.width > 0.0 { rect.width / node.rect.width } else { 1.0 },
                 seen,
                 covers: covers.filter(|cover| !cover.is_empty()).collect(),
