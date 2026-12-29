@@ -1,5 +1,8 @@
 import UIKit
 
+/// The guipui this is from. `cargo guipui update` renews it.
+private let version = "0.4.1"
+
 /// Rust's way to Swift, and back. Add your own calls in Calls.swift, and leave this as it is.
 @MainActor
 enum Guipui {
@@ -42,6 +45,7 @@ enum Guipui {
 
     /// Starts the application, and never comes back.
     static func run() {
+        guipui_made_for(version)
         guipui_hear_calls { id, name, nameLength, data, length in
             let name = String(decoding: UnsafeBufferPointer(start: name, count: nameLength), as: UTF8.self)
             let call = Call(id: id, name: name, data: Data(UnsafeBufferPointer(start: data, count: length)))

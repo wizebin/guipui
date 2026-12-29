@@ -18,6 +18,7 @@ type ViewHearer =
     extern "C" fn(what: u8, view: u32, name: *const u8, name_length: usize, data: *const u8, length: usize);
 type Placer = extern "C" fn(places: *const f32, count: usize);
 
+static MADE_FOR: OnceLock<String> = OnceLock::new();
 static HEARER: OnceLock<Hearer> = OnceLock::new();
 static VIEWS: OnceLock<(ViewHearer, Placer)> = OnceLock::new();
 
@@ -29,6 +30,22 @@ unsafe fn copied(bytes: *const u8, length: usize) -> Vec<u8> {
     }
     // SAFETY: as this function's own.
     unsafe { std::slice::from_raw_parts(bytes, length) }.to_vec()
+}
+
+/// Which guipui `Guipui.swift` is from.
+///
+/// # Safety
+/// `version` has to end with a zero.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn guipui_made_for(version: *const c_char) {
+    // SAFETY: as this function's own.
+    let version = unsafe { std::ffi::CStr::from_ptr(version) };
+    let _ = MADE_FOR.set(version.to_string_lossy().into_owned());
+}
+
+/// `None` for an application that has no `Guipui.swift`.
+pub fn made_for() -> Option<String> {
+    MADE_FOR.get().cloned()
 }
 
 /// What does the calls, on the main thread. Before the application starts.

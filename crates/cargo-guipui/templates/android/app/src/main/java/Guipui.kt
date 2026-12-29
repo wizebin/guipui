@@ -2,6 +2,7 @@ package com.guipui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Path
@@ -9,8 +10,10 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -22,6 +25,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.annotation.Keep
+import androidx.core.view.WindowCompat
 import com.google.androidgamesdk.GameActivity
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -30,6 +34,9 @@ import kotlin.math.roundToInt
 
 /** Before the key of a view and before the name of what's asked of it. */
 private const val APART = '\u001f'
+
+/** The guipui this is from. `cargo guipui update` renews it. */
+private const val VERSION = "0.4.1"
 
 /** Rust's way to Kotlin, and back. Add your own calls in Calls.kt, and leave this as it is. */
 @Keep
@@ -68,6 +75,9 @@ object Guipui {
     }
 
     @JvmStatic
+    fun version() = VERSION
+
+    @JvmStatic
     fun hasViews() = making.isNotEmpty()
 
     @JvmStatic
@@ -88,6 +98,33 @@ object Guipui {
 
     @JvmStatic
     private external fun told(name: String, data: ByteArray)
+}
+
+/** What `MainActivity` is made from. Whatever that has for the window or for Rust goes before `super.onCreate`. */
+open class GuipuiActivity : GameActivity() {
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        // Used with keys, Android would tint all of it as the one thing that has the focus.
+        mSurfaceView.defaultFocusHighlightEnabled = false
+    }
+
+    override fun onCreateSurfaceView() {
+        super.onCreateSurfaceView()
+        Stage.set(this, mSurfaceView) { processMotionEvent(it) }
+    }
+
+    // guipui reads the link from here as it's come back to.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    // The interface runs once in a process, so another has to begin with a new one.
+    override fun onDestroy() {
+        Process.killProcess(Process.myPid())
+        super.onDestroy()
+    }
 }
 
 /** Something Rust has asked for. Answer it once, from any thread and whenever it's done. */
@@ -186,7 +223,7 @@ internal class Place(
  * they are, or they would come apart as they move. Without any views it isn't there, and guipui draws on GameActivity's own.
  */
 @SuppressLint("ViewConstructor")
-class Stage private constructor(
+internal class Stage private constructor(
     private val activity: GameActivity,
     private val surface: SurfaceView,
     private val touched: (MotionEvent) -> Boolean,

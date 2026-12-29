@@ -19,6 +19,9 @@ done
 for page in README.md docs/guide.md; do
     change "s/tag = \"v[0-9.]*\"/tag = \"v$version\"/; s/--tag v[0-9.]*/--tag v$version/" "$page"
 done
+for own in $(git ls-files '*/Guipui.swift' '*/Guipui.kt'); do
+    change "s/^\(private .* version = \)\".*\"\$/\1\"$version\"/; s/^\(private const val VERSION = \)\".*\"\$/\1\"$version\"/" "$own"
+done
 cargo update --workspace
 (cd examples && cargo update --workspace)
 echo "Commit it, then: git tag v$version && git push origin main v$version"

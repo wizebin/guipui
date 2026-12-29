@@ -30,10 +30,27 @@ pub(crate) fn is_light(color: Color) -> bool {
     0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.18
 }
 
+/// They're copied into each application, and so can be from another version than the crate is.
+#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+fn apart(file: &str, version: &str) -> Option<String> {
+    let own = env!("CARGO_PKG_VERSION");
+    (version != own).then(|| {
+        format!("{file} is from guipui {version}, and the crate is {own}. `cargo guipui update`, of {own}, renews it")
+    })
+}
+
 /// Runs what `phone_main` was given.
 #[doc(hidden)]
 pub fn run<Problem: Display>(main: impl FnOnce() -> Result<(), Problem>) {
     crate::logger::stand_in();
+    #[cfg(target_os = "ios")]
+    let theirs = ("Guipui.swift", native::made_for());
+    #[cfg(target_os = "android")]
+    let theirs = ("Guipui.kt", android::made_for());
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if let Some(why) = theirs.1.and_then(|version| apart(theirs.0, &version)) {
+        log::error!("{why}");
+    }
     if let Err(why) = main() {
         log::error!("{why}");
     }
@@ -43,7 +60,13 @@ pub fn run<Problem: Display>(main: impl FnOnce() -> Result<(), Problem>) {
 mod tests {
     use guipui::paint::Color;
 
-    use super::is_light;
+    use super::{apart, is_light};
+
+    #[test]
+    fn files_of_another_version_are_told_of() {
+        assert_eq!(apart("Guipui.kt", env!("CARGO_PKG_VERSION")), None);
+        assert!(apart("Guipui.kt", "0.0.1").unwrap().contains("cargo guipui update"));
+    }
 
     #[test]
     fn a_clock_shows_on_what_its_over() {

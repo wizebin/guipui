@@ -46,7 +46,8 @@ cargo install --git https://github.com/wizebin/guipui cargo-guipui
 cargo guipui update
 ```
 
-That installs the newest. For another, give its tag too, as `--tag v` and the version.
+That installs the newest. For another, give its tag too, as `--tag v` and the version. An application whose files are from another
+version than its guipui says so in the log as it starts.
 
 A phone starts the application from one line in `lib.rs`:
 

@@ -1,29 +1,11 @@
 package com.guipui.nativecalls
 
-import android.content.Intent
 import android.os.Bundle
-import android.os.Process
-import androidx.core.view.WindowCompat
-import com.google.androidgamesdk.GameActivity
+import com.guipui.GuipuiActivity
 
-class MainActivity : GameActivity() {
+class MainActivity : GuipuiActivity() {
     override fun onCreate(state: Bundle?) {
         addCalls()
         super.onCreate(state)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        // Used with keys, Android would tint all of it as the one thing that has the focus.
-        mSurfaceView.defaultFocusHighlightEnabled = false
-    }
-
-    // guipui reads the link from here as it's come back to.
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-    }
-
-    // The interface runs once in a process, so another has to begin with a new one.
-    override fun onDestroy() {
-        Process.killProcess(Process.myPid())
-        super.onDestroy()
     }
 }

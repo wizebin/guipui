@@ -93,6 +93,10 @@ desk. Show the first to whoever is there, and do without on the second.
 They run on the thread that draws, so do what takes long on another and answer from there. A large file is better written to
 the application's own folder by one side and read by the other, with only its path going across.
 
+Names are the whole application's, and the last to take one has it. That's no trouble among your own. For Swift and Kotlin that several
+applications are to share, begin each name with the library's, as in `camera/open`, and give it a Rust function so that nobody has
+to write it.
+
 ## A library made for the phone
 
 It goes into the phone's own project as in any other application, and is then used from `Calls.swift` or `Calls.kt`.
@@ -212,8 +216,7 @@ Guipui.view("web") { view ->
 - For a test, `ui.set_natives(true)` and then `ui.native_views()` says which there are and where, and `ui.native_told(..)` speaks for one.
   `Called::view` is the key of the view that a call was for.
 
-An Android project made earlier needs the `onCreateSurfaceView` of a new one's `MainActivity.kt`, and both need the newer `Guipui`
-files, from `cargo guipui update`. In an emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
+In an Android emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
 [`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both.
 
 ## On a desk, and in a test

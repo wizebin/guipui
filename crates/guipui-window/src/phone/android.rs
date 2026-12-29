@@ -309,6 +309,15 @@ fn ask_kotlin<Answer>(
     })
 }
 
+/// Which guipui `Guipui.kt` is from.
+pub fn made_for() -> Option<String> {
+    ask_kotlin("say which guipui it's from", |env, class| {
+        let version = env.call_static_method(class, jni_str!("version"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+        words(env, &version)
+    })
+    .flatten()
+}
+
 pub fn has_views() -> bool {
     let has = ask_kotlin("say whether it has views", |env, class| {
         env.call_static_method(class, jni_str!("hasViews"), jni_sig!("()Z"), &[])?.z()
