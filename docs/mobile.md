@@ -168,6 +168,23 @@ There's `Tick`, `Tap`, `Bump`, `Thud`, `Success`, `Warning` and `Failure`. Each 
 nothing for someone who has turned them off. An older Android has no `Success` or `Failure`, and leaves them out. It works on a page in
 Android's browsers too, and does nothing elsewhere. In a test, `Bench::requests` has them.
 
+## Playing while it's locked
+
+An iPhone stops an application soon after it's left or the phone is locked, unless it's playing something. For that, make its sound
+with `Sounds::for_media()`, don't `rest` it in `App::showing`, and have `ios/App/Info.plist` say so:
+
+```xml
+<key>UIBackgroundModes</key>
+<array>
+	<string>audio</string>
+</array>
+```
+
+It's stopped a few seconds after the last sound ends, so a pause between two that belong together has to be part of a `stream`.
+The system's own voices, `AVSpeechSynthesizer`, are for Swift to call, and share this session. The buttons on the lock screen are Swift's
+too, with `MPRemoteCommandCenter`: [native.md](native.md) has how the two talk. On Android, going on for long takes a foreground service in
+Kotlin, which guipui doesn't make.
+
 ## Links into it
 
 `Request::Visit` opens a page or a letter. To be opened by links of your own, set `Window::scheme` and say so to the system.

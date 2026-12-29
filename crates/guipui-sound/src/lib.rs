@@ -10,7 +10,8 @@
 //! sounds.play_as(&beep, Manner { speed: 1.5, side: -0.5, ..Manner::default() });
 //! ```
 //!
-//! On an iPhone it's quiet when the phone is, and plays beside music from elsewhere. A page can only be heard once
+//! On an iPhone it's quiet when the phone is, and plays beside music from elsewhere, unless it's made with
+//! `Sounds::for_media`. A page can only be heard once
 //! something on it has been pressed.
 
 mod device;
@@ -97,15 +98,27 @@ impl Default for Sounds {
 }
 
 impl Sounds {
-    /// The device is opened when there's first something to play, and away from this thread.
+    /// For what goes with an application, such as a game's music. The device is opened when there's first something to
+    /// play, and away from this thread.
     pub fn new() -> Sounds {
-        let mixer = Arc::new(Mutex::new(Mixer::new()));
+        Sounds::made(false)
+    }
+
+    /// For what somebody opens an application to hear, such as music or a book read aloud. An iPhone plays it even when
+    /// silenced, and stops what other applications play. With `audio` among the `UIBackgroundModes` of `Info.plist`
+    /// it goes on once the phone is locked too.
+    pub fn for_media() -> Sounds {
+        Sounds::made(true)
+    }
+
+    fn made(media: bool) -> Sounds {
+        let mixer = Arc::new(Mutex::new(Mixer::new(media)));
         Sounds { keeper: Some(Keeper::new(mixer.clone())), mixer }
     }
 
     /// Never heard, for tests. `take` gives what would have been.
     pub fn unheard() -> Sounds {
-        Sounds { mixer: Arc::new(Mutex::new(Mixer::new())), keeper: None }
+        Sounds { mixer: Arc::new(Mutex::new(Mixer::new(false))), keeper: None }
     }
 
     /// The next so many moments of an `unheard` one, left and right.

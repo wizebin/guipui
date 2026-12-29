@@ -1335,7 +1335,9 @@ music.stop(2.0);
   again after a few quiet seconds, so it doesn't keep a computer awake. A page goes on until `rest`.
 - `stream` takes any `Iterator<Item = f32>`, and asks it for samples as they're heard. It can't wait for a file or a lock.
 - In `App::showing`, call `sounds.rest(!showing.seen)`, or a phone goes on playing in a pocket.
-- An iPhone's silent switch silences it, and music from elsewhere goes on.
+- An iPhone in silent mode silences it, and music from elsewhere goes on. That's right for a game. Where sound is what the
+  application is for, as with music or a book read aloud, make it with `Sounds::for_media()`: it's heard in silent mode, and other
+  music stops. [Going on once the phone is locked](mobile.md#playing-while-its-locked) takes a line more.
 - A browser plays nothing until something on the page has been pressed.
 - With nothing to play on, it's silent and says so in the log.
 - In a test, `Sounds::unheard()` plays nothing, and `take` gives what would have been heard.

@@ -4,6 +4,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Error, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig, default_host};
 
+#[cfg(target_os = "ios")]
+use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryAmbient, AVAudioSessionCategoryPlayback};
+
 use crate::mixer::{Shared, lock};
 
 /// What plays the mixer aloud.
@@ -14,16 +17,15 @@ pub struct Device {
     broken: Arc<AtomicBool>,
 }
 
-/// As a game does: quiet when the phone is, and beside whatever else is playing.
+/// The system decides by this whether it's heard while the phone is silenced or locked, and beside what else.
 #[cfg(target_os = "ios")]
-fn keep_to_ourselves() {
-    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryAmbient};
-    // SAFETY: the category is one of the system's own, and only looked at.
-    let kept = unsafe {
-        AVAudioSessionCategoryAmbient.map(|category| AVAudioSession::sharedInstance().setCategory_error(category))
-    };
-    if let Some(Err(why)) = kept {
-        log::warn!("sound couldn't be set to play beside others: {why}");
+fn say_what_for(media: bool) {
+    // SAFETY: these are the system's own, and only looked at.
+    let kind = unsafe { if media { AVAudioSessionCategoryPlayback } else { AVAudioSessionCategoryAmbient } };
+    // SAFETY: as above.
+    let said = kind.map(|kind| unsafe { AVAudioSession::sharedInstance().setCategory_error(kind) });
+    if let Some(Err(why)) = said {
+        log::warn!("the system couldn't be told what the sound is for: {why}");
     }
 }
 
@@ -51,7 +53,7 @@ fn open_as<Sample: SizedSample + FromSample<f32>>(
 impl Device {
     pub fn open(mixer: &Shared) -> Result<Device, Error> {
         #[cfg(target_os = "ios")]
-        keep_to_ourselves();
+        say_what_for(lock(mixer).media);
         let device = default_host().default_output_device().ok_or_else(|| Error::new(ErrorKind::DeviceNotAvailable))?;
         let supported = device.default_output_config()?;
         let (format, config) = (supported.sample_format(), supported.config());

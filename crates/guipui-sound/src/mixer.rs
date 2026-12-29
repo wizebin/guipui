@@ -100,6 +100,9 @@ pub struct Mixer {
     volume: f32,
     wanted: f32,
     pub resting: bool,
+    /// It's what the application is for, rather than something beside that.
+    #[cfg_attr(not(target_os = "ios"), expect(dead_code))]
+    pub media: bool,
 }
 
 pub type Shared = Arc<Mutex<Mixer>>;
@@ -114,8 +117,8 @@ fn pressed(sample: f32) -> f32 {
 }
 
 impl Mixer {
-    pub fn new() -> Mixer {
-        Mixer { voices: Vec::with_capacity(MOST), volume: 1.0, wanted: 1.0, resting: false }
+    pub fn new(media: bool) -> Mixer {
+        Mixer { voices: Vec::with_capacity(MOST), volume: 1.0, wanted: 1.0, resting: false, media }
     }
 
     fn add(&mut self, source: Source, rate: u32, manner: Manner) -> Arc<Control> {
