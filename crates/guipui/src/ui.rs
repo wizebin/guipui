@@ -299,6 +299,8 @@ pub struct Ui<M> {
     overlay: Option<Overlay>,
     shades: bool,
     reveals_caret: bool,
+    /// Where a phone's keyboard has slid the caret to, in what the field lays out. It's drawn at the nearest letter.
+    slid: Option<Point>,
     tab_leaves: Option<NodeId>,
     did: Option<Arc<str>>,
     proxy: Proxy,
@@ -388,6 +390,7 @@ impl<M: Clone> Ui<M> {
             overlay: None,
             shades: true,
             reveals_caret: false,
+            slid: None,
             tab_leaves: None,
             did: None,
             proxy: Proxy::default(),

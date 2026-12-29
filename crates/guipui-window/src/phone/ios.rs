@@ -1,25 +1,27 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use dispatch2::MainThreadBound;
-use guipui::geometry::{Insets, Rect};
+use guipui::geometry::{Insets, Point, Rect};
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use guipui::ui::edit::Typing;
 use objc2::ffi::objc_msgSend;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{
-    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSRange, NSRect, NSSet, NSString, NSURL, NSValue,
+    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect, NSSet, NSString, NSURL,
+    NSValue,
 };
 use objc2_ui_kit::{
     NSValueUIGeometryExtensions, UIAccessibilityDarkerSystemColorsEnabled, UIAccessibilityIsReduceMotionEnabled,
     UIApplication, UIKeyboardFrameEndUserInfoKey, UIKeyboardWillChangeFrameNotification, UIOpenURLContext,
     UIReturnKeyType, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIScrollViewDelegate,
-    UITextAutocapitalizationType, UITextAutocorrectionType, UITextSpellCheckingType, UITextView, UITextViewDelegate,
-    UITraitEnvironment, UIUserInterfaceStyle, UIView, UIWindowScene, UIWindowSceneDelegate,
+    UITextAutocapitalizationType, UITextAutocorrectionType, UITextInput, UITextPosition, UITextSpellCheckingType,
+    UITextView, UITextViewDelegate, UITraitEnvironment, UIUserInterfaceStyle, UIView, UIWindowScene,
+    UIWindowSceneDelegate,
 };
 use winit::event_loop::EventLoopProxy;
 use winit::platform::ios::{StatusBarStyle, WindowExtIOS};
@@ -123,19 +125,58 @@ define_class!(
     }
 );
 
+define_class!(
+    // SAFETY: a text view can be made from, and this has no `Drop`.
+    #[unsafe(super(UITextView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "GuipuiArea"]
+    #[ivars = Cell<Option<NSPoint>>]
+    struct Area;
+
+    // Its text isn't laid out as what's drawn is, so where a sliding finger puts the caret isn't for it to say.
+    impl Area {
+        #[unsafe(method(beginFloatingCursorAtPoint:))]
+        fn slides(&self, at: NSPoint) {
+            self.ivars().set(Some(at));
+            wake(Wake::Slid(None));
+        }
+
+        #[unsafe(method(updateFloatingCursorAtPoint:))]
+        fn slid(&self, at: NSPoint) {
+            if let Some(before) = self.ivars().replace(Some(at)) {
+                wake(Wake::Slid(Some(Point::new((at.x - before.x) as f32, (at.y - before.y) as f32))));
+            }
+        }
+
+        #[unsafe(method(endFloatingCursor))]
+        fn let_go(&self) {
+            self.ivars().set(None);
+            wake(Wake::Slid(None));
+        }
+
+        // Asked for all the while, and once more as the finger lifts.
+        #[unsafe(method_id(closestPositionToPoint:))]
+        fn nearest(&self, _at: NSPoint) -> Option<Retained<UITextPosition>> {
+            self.selectedTextRange().map(|range| range.end())
+        }
+    }
+);
+
 thread_local! {
     static WRITER: RefCell<Option<Writer>> = const { RefCell::new(None) };
 }
 
 /// The system's own field, unseen, for its keyboard to type in.
 struct Writer {
-    area: Retained<UITextView>,
+    area: Retained<Area>,
     mirror: Mirror,
 }
 
 impl Writer {
     fn made(window: &Window, main: MainThreadMarker) -> Option<Writer> {
-        let area = UITextView::new(main);
+        let area = Area::alloc(main).set_ivars(Cell::new(None));
+        // SAFETY: the `init` it has from what it's made from.
+        let area: Retained<Area> = unsafe { msg_send![super(area), init] };
         area.setAlpha(0.0);
         // A finger is always for what's drawn.
         area.setUserInteractionEnabled(false);
@@ -147,7 +188,7 @@ impl Writer {
 
     /// It hands these on to something of its own, which objc2 takes for not having them.
     fn set(&self, setter: Sel, value: isize) {
-        type Setter = unsafe extern "C-unwind" fn(*const UITextView, Sel, isize);
+        type Setter = unsafe extern "C-unwind" fn(*const Area, Sel, isize);
         // SAFETY: every setter it's given takes a whole number, or a BOOL that's read from the low end of one.
         unsafe {
             let send: Setter = std::mem::transmute(objc_msgSend as unsafe extern "C-unwind" fn());

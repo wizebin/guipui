@@ -401,6 +401,9 @@ enum Wake {
     View(Saying),
     #[cfg(target_os = "ios")]
     Finger(TouchPhase, Point),
+    /// How far the keyboard slid the caret, or that it let go of it.
+    #[cfg(target_os = "ios")]
+    Slid(Option<Point>),
     #[cfg(target_os = "macos")]
     Reopened,
 }

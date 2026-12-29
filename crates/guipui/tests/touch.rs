@@ -289,3 +289,38 @@ fn the_menu_follows_what_is_picked_as_the_keyboard_opens() {
     let (menu, field) = (ui.rect("text-menu-Copy"), ui.rect("field"));
     assert!(field.bottom() <= 350.0 && menu.bottom() < field.y + 12.0 && menu.y > field.y - 80.0, "{menu:?} {field:?}");
 }
+
+fn slid(ui: &mut Ui<Msg>, x: f32, y: f32) -> usize {
+    ui.slide_caret(Some(Point::new(x, y)));
+    let typing = ui.typing().unwrap();
+    assert_eq!(typing.anchor, typing.caret);
+    typing.caret
+}
+
+#[test]
+fn a_caret_slid_from_the_keyboard_stays_in_its_only_line() {
+    let field = input("evolved").key("field").width(300).height(40).on_change(|_: &str| None::<Msg>);
+    let mut ui: Ui<Msg> = Ui::new(Size::new(400.0, 200.0), field);
+    ui.focus_key("field");
+    ui.type_over(3, 3, "", 3, 3);
+    assert_eq!(slid(&mut ui, 0.0, 80.0), 3, "there's nothing below");
+    assert_eq!(slid(&mut ui, 0.0, -200.0), 3, "or above");
+    assert_eq!(slid(&mut ui, -500.0, 0.0), 0);
+    assert!(slid(&mut ui, 12.0, 0.0) > 0, "it comes back as soon as the finger does");
+    assert_eq!(slid(&mut ui, 500.0, 0.0), 7);
+}
+
+#[test]
+fn a_caret_slid_from_the_keyboard_goes_through_the_lines_as_theyre_drawn() {
+    let words = "one two three four five six seven eight";
+    let field = input(words).multiline().key("field").on_change(|_: &str| None::<Msg>);
+    let mut ui: Ui<Msg> = Ui::new(Size::new(90.0, 300.0), field);
+    ui.focus_key("field");
+    ui.type_over(0, 0, "", 2, 2);
+    let second = slid(&mut ui, 0.0, 20.0);
+    assert!(second > 2 && second < words.len(), "{second}");
+    assert!(slid(&mut ui, 0.0, 20.0) > second);
+    assert!(slid(&mut ui, 0.0, 900.0) < words.len(), "it's still no further along");
+    ui.slide_caret(None);
+    assert_eq!(slid(&mut ui, 0.0, -900.0), 2);
+}

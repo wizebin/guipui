@@ -2,10 +2,16 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::element::Replaced;
 use crate::event::Response;
+use crate::geometry::Point;
 use crate::ui::Ui;
 use crate::ui::edit::Typing;
+
+/// About how wide one is, in points.
+const A_LETTER: f32 = 9.0;
 
 impl<M: Clone> Ui<M> {
     pub(super) fn focused_entry(&self) -> Option<usize> {
@@ -39,6 +45,23 @@ impl<M: Clone> Ui<M> {
             self.act(compose(composing), &mut messages);
         }
         Response { messages, consumed: true }
+    }
+
+    /// How its text is laid out is its own to know, so it's told a letter at a time.
+    pub(super) fn slide_in_entry(&mut self, by: Point) -> Response<M> {
+        let Some(typing) = self.typing_entry() else { return Response::ignored() };
+        let slid = self.slid.unwrap_or_default().x + by.x;
+        let steps = (slid / A_LETTER).trunc();
+        self.slid = Some(Point::new(slid - steps * A_LETTER, 0.0));
+        let steps = steps as isize;
+        if steps == 0 {
+            return Response::consumed();
+        }
+        let ends: Vec<usize> =
+            typing.text.grapheme_indices(true).map(|(at, _)| at).chain([typing.text.len()]).collect();
+        let now = ends.partition_point(|end| *end < typing.caret);
+        let caret = ends[now.saturating_add_signed(steps).min(ends.len() - 1)];
+        self.replace_in_entry(caret..caret, "", caret, caret)
     }
 
     pub(super) fn replace_in_entry(

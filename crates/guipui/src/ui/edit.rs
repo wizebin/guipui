@@ -1339,6 +1339,37 @@ impl<M: Clone> Ui<M> {
         })
     }
 
+    /// Moves the caret of the focused field as a finger moves over the keyboard of a phone, by how far it went since last
+    /// told. `None` is that it was lifted.
+    pub fn slide_caret(&mut self, by: Option<Point>) -> Response<M> {
+        let Some(by) = by else {
+            self.slid = None;
+            return Response::consumed();
+        };
+        self.refresh();
+        let Some((index, content)) = self.focused_input() else { return self.slide_in_entry(by) };
+        let id = self.layout.nodes[index].id;
+        let view = self.view(index, &content);
+        let (caret, _) = self.ends(id, &content.text.text);
+        let (Some(first), Some(last)) = (view.lines.first(), view.lines.last()) else { return Response::ignored() };
+        let middle = |line: &TextLine| line.top + line.height * 0.5;
+        let from = self.slid.unwrap_or_else(|| {
+            let (line, along) = view.place(content.shown_index(caret));
+            Point::new(along, middle(&view.lines[line]))
+        });
+        // Past the text it goes nowhere, so that it comes back as soon as the finger does.
+        let left = view.lines.iter().map(TextLine::left).fold(f32::INFINITY, f32::min);
+        let right = view.lines.iter().map(TextLine::right).fold(left, f32::max);
+        let to = Point::new((from.x + by.x).clamp(left, right), (from.y + by.y).clamp(middle(first), middle(last)));
+        self.slid = Some(to);
+        let (under, _) = view.nearest(view.line_at(to.y), to.x);
+        self.place_caret(id, under, under);
+        self.reveals_caret = true;
+        let mut response = Response::consumed();
+        self.report(&mut response.messages);
+        response
+    }
+
     /// Replaces the bytes of the focused field from `start` to `end`, and selects from `anchor` to `caret` in the
     /// result.
     pub fn type_over(&mut self, start: usize, end: usize, with: &str, anchor: usize, caret: usize) -> Response<M> {

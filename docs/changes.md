@@ -17,6 +17,7 @@ a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
 - **Scrolling** by finger glides about as far as Apple's own does, keeps the speed a flick had, and stops when the finger did. It moves in
   even steps, 120 times a second on an iPhone that can, and goes on while a view of the phone's own scrolls.
 - **A finger held in a field** carries the cursor with it, a letter at a time, under a magnifier. Lifted where it was, it picks the word.
+- **Sliding on an iPhone's space bar** moves the cursor through the lines as they're drawn.
 - **Long code** scrolls at the same speed however many lines it has.
 - **A phone's own fonts** write code, emoji and whatever else the one guipui brings can't, and `MONOSPACE` names the phone's.
 - **`Blend::Erase`** takes away what's behind instead of drawing on it.

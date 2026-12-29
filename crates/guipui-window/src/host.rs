@@ -1046,6 +1046,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             Wake::Finger(phase, position) => {
                 self.touched(MAIN, FROM_VIEW, phase, position);
             }
+            #[cfg(target_os = "ios")]
+            Wake::Slid(by) => {
+                let response = self.main.ui.slide_caret(by);
+                self.main.redraw();
+                self.deliver(response.messages);
+            }
             #[cfg(target_arch = "wasm32")]
             Wake::Pasted => self.paste(),
             #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
