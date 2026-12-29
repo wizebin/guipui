@@ -65,9 +65,9 @@ pub fn devices(listed: &str) -> Vec<&str> {
         .collect()
 }
 
-/// What Gradle was told the application's id is.
-fn id_in(settings: &str) -> Option<&str> {
-    settings.lines().map(str::trim).find(|line| line.starts_with("applicationId"))?.split('"').nth(1)
+/// What Gradle was told something is, such as the application's id.
+fn told<'settings>(settings: &'settings str, name: &str) -> Option<&'settings str> {
+    settings.lines().map(str::trim).find(|line| line.starts_with(name))?.split('"').nth(1)
 }
 
 pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
@@ -81,7 +81,9 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
         (None, several) => return Err(format!("which one? --device is one of {}", several.join(", "))),
     };
     let settings = std::fs::read_to_string(folder.join("app/build.gradle.kts")).map_err(|why| why.to_string())?;
-    let id = id_in(&settings).ok_or("app/build.gradle.kts has no applicationId")?;
+    let id = told(&settings, "applicationId").ok_or("app/build.gradle.kts has no applicationId")?;
+    // The Kotlin stays where it was when an id is changed.
+    let kotlin = told(&settings, "namespace").unwrap_or(id);
     let package = package_in(&made(folder, asked, true)?, kind(asked))?;
     if is_unsigned(&package) {
         return Err(UNSIGNED.to_owned());
@@ -94,7 +96,10 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
     show(phone(&["install", "-r"]).arg(package))?;
     heard(&mut phone(&["shell", "am", "force-stop", id]))?;
     heard(&mut phone(&["logcat", "-c"]))?;
-    heard(&mut phone(&["shell", "am", "start", "-W", "-n", &format!("{id}/.MainActivity")]))?;
+    let started = heard(&mut phone(&["shell", "am", "start", "-W", "-n", &format!("{id}/{kotlin}.MainActivity")]))?;
+    if let Some(why) = started.lines().find(|line| line.starts_with("Error:")) {
+        return Err(format!("it couldn't be started. {why}"));
+    }
     let process = phone(&["shell", "pidof", id]).output().map_err(|why| why.to_string())?;
     let process = String::from_utf8_lossy(&process.stdout).into_owned();
     if process.trim().is_empty() {
@@ -106,7 +111,7 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{devices, id_in};
+    use super::{devices, told};
 
     #[test]
     fn only_phones_that_answer_are_counted() {
@@ -116,9 +121,10 @@ mod tests {
 
     #[test]
     fn the_id_is_read_from_gradles_settings() {
+        let settings = "    namespace = \"a.b\"\n    applicationId = \"com.example.app\"\n";
         assert_eq!(
-            id_in("    namespace = \"a.b\"\n    applicationId = \"com.example.app\"\n"),
-            Some("com.example.app")
+            (told(settings, "applicationId"), told(settings, "namespace")),
+            (Some("com.example.app"), Some("a.b"))
         );
     }
 }

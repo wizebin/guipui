@@ -16,5 +16,5 @@ INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPo
 INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 ARCHS = arm64
 LIBRARY_SEARCH_PATHS = $(inherited) $(BUILT_PRODUCTS_DIR)
-OTHER_LDFLAGS = $(inherited) -lguipui_app -framework UIKit -framework Metal -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation
+OTHER_LDFLAGS = $(inherited) -lguipui_app "@$(BUILT_PRODUCTS_DIR)/guipui_app.links"
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks
