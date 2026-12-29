@@ -262,7 +262,8 @@ impl Renderer {
             source: wgpu::ShaderSource::Wgsl(shader_source().into()),
         });
         let shapes = Shapes { layout, module, format };
-        let pipeline = shapes.pipeline(&device, Put::Blend(Blend::Normal));
+        let usual = Put::Blend(Blend::Normal);
+        let pipeline = shapes.pipeline(&device, usual);
         let linear = |address: wgpu::AddressMode| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: address,
@@ -281,9 +282,10 @@ impl Renderer {
         Renderer {
             device,
             queue,
+            // Making another takes a phone several frames.
+            puts: HashMap::from([(usual, pipeline.clone())]),
             pipeline,
             shapes,
-            puts: HashMap::new(),
             blur: None,
             white,
             layer_textures: LayerTextures::default(),
