@@ -252,6 +252,7 @@ Guipui.view("web") { view ->
   empty inside one, so pad around the element if it reaches an edge.
 - **Touches** are for whichever of the two they begin on. A drag on a view is for what it says `scrolls`, for as long as that can go that
   way, then for what the element is in. With `takesDrags`, every drag is the view's own, as for a map.
+  While what it's in still glides from a flick, a finger put down on a view stops that, and the view doesn't hear of it.
 - **Typing** goes to whichever has the focus, and the keyboard passes between them.
 - **Back on Android** closes what's open over the view, then asks its `onBack`, then does what it does without one.
 - In a `list`, a view goes as its row is scrolled well out of sight, and another is made as it comes back. Keep what matters in Rust.

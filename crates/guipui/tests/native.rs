@@ -165,3 +165,22 @@ fn a_view_stays_one_size_as_its_scrolled() {
         }
     }
 }
+
+#[test]
+fn a_finger_on_it_while_what_its_in_glides_is_for_that() {
+    let page = scroll().key("page").fill().child(column().child(web().height(60)).child(row().height(4000)));
+    let mut ui = on_a_phone(page);
+    let (pointer, kind, touched) = (PointerId(1), PointerKind::Touch, Point::new(50.0, 10.0));
+    let at = |y: f32| Point::new(50.0, y);
+    ui.handle(Event::PointerDown { pointer, position: at(90.0), kind });
+    for y in [85.0, 80.0, 75.0, 70.0] {
+        ui.handle(Event::PointerMove { pointer, position: at(y), kind });
+        ui.tick(1.0 / 60.0);
+    }
+    assert!(ui.native_at(touched).is_some());
+    ui.handle(Event::PointerUp { pointer, position: at(70.0) });
+    assert!(ui.coasting() && ui.native_at(touched).is_none());
+    ui.handle(Event::PointerDown { pointer, position: touched, kind });
+    ui.handle(Event::PointerUp { pointer, position: touched });
+    assert!(!ui.coasting() && ui.native_at(touched).is_some());
+}

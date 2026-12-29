@@ -194,8 +194,11 @@ private struct Place {
     var reachable = false
     var covers: [CGRect] = []
 
+    /// A finger put down while what it's in glides is to stop that.
+    var gliding: Bool { ways & 16 != 0 }
+
     func has(_ point: CGPoint) -> Bool {
-        reachable && seen.contains(point) && !covers.contains { $0.contains(point) }
+        reachable && !gliding && seen.contains(point) && !covers.contains { $0.contains(point) }
     }
 }
 
@@ -339,10 +342,13 @@ private final class Handover: UIGestureRecognizer {
     private static let slop: CGFloat = 7
     private var native: NativeView?
     private var began = CGPoint.zero
+    private var last = CGPoint.zero
     private var finger: UITouch?
+    private var told = false
 
     init() {
         super.init(target: nil, action: nil)
+        addTarget(self, action: #selector(tellAll))
         delaysTouchesEnded = false
     }
 
@@ -354,12 +360,14 @@ private final class Handover: UIGestureRecognizer {
         finger = touch
         began = touch.location(in: nil)
         native = Natives.at(began)
+        last = began
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let finger, touches.contains(finger) else { return }
         let now = finger.location(in: nil)
-        if state != .possible { return tell(1, now) }
+        last = now
+        if state != .possible { return state = .changed }
         let (across, down) = (now.x - began.x, now.y - began.y)
         if hypot(across, down) < Handover.slop { return }
         let (sideways, back) = (abs(across) > abs(down), abs(across) > abs(down) ? across > 0 : down > 0)
@@ -367,23 +375,40 @@ private final class Handover: UIGestureRecognizer {
               !scrolls(native.scrolls, sideways, back)
         else { return state = .failed }
         state = .began
-        tell(0, began)
-        tell(1, now)
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { end(touches, 2) }
+    /// What scrolls in the view waits until this has made up its mind, or both could take the same finger.
+    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
+        other === native?.scrolls?.panGestureRecognizer
+    }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { end(touches, 3) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { end(touches, .ended) }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { end(touches, .cancelled) }
 
     override func reset() {
         (native, finger) = (nil, nil)
     }
 
-    private func end(_ touches: Set<UITouch>, _ phase: UInt8) {
+    private func end(_ touches: Set<UITouch>, _ way: State) {
         guard let finger, touches.contains(finger) else { return }
-        if state == .possible { return state = .failed }
-        tell(phase, finger.location(in: nil))
-        state = phase == 2 ? .ended : .cancelled
+        last = finger.location(in: nil)
+        state = state == .possible ? .failed : way
+    }
+
+    /// Only once UIKit has settled whose the finger is. Whatever begins here has to end here, or guipui thinks it's still held.
+    @objc private func tellAll() {
+        let taken = state == .cancelled || state == .failed
+        if !told && !taken {
+            told = true
+            tell(0, began)
+        }
+        if !told { return }
+        if !taken { tell(1, last) }
+        if taken || state == .ended {
+            told = false
+            tell(taken ? 3 : 2, last)
+        }
     }
 
     private func tell(_ phase: UInt8, _ point: CGPoint) {

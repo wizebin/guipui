@@ -176,7 +176,10 @@ internal class Place(
     val ways: Int = 0,
     val reachable: Boolean = false,
     val covers: List<RectF> = emptyList(),
-)
+) {
+    /** A finger put down while what it's in glides is to stop that. */
+    val gliding get() = ways and 16 != 0
+}
 
 /**
  * The views there are, and over them what guipui draws, which is clear where they show. It's drawn in the same window as
@@ -355,7 +358,7 @@ class Stage private constructor(
         return super.drawChild(canvas, child, time).also { canvas.restoreToCount(kept) }
     }
 
-    /** The one that has a finger put down here. */
+    /** The one that's in front here, unless something of guipui's is over it. */
     private fun at(x: Float, y: Float): NativeView? {
         val found = order.asReversed().mapNotNull { views[it] }.firstOrNull { it.place.seen.contains(x, y) } ?: return null
         return found.takeIf { it.place.reachable && it.place.covers.none { cover -> cover.contains(x, y) } }
@@ -385,7 +388,7 @@ class Stage private constructor(
     }
 
     private fun begin(event: MotionEvent) {
-        native = at(event.x, event.y)
+        native = at(event.x, event.y)?.takeIf { !it.place.gliding }
         whose = if (native == null) Whose.GUIPUI else Whose.UNDECIDED
         began?.recycle()
         began = MotionEvent.obtain(event)

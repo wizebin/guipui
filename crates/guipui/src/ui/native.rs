@@ -71,6 +71,8 @@ impl<M: Clone> Ui<M> {
         let mut ways = Ways::default();
         for outer in successors(node.parent, |index| self.layout.nodes[*index].parent) {
             for info in self.layout.nodes[outer].tracks() {
+                let state = self.scrolls.get(&(self.layout.nodes[outer].id, info.axis));
+                ways.gliding |= state.is_some_and(|state| state.velocity != 0.0);
                 let (back, on) = (info.offset > AT_END, info.offset < info.max_offset() - AT_END);
                 match info.axis {
                     Axis::Vertical => (ways.up, ways.down) = (ways.up || on, ways.down || back),
@@ -110,10 +112,10 @@ impl<M: Clone> Ui<M> {
         asks(node).then_some(node.id)
     }
 
-    /// The view that's nearest the front at this point, unless something is over it there.
+    /// The view that a finger put down at this point is for, if it's for one.
     pub fn native_at(&mut self, point: Point) -> Option<NativeView> {
         let found = self.native_views().into_iter().rev().find(|view| view.seen.contains(point))?;
         let covered = found.covers.iter().any(|cover| cover.contains(point));
-        Some(found).filter(|view| view.reachable && !covered)
+        Some(found).filter(|view| view.reachable && !view.ways.gliding && !covered)
     }
 }

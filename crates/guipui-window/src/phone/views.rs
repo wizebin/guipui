@@ -135,11 +135,17 @@ impl Views {
 }
 
 fn ways(ways: Ways) -> f32 {
-    f32::from(u8::from(ways.up) | u8::from(ways.down) << 1 | u8::from(ways.left) << 2 | u8::from(ways.right) << 3)
+    f32::from(
+        u8::from(ways.up)
+            | u8::from(ways.down) << 1
+            | u8::from(ways.left) << 2
+            | u8::from(ways.right) << 3
+            | u8::from(ways.gliding) << 4,
+    )
 }
 
 /// For each: its number, where it is, how much larger than its size it's shown, that size, what's seen of it, the ways things around
-/// it scroll, whether it can be used, how many things cover it and where those are.
+/// it scroll and whether one of those glides, whether it can be used, how many things cover it and where those are.
 fn places(views: &[NativeView], number: impl Fn(NodeId) -> u32, scale: f32) -> Vec<f32> {
     let rect = |rect: &Rect| [rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale];
     let mut all = Vec::new();

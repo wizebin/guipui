@@ -68,6 +68,8 @@ pub struct Ways {
     pub down: bool,
     pub left: bool,
     pub right: bool,
+    /// Something around it is gliding, and a finger put down is to stop that and not for the view.
+    pub gliding: bool,
 }
 
 /// Where one is now, for a host to put it, from [`Ui::native_views`](crate::ui::Ui::native_views).
