@@ -208,7 +208,7 @@ enum Natives {
     fileprivate static var views: [UInt32: NativeView] = [:]
     fileprivate static var order: [UInt32] = []
     private static var key = ""
-    private static let room = UIView()
+    private static let room = Room()
     private static let gate = Gate()
 
     fileprivate static func pass(_ call: Call) {
@@ -305,6 +305,12 @@ extension Guipui {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.flatMap(\.windows).lazy.compactMap { $0.rootViewController?.view }.first
     }
+}
+
+/// guipui keeps clear of the screen's edges by itself. A view that knew of them would move what's in it as it's scrolled
+/// under the clock.
+private final class Room: UIView {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
 }
 
 /// Over everything, and only there to send fingers to the views behind what's drawn.

@@ -248,6 +248,8 @@ Guipui.view("web") { view ->
 - `onShown` is told as it comes into sight and goes out of it, and `onGone` as its element goes. Stop a camera or a video in both.
 - **What's over it** is drawn over it: a dialog dims it, corners round it, and a button can be on it. It moves with what it's in, and can
   be made larger or smaller, but not turned.
+- **The screen's edges** are guipui's to keep clear of, for a view as for anything else in the interface. An iPhone's safe area is always
+  empty inside one, so pad around the element if it reaches an edge.
 - **Touches** are for whichever of the two they begin on. A drag on a view is for what it says `scrolls`, for as long as that can go that
   way, then for what the element is in. With `takesDrags`, every drag is the view's own, as for a map.
 - **Typing** goes to whichever has the focus, and the keyboard passes between them.
