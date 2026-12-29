@@ -43,7 +43,7 @@ impl std::error::Error for NativeError {}
 pub type Answer = Result<Data, NativeError>;
 
 type Done = Box<dyn FnOnce(Answer) + Send>;
-type Hears = Box<dyn Fn(Data) + Send>;
+pub(crate) type Hears = Box<dyn Fn(Data) + Send>;
 
 /// A call in a test, which `Bench::answer` answers.
 #[cfg(feature = "testing")]
@@ -143,9 +143,14 @@ impl<M: Send + 'static> Handle<M> {
 
     /// Makes a message of what `Guipui.tell` says with this name, and of what it said before anything heard it. Only the last
     /// to hear a name is told.
-    pub fn hear(&self, name: &str, heard: impl Fn(Data) -> M + Send + 'static) {
+    pub fn on_told(&self, name: &str, heard: impl Fn(Data) -> M + Send + 'static) {
         let handle = self.clone();
         let hears: Hears = Box::new(move |data| handle.send(heard(data)));
+        #[cfg(feature = "testing")]
+        if let Some(Waker(Wakes::Bench(asked))) = self.waker() {
+            asked.send(Asked::Hears(name.to_owned(), hears)).ok();
+            return;
+        }
         let before = lock(&TOLD).insert(name.to_owned(), Told::Heard(hears));
         if let Some(Told::Waiting(waiting)) = before {
             waiting.into_iter().for_each(|data| told(name, data));
@@ -172,7 +177,7 @@ mod tests {
         let (handle, sent) = Handle::apart();
         told("battery", "80".into());
         told("battery", "79".into());
-        handle.hear("battery", |level| level.text().into_owned());
+        handle.on_told("battery", |level| level.text().into_owned());
         told("battery", Data::from("78"));
         told("something else", Data::default());
         assert_eq!(sent.try_iter().collect::<Vec<_>>(), ["80", "79", "78"]);

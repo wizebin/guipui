@@ -74,7 +74,7 @@ impl<M: Clone> Ui<M> {
             let index = self.layout.index.get(&id?).copied();
             successors(index, above).find(|index| nodes[*index].hint.is_some()).map(|index| nodes[index].id)
         };
-        let about = hinted(self.hover).or_else(|| hinted(self.focus));
+        let about = hinted(self.hover).or_else(|| hinted(self.focus.filter(|_| !self.pointing)));
         if std::mem::take(&mut self.just_pressed) || !self.presses.is_empty() {
             self.hushed = about;
         } else if self.hushed != about {

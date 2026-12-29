@@ -305,7 +305,7 @@ form_row(&THEME, "Email", email, shown(draft.email_problem()))
 Trying to add marks it as tried and, with something wrong, moves the focus there with `ui.focus_key("email")`. So nobody is
 told off for a field they haven't got to.
 
-**Testing it.** With the `testing` feature of `guipui-window`, a `Bench` runs the whole application as its window would, and
+**Testing it.** With the `testing` feature of `guipui-window`, a [`Bench`](https://guipui.com/docs/guipui_window/bench/struct.Bench.html) runs the whole application as its window would, and
 keeps what it asks of that window:
 
 ```rust
@@ -325,7 +325,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
   is the user closing it.
 - **The pointer:** `bench.act(|ui| ui.hover(point))` moves it without a press, and `ui.hover_key("name")` to something with a key.
 - **Letters** are all taken to be as wide as each other, so that a test comes out the same on every computer. `Bench::with_fonts` has the
-  window's own instead, for pictures: `bench.ui.render(2.0, bench.fonts().unwrap(), &Textures::new())`. Without a `Bench`,
+  window's own instead, for pictures: `bench.picture(2.0).save_png("page.png")`. Without a `Bench`,
   `Window::load_fonts` gives them.
 
 `Handle::apart()` is less: a `Handle` with no window, and what's sent through it.
@@ -347,7 +347,7 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `menu`, `popup` | `guipui_widgets::menu` |
 | `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
-| `Point`, `Size`, `Rect`, `Insets`, `Axis` | `guipui::geometry` |
+| `Point`, `Size`, `Rect`, `Insets`, `Axis`, `Edge` | `guipui::geometry` |
 | `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
 | `Color`, `Paint`, `Transform` | `guipui::paint` |
 | `Canvas`, `Painter`, `Path` | `guipui::paint::canvas` |
@@ -797,6 +797,8 @@ These methods of `App` hear of the rest:
 | `dropped` | A file dropped where no element takes it. |
 | `close_requested` | The user is closing the window or quitting, and which. Return false to keep it open. |
 | `closing` | Once, as it closes. |
+| `showing` | It was hidden, left or covered, or came back. |
+| `preferences` | Dark or light and what else the user prefers, as it opens and as that changes. |
 | `raw` | Every key and button, before the interface has it, for a game or for controlling another computer. Return true to keep one from the interface. |
 | `show` | Whenever there may be something new to show. It sets the root to `view()`, unless you do more or less in one of your own. |
 
@@ -861,7 +863,7 @@ fn address(&self) -> Option<Link> {
 }
 ```
 
-`address` says where it is now, which a browser shows. Another path is a step to go back over, and another query or
+`address` says where it is now, which a browser shows. Another path is a step to go back over, for Android's Back too, and another query or
 fragment only changes the address, so typing in a search leaves no trail. Use the path for which page it is, the query for how
 it's shown, and the fragment for a spot in it, or for what a server shouldn't be sent.
 

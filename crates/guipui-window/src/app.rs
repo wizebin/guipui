@@ -80,8 +80,8 @@ pub trait App: 'static {
         None
     }
 
-    /// A link into the application was followed: a page's address as it opens or the browser goes back, or one with your
-    /// own scheme. The front page is an empty one.
+    /// A link into the application was followed: a page's address as it opens or the browser goes back, where Android's
+    /// Back goes, or one with your own scheme. The front page is an empty one.
     fn link(&mut self, _link: &Link, _ui: &mut Ui<Self::Message>) {}
 
     /// Another copy was started while this one is the `Window::only_copy`, perhaps with files to open. One started by a
@@ -98,7 +98,7 @@ pub trait App: 'static {
     fn showing(&mut self, _showing: Showing, _ui: &mut Ui<Self::Message>) {}
 
     /// Where it is now, as `link` would be told to come back here. A browser shows it as the page's address, and what
-    /// changes the path is a step to go back over. Asked after anything happens.
+    /// changes the path is a step to go back over, there and for Android's Back. Asked after anything happens.
     fn address(&self) -> Option<Link> {
         None
     }

@@ -6,13 +6,13 @@ Rust asks for it by name, and gets a message with the answer. This is for an app
 | To | In Rust | In Swift and Kotlin |
 | --- | --- | --- |
 | ask for something once | `handle.call(name, given, message)` | `Guipui.on(name)` |
-| be told of something as it happens | `handle.hear(name, message)` | `Guipui.tell(name, data)` |
+| be told of something as it happens | `handle.on_told(name, message)` | `Guipui.tell(name, data)` |
 | show a view of the phone's own | `native(name, given)` | `Guipui.view(name)` |
 | ask one of those views for something | `handle.call_view(key, name, given, message)` | `view.on(name)` |
 | be told of something by a view | `.on_told(name, message)` | `view.tell(name, data)` |
 
 `Guipui.on` and `Guipui.view` go in `addCalls`, which is in `ios/App/Calls.swift` and in the `Calls.kt` beside `MainActivity.kt`.
-`Guipui.tell` can be called from anywhere.
+`Guipui.tell` can be called from anywhere, there too: what's told before Rust is listening waits for it.
 
 ## Asking for something
 
@@ -50,10 +50,10 @@ presented from `Guipui.screen`, in SwiftUI with a `UIHostingController`. On Andr
 
 ## Being told
 
-For news that nobody asked for, such as the battery's, hear a name in Rust and tell it from either:
+For news that nobody asked for, such as the battery's, hear of it by a name in Rust and tell it from either:
 
 ```rust,ignore
-handle.hear("battery", |level| Message::Battery(level.text().into_owned()));
+handle.on_told("battery", |level| Message::Battery(level.text().into_owned()));
 ```
 
 ```swift
@@ -91,7 +91,7 @@ An answer is `Err(NativeError::Failed(why))` after `call.fail(why)`, and `Err(Na
 desk. Show the first to whoever is there, and do without on the second.
 
 They run on the thread that draws, so do what takes long on another and answer from there. A large file is better written to
-the application's own folder by one side and read by the other, with only its path going across.
+the application's own folder, from `guipui_window::folder::own_folder`, by one side and read by the other, with only its path going across.
 
 Names are the whole application's, and the last to take one has it. That's no trouble among your own. For Swift and Kotlin that several
 applications are to share, begin each name with the library's, as in `camera/open`, and give it a Rust function so that nobody has
@@ -105,6 +105,20 @@ It goes into the phone's own project as in any other application, and is then us
 App target. One on your Mac is added in the same place, with Add Local. Then `import` it. For a library that comes as an `.xcframework`,
 drag it into the project, and choose Embed & Sign in the target's General page. `cargo guipui` builds with whatever the project has.
 It doesn't open a workspace, so it won't build with CocoaPods.
+
+Without opening Xcode, a package of your own in `ios/Greeting` is these additions to `ios/App.xcodeproj/project.pbxproj`. The ids only have
+to be like no other there:
+
+```text
+objects = {
+    B00000000000000000000001 = {isa = XCLocalSwiftPackageReference; relativePath = Greeting; };
+    B00000000000000000000002 = {isa = XCSwiftPackageProductDependency; productName = Greeting; };
+    B00000000000000000000003 = {isa = PBXBuildFile; productRef = B00000000000000000000002; };
+
+in the PBXFrameworksBuildPhase:    files = ( B00000000000000000000003, );
+in the PBXNativeTarget:            packageProductDependencies = ( B00000000000000000000002, );
+in the PBXProject:                 packageReferences = ( B00000000000000000000001, );
+```
 
 **Android.** Add it to `dependencies` in `android/app/build.gradle.kts`, and `import` it in Kotlin:
 
@@ -221,6 +235,6 @@ In an Android emulator, which can't blend them, a view is cut out with square co
 
 ## On a desk, and in a test
 
-On a desk every call is answered with `NativeError::Missing`. In a test, `Bench::called` is what was asked for, and
-`Bench::answer` answers it. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
+On a desk every call is answered with `NativeError::Missing`. In a test, `Bench::called` is what was asked for,
+`Bench::answer` answers it, and `Bench::tell` says what `Guipui.tell` would. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
 shows a screen of its own on both.

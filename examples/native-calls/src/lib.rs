@@ -68,7 +68,7 @@ pub struct NativeCalls {
 
 impl NativeCalls {
     pub fn new(handle: Handle<Message>) -> NativeCalls {
-        handle.hear("battery", |level| Message::Battery(level.text().into_owned()));
+        handle.on_told("battery", |level| Message::Battery(level.text().into_owned()));
         NativeCalls { handle, theme: Theme::LIGHT, battery: None, said: Vec::new(), photo: None }
     }
 
@@ -185,6 +185,13 @@ mod tests {
         bench.answer(Err(NativeError::Failed("it was put away".to_owned())));
         assert_eq!(bench.app().said_of(Ask::Unlock), Some("No: it was put away"));
         assert!(bench.called().is_none());
+    }
+
+    #[test]
+    fn what_the_phone_tells_is_shown() {
+        let mut bench = bench();
+        bench.tell("battery", "80");
+        assert!(bench.ui.visible_texts().iter().any(|words| words.contains("80")), "{:?}", bench.ui.visible_texts());
     }
 
     #[test]

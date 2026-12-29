@@ -21,7 +21,7 @@ enum Guipui {
         Natives.making[name] = makes
     }
 
-    /// Says something to whatever in Rust hears this name, with `Handle::hear`.
+    /// Says something to whatever in Rust hears this name, with `Handle::on_told`.
     nonisolated static func tell(_ name: String, _ data: Data = Data()) {
         data.withUnsafeBytes { bytes in
             guipui_tell(name, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)

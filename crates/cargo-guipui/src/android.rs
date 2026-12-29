@@ -29,8 +29,18 @@ fn made(folder: &Path, asked: &Asked) -> Result<PathBuf, String> {
     Ok(folder.join("app/build/outputs/apk").join(kind(asked)))
 }
 
+fn package_in(folder: &Path, kind: &str) -> Result<PathBuf, String> {
+    let names = [format!("app-{kind}.apk"), format!("app-{kind}-unsigned.apk")];
+    let found = names.iter().map(|name| folder.join(name)).find(|place| place.exists());
+    found.ok_or_else(|| format!("nothing was made in {}", folder.display()))
+}
+
 pub fn build(folder: &Path, asked: &Asked) -> Result<(), String> {
-    println!("{}", made(folder, asked)?.display());
+    let package = package_in(&made(folder, asked)?, kind(asked))?;
+    println!("{}", package.display());
+    if package.to_string_lossy().ends_with("-unsigned.apk") {
+        println!("It isn't signed, and no phone takes one that isn't. android/keystore.properties says what with");
+    }
     Ok(())
 }
 
@@ -61,7 +71,7 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
     };
     let settings = std::fs::read_to_string(folder.join("app/build.gradle.kts")).map_err(|why| why.to_string())?;
     let id = id_in(&settings).ok_or("app/build.gradle.kts has no applicationId")?;
-    let package = made(folder, asked)?.join(format!("app-{}.apk", kind(asked)));
+    let package = package_in(&made(folder, asked)?, kind(asked))?;
     let phone = |doing: &[&str]| {
         let mut command = Command::new(&program);
         command.args(["-s", device]).args(doing);
@@ -71,7 +81,12 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
     heard(&mut phone(&["shell", "am", "force-stop", id]))?;
     heard(&mut phone(&["logcat", "-c"]))?;
     heard(&mut phone(&["shell", "am", "start", "-W", "-n", &format!("{id}/.MainActivity")]))?;
-    let process = heard(&mut phone(&["shell", "pidof", id]))?;
+    let process = phone(&["shell", "pidof", id]).output().map_err(|why| why.to_string())?;
+    let process = String::from_utf8_lossy(&process.stdout).into_owned();
+    if process.trim().is_empty() {
+        show(&mut phone(&["logcat", "-d", "AndroidRuntime:E", "RustStdoutStderr:V", "DEBUG:F", "*:S"]))?;
+        return Err("it closed as it started. What it said is above".to_owned());
+    }
     show(&mut phone(&["logcat", "--pid", process.trim()]))
 }
 

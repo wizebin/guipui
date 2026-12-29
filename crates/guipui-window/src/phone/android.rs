@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, MutexGuard, Once, PoisonError};
 
 use android_activity::input::{ImeOptions, InputType, TextInputAction, TextInputState, TextSpan};
@@ -307,6 +308,11 @@ fn ask_kotlin<Answer>(
         let class = LoaderContext::FromObject(activity).load_class(env, jni_str!("com.guipui.Guipui"), true)?;
         question(env, &class)
     })
+}
+
+/// The folder that's the application's own.
+pub fn kept_in() -> Option<PathBuf> {
+    activity()?.internal_data_path()
 }
 
 /// Which guipui `Guipui.kt` is from.

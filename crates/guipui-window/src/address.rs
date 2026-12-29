@@ -11,8 +11,12 @@ struct Steps(Vec<Link>);
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Steps {
     fn show(&mut self, now: Link) {
-        if self.0.last().is_some_and(|last| last.same_page(&now)) {
+        let is_at = |place: Option<&Link>| place.is_some_and(|place| place.same_page(&now));
+        if is_at(self.0.last()) {
             self.0.pop();
+        } else if self.0.len() > 1 && is_at(self.0.get(self.0.len() - 2)) {
+            // The way back that's on the page was taken.
+            self.0.truncate(self.0.len() - 2);
         }
         self.0.push(now);
     }
@@ -68,6 +72,20 @@ mod tests {
             steps.show(place);
         }
         assert_eq!(steps.back(), Some(Link::new("people").with("find", "a")));
+        assert_eq!(steps.back(), Some(Link::new("")));
+        assert_eq!(steps.back(), None);
+    }
+
+    #[test]
+    fn going_to_the_page_before_is_going_back() {
+        let mut steps = Steps::default();
+        for place in ["", "people", "people/3", "people", ""] {
+            steps.show(Link::new(place));
+        }
+        assert_eq!(steps.back(), None, "so it leaves from the first page");
+        for place in ["people", "", "places"] {
+            steps.show(Link::new(place));
+        }
         assert_eq!(steps.back(), Some(Link::new("")));
         assert_eq!(steps.back(), None);
     }

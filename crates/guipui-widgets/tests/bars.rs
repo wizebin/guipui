@@ -120,13 +120,23 @@ fn a_bar_is_beside_a_clock_thats_in_a_corner() {
 }
 
 #[test]
-fn a_bar_is_as_tall_as_the_clock_its_beside() {
+fn a_clock_that_hangs_from_a_corner_has_the_buttons_under_it_and_not_the_page() {
     let edges = Insets { top: 82.0, right: 0.0, bottom: 34.0, left: 0.0 };
+    let size = Size::new(951.0, 669.0);
     let camera = Rect::new(885.0, 60.0, 37.0, 37.0);
-    let mut ui = shown(Size::new(951.0, 669.0), edges, &[camera, Rect::new(867.0, 0.0, 84.0, 110.0)]);
-    let back = ui.rect("Back");
-    assert_eq!((ui.rect("page").y, back.y + back.height * 0.5), (110.0, 41.0));
-    assert!(ui.rect("More").right() <= 867.0);
+    let seen = |clock: f32| {
+        let mut ui = shown(size, edges, &[camera, Rect::new(867.0, 0.0, 84.0, clock)]);
+        let (page, bar, back) = (ui.rect("page"), ui.rect("bars"), ui.rect("Back"));
+        assert_eq!((page.y, page.right(), bar.x, back.x + back.width * 0.5), (48.0, 867.0, 867.0, 903.0));
+        assert!(back.y > clock && ui.rect("People").bottom() <= 635.0);
+        page
+    };
+    assert_eq!(seen(110.0), seen(177.0), "the page stays put as the clock grows");
+    let mut titled = Ui::new(size, bars(BarsProps::new("Notes"), component(page, ())));
+    titled.set_fills_edges(true);
+    titled.set_safe_area(edges);
+    titled.set_covered(vec![Rect::new(867.0, 0.0, 84.0, 110.0)]);
+    assert_eq!((titled.rect("page").y, titled.rect("page").right()), (48.0, 867.0));
 }
 
 #[test]

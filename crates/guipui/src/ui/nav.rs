@@ -1,6 +1,6 @@
 use crate::event::{Direction, Response};
 use crate::geometry::{Point, Rect};
-use crate::group::{Edge, Entry, Flow};
+use crate::group::{AtEdge, Entry, Flow};
 use crate::ui::Ui;
 use crate::ui::layout::Node;
 use crate::ui::scroll::scroll_step;
@@ -26,15 +26,15 @@ impl<M: Clone> Ui<M> {
             if let Some(next) = next {
                 return self.enter(next, direction, current, &members);
             }
-            let root_edge = if self.options.nav_wraps { Edge::Wrap } else { Edge::Stop };
+            let root_edge = if self.options.nav_wraps { AtEdge::Wrap } else { AtEdge::Stop };
             let found = match rule.map_or(&root_edge, |rule| rule.at_edge(direction)) {
-                Edge::Leave => {
+                AtEdge::Leave => {
                     member = group?;
                     continue;
                 }
-                Edge::Stop => None,
-                Edge::Wrap => self.far_end(member, &members, flow, direction),
-                Edge::To(key) => nodes.iter().position(|node| node.key.as_deref() == Some(&**key)),
+                AtEdge::Stop => None,
+                AtEdge::Wrap => self.far_end(member, &members, flow, direction),
+                AtEdge::To(key) => nodes.iter().position(|node| node.key.as_deref() == Some(&**key)),
             };
             let found = found.and_then(|found| self.enter(found, direction, current, &members));
             return found.or_else(|| self.aside(current, direction));

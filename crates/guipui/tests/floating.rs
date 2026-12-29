@@ -218,6 +218,25 @@ fn the_inspector_says_what_is_under_the_pointer() {
 }
 
 #[test]
+fn a_finger_that_brings_the_focus_back_brings_no_hint() {
+    let bin = row().key("bin").size(40, 40).on_press(Msg::Picked("bin")).hint("Deletes");
+    let other = row().key("other").size(40, 40).on_press(Msg::Picked("other"));
+    let mut ui: Ui<Msg> = Ui::new(Size::new(400.0, 300.0), row().child(bin).child(other));
+    ui.set_hints(Some(guipui::paint::display::Hints::default()));
+    let (pointer, position, kind) =
+        (guipui::event::PointerId(1), Point::new(60.0, 20.0), guipui::event::PointerKind::Touch);
+    ui.handle(Event::PointerDown { pointer, position, kind });
+    ui.handle(Event::PointerUp { pointer, position });
+    ui.focus_key("bin");
+    ui.run(1.0);
+    assert_eq!(hint_shown(&mut ui), None);
+    ui.handle(Event::Key(guipui::event::Key::Tab));
+    ui.focus_key("bin");
+    ui.run(1.0);
+    assert!(hint_shown(&mut ui).is_some(), "a key does");
+}
+
+#[test]
 fn a_hint_is_gone_once_what_it_is_about_is_pressed() {
     let menu = column().float(Float::below()).child(row().key("item").size(40, 40).on_press(Msg::Picked("item")));
     let more = row().key("more").size(40, 40).on_press(Msg::Picked("more")).hint("Deletes").child(menu);

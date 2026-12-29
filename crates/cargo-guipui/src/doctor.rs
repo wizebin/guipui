@@ -83,10 +83,9 @@ fn iphone() -> Vec<Found> {
 /// Only running it needs one.
 fn connected() -> String {
     let listed = android::adb().ok().and_then(|adb| said(adb, &["devices"]));
-    match listed.map_or(0, |listed| android::devices(&listed).len()) {
-        0 => "No phone is connected yet. Open an emulator, or plug one in with USB debugging on".to_owned(),
-        1 => "1 phone is connected".to_owned(),
-        several => format!("{several} phones are connected"),
+    match android::devices(&listed.unwrap_or_default()).as_slice() {
+        [] => "No phone is connected yet. Open an emulator, or plug one in with USB debugging on".to_owned(),
+        phones => format!("Connected: {}", phones.join(", ")),
     }
 }
 

@@ -172,7 +172,7 @@ fn act(asked: &Asked) -> Result<(), String> {
                 (Phone::Android, false) => android::build(&folder, asked),
             }
         }
-        _ => Err(HELP.to_owned()),
+        _ => Err(format!("there's no `cargo guipui {}`\n\n{HELP}", words.join(" "))),
     }
 }
 

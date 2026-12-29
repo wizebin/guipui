@@ -45,6 +45,8 @@ object Guipui {
     private val doing = mutableMapOf<String, (Call) -> Unit>()
     internal val making = mutableMapOf<String, (NativeView) -> View>()
     internal var stage: Stage? = null
+    private val early = mutableListOf<Pair<String, ByteArray>>()
+    private var loaded = false
 
     /** Does what `Handle::call` asks for with this name, on the main thread. */
     fun on(name: String, does: (Call) -> Unit) {
@@ -59,10 +61,25 @@ object Guipui {
         making[name] = makes
     }
 
-    /** Says something to whatever in Rust hears this name, with `Handle::hear`. */
-    fun tell(name: String, data: ByteArray = ByteArray(0)) = told(name, data)
+    /** Says something to whatever in Rust hears this name, with `Handle::on_told`. */
+    fun tell(name: String, data: ByteArray = ByteArray(0)) {
+        synchronized(early) {
+            if (!loaded) {
+                early.add(name to data)
+                return
+            }
+        }
+        told(name, data)
+    }
 
-    fun tell(name: String, text: String) = told(name, text.toByteArray())
+    fun tell(name: String, text: String) = tell(name, text.toByteArray())
+
+    /** Rust is there from `super.onCreate` on, and what was told before that is told now. */
+    internal fun ready() = synchronized(early) {
+        early.forEach { (name, data) -> told(name, data) }
+        early.clear()
+        loaded = true
+    }
 
     // What Rust calls.
     @JvmStatic
@@ -104,6 +121,7 @@ object Guipui {
 open class GuipuiActivity : GameActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        Guipui.ready()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Used with keys, Android would tint all of it as the one thing that has the focus.
         mSurfaceView.defaultFocusHighlightEnabled = false

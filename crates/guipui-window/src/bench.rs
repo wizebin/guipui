@@ -2,7 +2,7 @@
 //! asks of its window all happen as they would.
 
 use std::cell::{Ref, RefCell, RefMut};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use guipui::event::Response;
 use guipui::file::File;
 use guipui::geometry::Size;
+use guipui::native::Data;
+use guipui::paint::image::{Pixmap, Textures};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 
@@ -21,7 +23,7 @@ use crate::app::{App, Handle, parts};
 use crate::dialog::DialogAsked;
 use crate::link::Link;
 use crate::multi_window::Windows;
-use crate::native::{Answer, Called};
+use crate::native::{Answer, Called, Hears};
 use crate::started::Started;
 use crate::{Asked, Closing, Parts, Request, Showing, Waker, Wakes, Window};
 
@@ -67,6 +69,7 @@ pub struct Bench<Own: App> {
     asked: Receiver<Asked>,
     requests: Vec<Request>,
     calls: VecDeque<Called>,
+    hears: HashMap<String, Hears>,
     windows: Windows<Own::Message>,
     fonts: Option<Fonts>,
     told_size: Option<Size>,
@@ -105,6 +108,7 @@ impl<Own: App> Bench<Own> {
             asked,
             requests: Vec::new(),
             calls: VecDeque::new(),
+            hears: HashMap::new(),
             windows: Windows::apart(fonts.clone()),
             fonts,
             told_size: None,
@@ -118,6 +122,13 @@ impl<Own: App> Bench<Own> {
     /// Those of its window, if it was made `with_fonts`.
     pub fn fonts(&self) -> Option<&Fonts> {
         self.fonts.as_ref()
+    }
+
+    /// What it looks like, with `scale` pixels to each unit. Needs to have been made `with_fonts`.
+    #[track_caller]
+    pub fn picture(&mut self, scale: f32) -> Pixmap {
+        let fonts = self.fonts.as_ref().expect("a picture needs a bench made with_fonts");
+        self.ui.render(scale, fonts, &Textures::new())
     }
 
     /// The windows it has opened beside its main one, each with a `ui` of its own.
@@ -234,6 +245,7 @@ impl<Own: App> Bench<Own> {
             match asked {
                 Asked::Window(request) => self.requests.push(request),
                 Asked::Call(called) => self.calls.push_back(called),
+                Asked::Hears(name, hears) => drop(self.hears.insert(name, hears)),
                 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
                 Asked::Dialog(dialog) => self.dialogs.push_back(dialog),
             }
@@ -252,6 +264,14 @@ impl<Own: App> Bench<Own> {
         self.sort_asked();
         let called = self.calls.pop_front().expect("nothing was called");
         (called.done)(answer);
+        self.settle();
+    }
+
+    /// Says something as `Guipui.tell` would, to what was given to `Handle::on_told` with this name. Panics if nothing was.
+    #[track_caller]
+    pub fn tell(&mut self, name: &str, data: impl Into<Data>) {
+        self.sort_asked();
+        self.hears.get(name).unwrap_or_else(|| panic!("nothing hears {name:?}"))(data.into());
         self.settle();
     }
 

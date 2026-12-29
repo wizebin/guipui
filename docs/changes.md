@@ -9,9 +9,11 @@ a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **`cargo guipui update`** renews guipui's own files in a phone's project, and **`cargo guipui doctor`** says what's missing to build for one.
+- **`folder::own_folder`** is where an application can keep its files, on every system but the web.
+- `group::Edge` is now `AtEdge`, as there was another `Edge`.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
-- **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::hear`** is told what
-  they have to say. `Bench::called` and `Bench::answer` stand in for them in a test.
+- **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::on_told`** is told what
+  they have to say. `Bench::called`, `Bench::answer` and `Bench::tell` stand in for them in a test.
 - **`native`** gives room to a view of the phone's own, such as a page of the web, a map or a camera, which moves, scrolls and types along
   with the rest. [native.md](native.md#views-of-the-phones-own) has how it's made.
 - **Scrolling** by finger glides about as far as Apple's own does, keeps the speed a flick had, and stops when the finger did. It moves in

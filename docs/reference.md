@@ -112,7 +112,7 @@ One event type for every device: pointer down/move/up (mouse, touch, pen), scrol
 typed text and editing keys. A finger or pen dragged past a slop scrolls with momentum; a mouse has its wheel. Navigation is spatial, scrolls a
 region before leaving it, and enters regions at their near end. `.group(Group::list(axis))` or `Group::free()` makes a
 focus group: directions move within it (in order, or by position), `entry` picks which member takes focus coming in
-(the last focused, the first, or the nearest), and each edge leaves, stops, wraps, or jumps to a key (`Edge::To`). Focus can follow the pointer. Elements claim the pointer only if they handle something or `blocks_pointer`,
+(the last focused, the first, or the nearest), and each edge leaves, stops, wraps, or jumps to a key (`AtEdge::To`). Focus can follow the pointer. Elements claim the pointer only if they handle something or `blocks_pointer`,
 and are pressed where they're drawn: a transform or motion moves the place they're hit as well as how they look.
 
 ### Floating, focus and controllers

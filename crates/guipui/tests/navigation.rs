@@ -1,7 +1,7 @@
 use guipui::element::{Element, column, row, scroll, stack, text, tiled};
 use guipui::event::{Direction, Event, PointerId, PointerKind};
 use guipui::geometry::{Axis, Insets, Point, Rect, Size};
-use guipui::group::{Edge, Entry, Group};
+use guipui::group::{AtEdge, Entry, Group};
 use guipui::paint::Color;
 use guipui::paint::image::{ImageId, Pixmap, Textures};
 use guipui::style::{Align, Length};
@@ -38,7 +38,7 @@ fn wrapping_navigation_comes_round_to_the_far_end() {
 fn a_trap_keeps_navigation_inside_and_wraps() {
     let menu = column()
         .key("menu")
-        .group(Group::list(Axis::Vertical).ends(Axis::Vertical, Edge::Wrap))
+        .group(Group::list(Axis::Vertical).ends(Axis::Vertical, AtEdge::Wrap))
         .child(button("attack"))
         .child(button("wait"));
     let mut ui = ui(column().child(button("above")).child(menu).child(button("below")), Options::default());
@@ -236,7 +236,7 @@ fn sidebar_and_page(sidebar: Group, page: Group) -> Ui<Msg> {
 
 #[test]
 fn a_list_steps_in_order_and_goes_round_at_ends_that_wrap() {
-    let sidebar = Group::list(Axis::Vertical).ends(Axis::Vertical, Edge::Wrap);
+    let sidebar = Group::list(Axis::Vertical).ends(Axis::Vertical, AtEdge::Wrap);
     let mut ui = sidebar_and_page(sidebar, Group::free());
     ui.focus_key("one");
     assert_eq!(press(&mut ui, &[Direction::Down, Direction::Down]).as_deref(), Some("three"));
@@ -246,8 +246,8 @@ fn a_list_steps_in_order_and_goes_round_at_ends_that_wrap() {
 
 #[test]
 fn an_edge_that_stops_keeps_focus_in_the_group() {
-    let sidebar = Group::list(Axis::Vertical).edge(Direction::Right, Edge::Stop);
-    let mut ui = sidebar_and_page(sidebar, Group::free().edge(Direction::Down, Edge::Stop));
+    let sidebar = Group::list(Axis::Vertical).edge(Direction::Right, AtEdge::Stop);
+    let mut ui = sidebar_and_page(sidebar, Group::free().edge(Direction::Down, AtEdge::Stop));
     ui.focus_key("two");
     assert_eq!(press(&mut ui, &[Direction::Right]).as_deref(), Some("two"));
     ui.focus_key("c");
@@ -281,7 +281,7 @@ fn a_group_can_always_be_entered_at_its_start_or_nearest_member() {
 
 #[test]
 fn an_edge_can_name_where_it_leads() {
-    let page = Group::free().edge(Direction::Down, Edge::to("sidebar")).edge(Direction::Up, Edge::to("two"));
+    let page = Group::free().edge(Direction::Down, AtEdge::to("sidebar")).edge(Direction::Up, AtEdge::to("two"));
     let mut ui = sidebar_and_page(Group::list(Axis::Vertical).entry(Entry::First), page);
     ui.focus_key("d");
     assert_eq!(press(&mut ui, &[Direction::Down]).as_deref(), Some("one"), "a group is entered by its own rule");
@@ -291,7 +291,7 @@ fn an_edge_can_name_where_it_leads() {
 
 #[test]
 fn groups_inside_a_group_are_stepped_between_as_one() {
-    let page = Group::list(Axis::Vertical).edge(Direction::Right, Edge::Stop);
+    let page = Group::list(Axis::Vertical).edge(Direction::Right, AtEdge::Stop);
     let mut ui = sidebar_and_page(Group::list(Axis::Vertical), page);
     ui.focus_key("b");
     assert_eq!(press(&mut ui, &[Direction::Down]).as_deref(), Some("d"), "the row below, at the nearest of its pair");

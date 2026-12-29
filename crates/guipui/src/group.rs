@@ -11,17 +11,18 @@ pub enum Flow {
     Free,
 }
 
+/// What going on past the last one does.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Edge {
+pub enum AtEdge {
     Leave,
     Stop,
     Wrap,
     To(Arc<str>),
 }
 
-impl Edge {
-    pub fn to(key: &str) -> Edge {
-        Edge::To(key.into())
+impl AtEdge {
+    pub fn to(key: &str) -> AtEdge {
+        AtEdge::To(key.into())
     }
 }
 
@@ -37,26 +38,26 @@ pub enum Entry {
 pub struct Group {
     pub flow: Flow,
     pub entry: Entry,
-    edges: [Edge; 4],
+    edges: [AtEdge; 4],
 }
 
 impl Group {
     /// Goes from one to the next in order, along `axis`.
     pub fn list(axis: Axis) -> Group {
-        Group { flow: Flow::List(axis), entry: Entry::Last, edges: [const { Edge::Leave }; 4] }
+        Group { flow: Flow::List(axis), entry: Entry::Last, edges: [const { AtEdge::Leave }; 4] }
     }
 
     /// Goes to whichever is nearest that way.
     pub fn free() -> Group {
-        Group { flow: Flow::Free, entry: Entry::Last, edges: [const { Edge::Leave }; 4] }
+        Group { flow: Flow::Free, entry: Entry::Last, edges: [const { AtEdge::Leave }; 4] }
     }
 
-    pub fn edge(mut self, direction: Direction, edge: Edge) -> Group {
+    pub fn edge(mut self, direction: Direction, edge: AtEdge) -> Group {
         self.edges[place(direction)] = edge;
         self
     }
 
-    pub fn ends(mut self, axis: Axis, edge: Edge) -> Group {
+    pub fn ends(mut self, axis: Axis, edge: AtEdge) -> Group {
         let [back, forward] = match axis {
             Axis::Vertical => [Direction::Up, Direction::Down],
             Axis::Horizontal => [Direction::Left, Direction::Right],
@@ -71,7 +72,7 @@ impl Group {
         self
     }
 
-    pub fn at_edge(&self, direction: Direction) -> &Edge {
+    pub fn at_edge(&self, direction: Direction) -> &AtEdge {
         &self.edges[place(direction)]
     }
 }

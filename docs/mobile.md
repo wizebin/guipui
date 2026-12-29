@@ -70,7 +70,7 @@ handle.request(Request::Background(theme.background));
 ```
 
 To draw under them, set `Window::fills_edges`. The whole screen is then the interface's, and what has to be clear of them says
-so. `safe_area` is for a whole page, and `safe_edges` for a part that's at some of the edges. The background goes on the
+so. `safe_area` is for a whole page, and `safe_edges` for a part that's at some of the edges, each a `guipui::geometry::Edge`. The background goes on the
 outside, so it's drawn under the clock:
 
 ```rust,ignore
@@ -87,7 +87,7 @@ beside the strip, and one built with 27.1 or later has it to draw on.
 
 ### A title and tabs
 
-`bars` puts a title, the way back and tabs around a page, all clear of the edges:
+`bars` puts a title, the way back and tabs around a page, all clear of the edges. The window has to have `fills_edges`:
 
 ```rust
 let props = BarsProps {
@@ -102,10 +102,11 @@ let props = BarsProps {
 bars(props, page)
 ```
 
-The tabs are under the page on most phones. On an iPhone Duo they go in the strip beside it with the buttons, under the clock, as
-long as there's room. Where the clock is in a corner, as when one is unfolded, the title goes beside it. `bars` has no background, and takes its colours from the theme that's provided over it. For a strip of your own, `cx.whole_screen().covered` is where the clock is, from iOS 27.1 on. It can be empty even
-there, so don't count on it. iOS blurs what's
-drawn behind the clock, so keep lines and words from crossing it.
+The tabs are under the page on most phones. On an iPhone Duo they go in a strip beside it with the buttons, under the clock, folded or
+not, as long as there's room. Unfolded and upright, the clock is short enough for a bar beside it. `bars` has no background, and
+takes its colours from the theme that's provided over it. For a strip of your own, `cx.whole_screen().covered` is where the clock is,
+from iOS 27.1 on. It can be empty even there, so don't count on it. iOS blurs what's drawn behind the clock, so keep lines and words
+from crossing it.
 
 For anything else, `cx.safe_area()` gives a component the four distances. They're zero on a desk, and where the interface
 doesn't fill the edges, so the same code is right everywhere. Menus and other floating things stay clear of them by themselves.
@@ -124,10 +125,21 @@ Android's Back closes what's open over the rest first: a menu, a dialog, or what
 the pages of an application that says where it is with `App::address`, as a browser's does, and `App::link` is told of each. On
 the first page it leaves. An iPhone has no such button, so give a page one of its own.
 
+That button only has to show the page before, as by setting the same state. Going to the page you came from counts as going back, and
+isn't one more step for Android's Back. Something with only a list and what's opened from it can do without `address`: give what's
+opened an `.on_back(Message::Close)`.
+
 ## Being left
 
 `App::showing` says when the application is left and come back to. A phone can end one that's been left at any time and says
 nothing of it, so save as things change, or then at the latest.
+
+`own_folder` gives a folder for that, on a phone and on a desk:
+
+```rust,ignore
+let folder = guipui_window::folder::own_folder("com.example.card-game")?;
+run_app(window, |handle, _window| CardGame::new(folder.join("saved.json"), handle))
+```
 
 ## Links into it
 
@@ -161,6 +173,13 @@ And in the `<activity>` of `AndroidManifest.xml`:
 
 What guipui has no word for, an application does in Swift and in Kotlin. [native.md](native.md) has how to call them, what goes across,
 how to use a library made for the phone, and how to put a map, a camera or a page of the web in the interface.
+
+## Trying it in a test
+
+A `Bench` runs all of the Rust, calls included. To press what's on a phone from outside, XCUITest and Android's UI Automator find
+elements by the names and labels a screen reader has. With XCUITest press the keyboard's own keys, `app.keyboards.keys["a"].tap()`: its
+`typeText` looks for a field of the system's, and there is none. Android's tools may see nothing the first time they ask, as it's only
+then that the interface begins to say what's in it.
 
 ## Screen readers
 

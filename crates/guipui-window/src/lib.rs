@@ -14,6 +14,8 @@ pub mod bench;
 #[cfg(feature = "dialogs")]
 pub mod dialog;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod folder;
+#[cfg(not(target_arch = "wasm32"))]
 mod handover;
 mod host;
 mod input;
@@ -88,7 +90,7 @@ use crate::link::is_scheme;
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
 #[cfg(feature = "testing")]
-use crate::native::Called;
+use crate::native::{Called, Hears};
 use crate::pad::{Pad, PadButton, usual};
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::INTER;
@@ -340,6 +342,7 @@ pub struct Waker(Wakes);
 enum Asked {
     Window(Request),
     Call(Called),
+    Hears(String, Hears),
     #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
     Dialog(DialogAsked),
 }

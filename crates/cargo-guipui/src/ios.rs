@@ -70,6 +70,12 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
     if let Some(simulator) = chosen(&simulators(&listed), asked.device.as_deref()).filter(|_| asked.team.is_none()) {
         return simulate(folder, asked, &simulator);
     }
+    if let (Some(wanted), None) = (&asked.device, &asked.team) {
+        return Err(format!(
+            "no simulator is called {wanted}. `xcrun simctl list devices available` says which there are. \
+             A real iPhone needs --team too"
+        ));
+    }
     let Some(device) = asked.device.as_deref().filter(|_| asked.team.is_some()) else {
         return Err(
             "a real iPhone needs --device and --team. `xcrun devicectl list devices` says which there are".into()
@@ -85,6 +91,15 @@ pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
     show(phone(&["device", "process", "launch", "--console", "--terminate-existing"]).arg(id_of(&application)?))
 }
 
+/// Xcode 27.1 has it in Device Hub. It runs whether it can be seen or not.
+fn show_simulator() {
+    let opens =
+        |name: &&str| Command::new("open").args(["-a", name]).output().is_ok_and(|ended| ended.status.success());
+    if !["Simulator", "DeviceHub"].iter().any(opens) {
+        println!("It's running, but what shows it couldn't be opened");
+    }
+}
+
 fn simulate(folder: &Path, asked: &Asked, simulator: &Simulator) -> Result<(), String> {
     let Simulator { name, id, booted } = simulator;
     let application = made(folder, asked, &format!("platform=iOS Simulator,id={id}"), "iphonesimulator")?;
@@ -92,7 +107,7 @@ fn simulate(folder: &Path, asked: &Asked, simulator: &Simulator) -> Result<(), S
     if !booted {
         show(Command::new("xcrun").args(["simctl", "boot", id]))?;
     }
-    show(Command::new("open").args(["-a", "Simulator"]))?;
+    show_simulator();
     show(Command::new("xcrun").args(["simctl", "bootstatus", id]))?;
     show(Command::new("xcrun").args(["simctl", "install", id]).arg(&application))?;
     let launch = ["simctl", "launch", "--console-pty", "--terminate-running-process", id];
