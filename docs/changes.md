@@ -16,6 +16,7 @@ a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
 - **Scrolling** by finger glides about as far as Apple's own does, keeps the speed a flick had, and stops when the finger did. It moves in
   even steps, 120 times a second on an iPhone that can, and goes on while a view of the phone's own scrolls.
 - **Long code** scrolls at the same speed however many lines it has.
+- **A phone's own fonts** write code, emoji and whatever else the one guipui brings can't, and `MONOSPACE` names the phone's.
 - **`Blend::Erase`** takes away what's behind instead of drawing on it.
 - **`bars`** puts a title, buttons and tabs around a page, or beside it in the strip an iPhone Duo has its clock in.
 - **`BarItem::marked`** puts a dot on a button or a tab, for something that waits there.

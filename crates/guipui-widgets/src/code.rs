@@ -11,12 +11,14 @@ use guipui::text::plugin::Plugin;
 use crate::language::Language;
 use crate::theme::{Theme, theme};
 
-/// The usual font for code on each system: Menlo on macOS, Consolas on Windows, JetBrains Mono in a browser and DejaVu Sans
-/// Mono elsewhere. A browser has none, so give `Window::fonts` one by that name.
-pub const MONOSPACE: &str = if cfg!(target_os = "macos") {
+/// The usual font for code on each system: Menlo on macOS and iPhones, Consolas on Windows, Droid Sans Mono on Android,
+/// JetBrains Mono in a browser and DejaVu Sans Mono elsewhere. A browser has none, so give `Window::fonts` one by that name.
+pub const MONOSPACE: &str = if cfg!(any(target_os = "macos", target_os = "ios")) {
     "Menlo"
 } else if cfg!(target_os = "windows") {
     "Consolas"
+} else if cfg!(target_os = "android") {
+    "Droid Sans Mono"
 } else if cfg!(target_arch = "wasm32") {
     "JetBrains Mono"
 } else {

@@ -5,6 +5,8 @@ pub(crate) mod copied;
 pub mod fonts;
 pub mod line;
 pub mod menu;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod phone;
 pub mod plugin;
 pub(crate) mod recent;
 pub mod rich;

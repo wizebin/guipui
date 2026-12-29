@@ -3393,6 +3393,7 @@ dependencies = [
  "log",
  "png",
  "resvg",
+ "unicode-script",
  "unicode-segmentation",
  "web-sys",
  "web-time",

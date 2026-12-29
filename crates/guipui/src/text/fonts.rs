@@ -15,6 +15,8 @@ use crate::geometry::{Point, Rect, Size};
 use crate::paint::Color;
 use crate::style::TextAlign;
 use crate::text::line::{Letter, TextLine};
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use crate::text::phone;
 use crate::text::recent::{Kept, LONG, Recent};
 use crate::text::rich::{Shaping as SpanShaping, Spans, TextSpan};
 use crate::text::{TextMeasure, paragraphs};
@@ -365,7 +367,11 @@ fn rasterize(system: &mut FontSystem, swash: &mut SwashCache, key: CacheKey) -> 
 
 impl Fonts {
     pub fn new() -> Fonts {
-        let system = FontSystem::new_with_locale_and_db("en-US".to_owned(), fontdb::Database::new());
+        let (locale, none) = ("en-US".to_owned(), fontdb::Database::new());
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let system = FontSystem::new_with_locale_and_db_and_fallback(locale, none, phone::Phone);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let system = FontSystem::new_with_locale_and_db(locale, none);
         Fonts {
             inner: Arc::new(Mutex::new(Inner {
                 system,
@@ -409,6 +415,9 @@ impl Fonts {
     pub fn load_system_fonts(&self) {
         let mut inner = self.lock();
         inner.system.db_mut().load_system_fonts();
+        // It knows of no phone's.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        inner.system.db_mut().load_fonts_dir(phone::FONTS);
         inner.forget();
     }
 
