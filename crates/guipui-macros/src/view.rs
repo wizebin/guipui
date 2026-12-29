@@ -18,6 +18,7 @@ const WITH_ARGUMENTS: &[(&str, &[&str])] = &[
     ("grid", &["rows", "columns", "cell"]),
     ("input", &["value"]),
     ("viewport", &["id"]),
+    ("native", &["name", "given"]),
     ("canvas", &["canvas"]),
     ("painted", &["deps", "paint"]),
 ];

@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Process
 import androidx.core.view.WindowCompat
 import com.google.androidgamesdk.GameActivity
+import com.guipui.Stage
 
 class MainActivity : GameActivity() {
     override fun onCreate(state: Bundle?) {
@@ -13,6 +14,11 @@ class MainActivity : GameActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Used with keys, Android would tint all of it as the one thing that has the focus.
         mSurfaceView.defaultFocusHighlightEnabled = false
+    }
+
+    override fun onCreateSurfaceView() {
+        super.onCreateSurfaceView()
+        Stage.set(this, mSurfaceView) { processMotionEvent(it) }
     }
 
     // guipui reads the link from here as it's come back to.

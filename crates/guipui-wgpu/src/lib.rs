@@ -152,7 +152,7 @@ fn blending(put: Put) -> wgpu::BlendState {
     let erase = add(BlendFactor::Zero, BlendFactor::OneMinusSrcAlpha);
     let fill = add(BlendFactor::One, BlendFactor::One);
     let (color, alpha) = match put {
-        Put::Erase => (erase, erase),
+        Put::Erase | Put::Blend(Blend::Erase) => (erase, erase),
         Put::Fill => (fill, fill),
         Put::Blend(Blend::Multiply) => {
             (add(BlendFactor::Dst, BlendFactor::OneMinusSrcAlpha), add(BlendFactor::Zero, BlendFactor::One))

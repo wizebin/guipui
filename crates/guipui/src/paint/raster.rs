@@ -633,12 +633,14 @@ impl Target<'_> {
                 Blend::Multiply => over * below + below * (1.0 - source[3]),
                 Blend::Screen => over + below * (1.0 - over),
                 Blend::Add => over + below,
+                Blend::Erase => below * (1.0 - source[3]),
                 Blend::Normal => over + below * (1.0 - source[3]),
             };
             under[channel] = encode(mixed.clamp(0.0, 1.0));
         }
         if blend != Blend::Multiply {
-            let alpha = source[3] + f32::from(under[3]) / 255.0 * (1.0 - source[3]);
+            let left = f32::from(under[3]) / 255.0 * (1.0 - source[3]);
+            let alpha = if blend == Blend::Erase { left } else { source[3] + left };
             under[3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }

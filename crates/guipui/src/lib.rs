@@ -52,6 +52,7 @@ pub mod group;
 pub mod id;
 pub mod keymap;
 pub mod menu;
+pub mod native;
 pub mod paint;
 pub mod platform;
 pub mod profile;

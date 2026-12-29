@@ -40,7 +40,9 @@ use crate::phone::android::{self, covered, keyboard, safe_area, show_clock_on};
 use crate::phone::ios::{self, covered, keyboard, safe_area, show_clock_on};
 #[cfg(target_os = "ios")]
 use crate::phone::reader;
-use crate::screen::{Graphics, Screen, Shared, pixels_of, present, view_format};
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use crate::phone::views::Views;
+use crate::screen::{Frame, Graphics, Screen, Shared, pixels_of, present, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
 use crate::system::carry::pointer_in;
@@ -97,6 +99,8 @@ pub struct Pane<M: Clone> {
     pub on_close: Option<M>,
     pub asked: Vec<Request>,
     pub viewports: Vec<Shown>,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub views: Views,
     pub open: Option<Open>,
     pub refused: bool,
     pub inner: (u32, u32),
@@ -183,6 +187,8 @@ impl<M: Clone> Pane<M> {
             on_close: None,
             asked: Vec::new(),
             viewports: Vec::new(),
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            views: Views::default(),
             open: None,
             inner: (0, 0),
             fitted: None,
@@ -486,12 +492,21 @@ impl<M: Clone> Pane<M> {
             self.ui.scroll_into_view(field.id);
         }
         let commands = self.ui.display_list();
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let (views, focused) = (self.ui.native_views(), self.ui.focused());
+            self.views.arrange(&views, focused, if cfg!(target_os = "ios") { 1.0 } else { scale });
+        }
         self.supply_pictures(&commands);
         let wanted = self.ui.cursor();
         #[cfg(target_arch = "wasm32")]
         typing::follow(self.ui.typing(), false);
         #[cfg(target_os = "android")]
-        android::follow(self.ui.typing());
+        {
+            // Kotlin knows whether that has a use for the keyboard, and puts it away if not.
+            let native = self.ui.focused().is_some_and(|id| self.ui.is_native(id));
+            android::follow(self.ui.typing(), native);
+        }
         #[cfg(target_os = "ios")]
         let typing = self.ui.typing();
         let caret = self.ui.caret_area();
@@ -526,7 +541,7 @@ impl<M: Clone> Pane<M> {
                     surface.configure(renderer.device(), config);
                 }
                 let waiting = profile::time(Phase::Wait, "screen");
-                let frame = match surface.get_current_texture() {
+                let frame = match Frame::next(surface, (&open.window, config, renderer.device())) {
                     Ok(frame) => {
                         self.misses = 0;
                         frame
@@ -540,7 +555,7 @@ impl<M: Clone> Pane<M> {
                 };
                 drop(waiting);
                 let drawing = profile::time(Phase::Draw, "draw");
-                let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+                let view = frame.texture().create_view(&wgpu::TextureViewDescriptor {
                     format: Some(view_format(config)),
                     ..Default::default()
                 });
@@ -557,7 +572,7 @@ impl<M: Clone> Pane<M> {
                 drop(drawing);
                 let waiting = profile::time(Phase::Wait, "show");
                 open.window.pre_present_notify();
-                frame.present();
+                frame.present(renderer.queue());
                 drop(waiting);
                 if let Some(path) = shot {
                     let mut picture = renderer.draw_to_pixmap(&commands, fonts, width, height, scale);

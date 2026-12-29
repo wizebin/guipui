@@ -5,6 +5,7 @@ use android_activity::ndk::configuration::UiModeNight;
 use android_activity::{AndroidApp, InsetType};
 use android_system_properties::AndroidSystemProperties;
 use guipui::geometry::{Insets, Rect};
+use guipui::native::Data;
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use guipui::ui::edit::Typing;
@@ -17,9 +18,10 @@ use jni::{Env, EnvUnowned, jni_sig, jni_str};
 use winit::window::Window;
 
 use crate::link::Link;
-use crate::native::{Data, NativeError, answered, told};
+use crate::native::{NativeError, answered, told};
 use crate::phone::is_light;
 use crate::phone::mirror::{Held, Mirror};
+use crate::phone::views::{self, Tell};
 use crate::typed::Typed;
 
 /// What Android starts an application with.
@@ -205,13 +207,15 @@ pub fn covered(_window: &Window) -> Vec<Rect> {
 }
 
 /// Gives the keyboard what's in the field that has the focus, and shows or hides it as that changes.
-pub fn follow(typing: Option<Typing>) {
+pub fn follow(typing: Option<Typing>, native: bool) {
     let Some(activity) = activity() else { return };
     let mirror = &mut *lock(&MIRROR);
     let Some(typing) = typing else {
         if mirror.stop() {
             hold(&activity, Held::default());
-            activity.hide_soft_input(false);
+            if !native {
+                activity.hide_soft_input(false);
+            }
         }
         return;
     };
@@ -254,12 +258,10 @@ pub fn typed() -> Option<(Typed, bool)> {
 
 /// Whether there's anything to do it, which there isn't without `Guipui.kt`.
 pub fn call(call: u64, name: &str, given: &Data) -> bool {
-    let begun = ask_activity("call Kotlin", |env, activity| {
-        // The system's own loader, which a thread of ours has, knows nothing of the application's classes.
-        let class = LoaderContext::FromObject(activity).load_class(env, jni_str!("com.guipui.Guipui"), true)?;
+    let begun = ask_kotlin("call Kotlin", |env, class| {
         let (name, given) = (env.new_string(name)?, env.byte_array_from_slice(&given.0)?);
         let given = [(call as i64).into(), (&name).into(), (&given).into()];
-        env.call_static_method(&class, jni_str!("call"), jni_sig!("(JLjava/lang/String;[B)V"), &given)?.v()
+        env.call_static_method(class, jni_str!("call"), jni_sig!("(JLjava/lang/String;[B)V"), &given)?.v()
     });
     begun.is_some()
 }
@@ -290,6 +292,58 @@ extern "system" fn Java_com_guipui_Guipui_told(mut env: EnvUnowned, _class: JCla
     let heard = env.with_env(|env| -> Result<(), jni::errors::Error> {
         let data = Data(env.convert_byte_array(&data)?);
         told(&name.try_to_string(env)?, data);
+        Ok(())
+    });
+    heard.resolve::<LogErrorAndDefault>();
+}
+
+/// Asks something of `Guipui` in `Guipui.kt`.
+fn ask_kotlin<Answer>(
+    what: &str,
+    question: impl FnOnce(&mut Env, &JClass) -> Result<Answer, jni::errors::Error>,
+) -> Option<Answer> {
+    ask_activity(what, |env, activity| {
+        // The system's own loader, which a thread of ours has, knows nothing of the application's classes.
+        let class = LoaderContext::FromObject(activity).load_class(env, jni_str!("com.guipui.Guipui"), true)?;
+        question(env, &class)
+    })
+}
+
+pub fn has_views() -> bool {
+    let has = ask_kotlin("say whether it has views", |env, class| {
+        env.call_static_method(class, jni_str!("hasViews"), jni_sig!("()Z"), &[])?.z()
+    });
+    has == Some(true)
+}
+
+pub fn tell(what: Tell, view: u32, name: &str, data: &Data) {
+    ask_kotlin("tell a view", |env, class| {
+        let (name, data) = (env.new_string(name)?, env.byte_array_from_slice(&data.0)?);
+        let given = [(what as i32).into(), (view as i32).into(), (&name).into(), (&data).into()];
+        env.call_static_method(class, jni_str!("viewTold"), jni_sig!("(IILjava/lang/String;[B)V"), &given)?.v()
+    });
+}
+
+pub fn place(places: &[f32]) {
+    ask_kotlin("place its views", |env, class| {
+        let given = env.new_float_array(places.len())?;
+        given.set_region(env, 0, places)?;
+        env.call_static_method(class, jni_str!("place"), jni_sig!("([F)V"), &[(&given).into()])?.v()
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_guipui_Guipui_viewSays(
+    mut env: EnvUnowned,
+    _class: JClass,
+    view: jint,
+    what: jint,
+    name: JString,
+    data: JByteArray,
+) {
+    let heard = env.with_env(|env| -> Result<(), jni::errors::Error> {
+        let data = Data(env.convert_byte_array(&data)?);
+        views::said(view as u32, what as u8, &name.try_to_string(env)?, data);
         Ok(())
     });
     heard.resolve::<LogErrorAndDefault>();

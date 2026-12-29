@@ -137,6 +137,7 @@ impl<M: Clone> Ui<M> {
             pointer: self.pointer_at,
             pressed_at: self.pressed_at,
             still: &|id| self.poses.get(&id).is_none_or(|(_, since)| now - since >= SETTLES),
+            natives: self.tree.natives,
         })
     }
 

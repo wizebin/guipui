@@ -4,13 +4,16 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## Next
 
-Nothing to change, unless you fill in every field of `Window`, `TextMenu` or `InputContent`, or match on every `Anchor`. They have a new
-`fills_edges`, `around`, `verbatim` and `Around`.
+Nothing to change, unless you fill in every field of `Window`, `TextMenu` or `InputContent`, or match on every `Anchor` or `Blend`. They have
+a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
 - **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::hear`** is told what
   they have to say. `Bench::called` and `Bench::answer` stand in for them in a test.
+- **`native`** gives room to a view of the phone's own, such as a page of the web, a map or a camera, which moves, scrolls and types along
+  with the rest. [mobile.md](mobile.md#views-of-the-phones-own) has how it's made.
+- **`Blend::Erase`** takes away what's behind instead of drawing on it.
 - **`bars`** puts a title, buttons and tabs around a page, or beside it in the strip an iPhone Duo has its clock in.
 - **`BarItem::marked`** puts a dot on a button or a tab, for something that waits there.
 - **`.verbatim()`** keeps a phone's keyboard from correcting or learning what's typed in a field.
@@ -22,7 +25,7 @@ Nothing to change, unless you fill in every field of `Window`, `TextMenu` or `In
 - **Hints** go once what they're about is pressed, and never show for what's in a menu that came from it.
 - **A border that's partly clear** shows the background of its own element through it, not what's behind that.
 - **`Request::Background`** changes what's behind the interface.
-- **For a host of your own**: `Ui::set_safe_area`, `Ui::set_keyboard` and `Ui::set_fills_edges`.
+- **For a host of your own**: `Ui::set_safe_area`, `Ui::set_keyboard`, `Ui::set_fills_edges` and `Ui::set_natives`.
 
 ## 0.4.1
 

@@ -192,6 +192,74 @@ On a desk every call is answered with `NativeError::Missing`. In a test, `Bench:
 `Bench::answer` answers it. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
 shows a screen of its own on both.
 
+## Views of the phone's own
+
+A page of the web, a map or what a camera sees is a view that the phone already has. Give it room with `native`:
+
+```rust,ignore
+native("web", "https://example.com")
+    .key("page")
+    .label("The shop's page")
+    .on_told("title", |title| Message::Title(title.text().into_owned()))
+    .child(text("The page is on your phone"))
+```
+
+What's in it, here the text, is shown instead on a desk and in a test. `addCalls` in `Calls.swift` says what makes the view:
+
+```swift
+Guipui.view("web") { view in
+    let page = WKWebView()
+    view.scrolls = page.scrollView
+    view.onData { page.load(URLRequest(url: URL(string: String(decoding: $0, as: UTF8.self))!)) }
+    view.on("reload") { call in
+        page.reload()
+        call.answer()
+    }
+    view.keep(page.observe(\.title) { page, _ in
+        MainActor.assumeIsolated { view.tell("title", page.title ?? "") }
+    })
+    return page
+}
+```
+
+And in `Calls.kt`:
+
+```kotlin
+Guipui.view("web") { view ->
+    val page = WebView(view.context)
+    page.webViewClient = WebViewClient()
+    page.webChromeClient = object : WebChromeClient() {
+        override fun onReceivedTitle(web: WebView, title: String) = view.tell("title", title)
+    }
+    view.scrolls = page
+    view.onData { page.loadUrl(it.decodeToString()) }
+    view.on("reload") { call ->
+        page.reload()
+        call.answer()
+    }
+    view.onBack { page.canGoBack().also { if (it) page.goBack() } }
+    page
+}
+```
+
+- `onData` hears what the element is given, at first and whenever that changes. The view stays the same one for as long as its
+  element does, so give it a `key` if it can move about.
+- `self.handle.call_view("page", "reload", "", ..)` asks something of the one view with that key, as `call` does of the application.
+- `onShown` is told as it comes into sight and goes out of it, and `onGone` as its element goes. Stop a camera or a video in both.
+- **What's over it** is drawn over it: a dialog dims it, corners round it, and a button can be on it. It moves with what it's in, and can
+  be made larger or smaller, but not turned.
+- **Touches** are for whichever of the two they begin on. A drag on a view is for what it says `scrolls`, for as long as that can go that
+  way, then for what the element is in. With `takesDrags`, every drag is the view's own, as for a map.
+- **Typing** goes to whichever has the focus, and the keyboard passes between them.
+- **Back on Android** closes what's open over the view, then asks its `onBack`, then does what it does without one.
+- In a `list`, a view goes as its row is scrolled well out of sight, and another is made as it comes back. Keep what matters in Rust.
+- For a test, `ui.set_natives(true)` and then `ui.native_views()` says which there are and where, and `ui.native_told(..)` speaks for one.
+  `Called::view` is the key of the view that a call was for.
+
+An Android project made earlier needs the `onCreateSurfaceView` of a new one's `MainActivity.kt`, and both need the newer `Guipui`
+files. In an emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
+[`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both.
+
 ## Screen readers
 
 VoiceOver and TalkBack read the interface without any setup. [accessibility.md](accessibility.md) says what to tell them,

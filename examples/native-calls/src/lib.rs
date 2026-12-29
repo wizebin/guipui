@@ -163,9 +163,10 @@ guipui_window::phone_main!(run);
 #[cfg(test)]
 mod tests {
     use guipui::geometry::Size;
+    use guipui::native::Data;
     use guipui::paint::image::Pixmap;
     use guipui_window::bench::Bench;
-    use guipui_window::native::{Data, NativeError};
+    use guipui_window::native::NativeError;
 
     use super::{Ask, NativeCalls};
 

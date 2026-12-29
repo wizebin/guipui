@@ -16,6 +16,7 @@ use crate::event::{
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::group::Group;
+use crate::native::{Data, Native};
 use crate::paint::canvas::{Canvas, Painter};
 use crate::paint::image::{ImageId, ImageSource, Svg};
 use crate::paint::shader::Effect;
@@ -328,6 +329,7 @@ pub struct Handlers<M> {
     pub(crate) compose: Option<Changed<M>>,
     pub(crate) paste: Option<Changed<M>>,
     pub(crate) replaced: Option<Told<Replaced, M>>,
+    pub(crate) told: Vec<(Arc<str>, Told<Data, M>)>,
 }
 
 #[derive(Clone)]
@@ -459,6 +461,7 @@ impl<M: Clone> Handlers<M> {
             actions: self.actions.iter().chain(&inner.actions).cloned().collect(),
             commands: self.commands.iter().chain(&inner.commands).cloned().collect(),
             plugins: self.plugins.iter().chain(&inner.plugins).cloned().collect(),
+            told: self.told.iter().chain(&inner.told).cloned().collect(),
         }
     }
 }
@@ -512,6 +515,7 @@ impl<M> Default for Handlers<M> {
             compose: None,
             paste: None,
             replaced: None,
+            told: Vec::new(),
         }
     }
 }
@@ -550,6 +554,7 @@ pub struct Element<M> {
     pub(crate) place: Option<Place>,
     pub(crate) effect: Option<Shading>,
     pub(crate) entry: Option<Box<TextEntry>>,
+    pub(crate) native: Option<Arc<Native>>,
     pub(crate) provides: Vec<Provided>,
 }
 
@@ -698,6 +703,16 @@ pub fn viewport<M>(id: ImageId) -> Element<M> {
     image(id, Size::ZERO).size(Length::Fill(1.0), Length::Fill(1.0))
 }
 
+/// Room for a view of the system's own, such as a web page, a map or what a camera sees. The application's Swift and Kotlin
+/// make it, under this name, and are told of `given` each time that changes. It's over what's behind this element and under
+/// what's in front, and is there for as long as the element is. Its children are shown in its place where there's no such
+/// view, as on a desk and in a test.
+pub fn native<M>(name: impl Into<Arc<str>>, given: impl Into<Data>) -> Element<M> {
+    let mut element = stack().size(Length::Fill(1.0), Length::Fill(1.0));
+    element.native = Some(Arc::new(Native { name: name.into(), given: given.into() }));
+    element
+}
+
 /// A picture the application draws into itself.
 pub fn canvas<M>(canvas: &Canvas) -> Element<M> {
     Element::from_kind(Kind::Image(ImageSource::Canvas { canvas: canvas.clone(), revision: canvas.revision() }))
@@ -762,6 +777,7 @@ impl<M> Element<M> {
             place: None,
             effect: None,
             entry: None,
+            native: None,
             provides: Vec::new(),
         }
     }
@@ -855,6 +871,7 @@ impl<M> Element<M> {
             && self.place.is_none()
             && self.effect.is_none()
             && self.entry.is_none()
+            && self.native.is_none()
     }
 
     /// What was asked of a component from outside, for what it renders to have. None when that's only a name.
@@ -912,6 +929,7 @@ impl<M> Element<M> {
             place: outer.place.or(self.place),
             effect: outer.effect.or(self.effect),
             entry: outer.entry.or(self.entry),
+            native: outer.native.or(self.native),
             provides: outer.provides.into_iter().chain(self.provides).collect(),
         }
     }
@@ -1575,6 +1593,16 @@ impl<M> Element<M> {
         self
     }
 
+    /// Hears what the view of a `native` says with this name.
+    pub fn on_told<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        name: impl Into<Arc<str>>,
+        told: impl Fn(&Data) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().told.push((name.into(), Arc::new(move |data| told(data).into_action())));
+        self
+    }
+
     /// Offers a command while this is on screen: to menus, shortcuts, a palette and AI clients.
     pub fn command(mut self, command: Command<M>) -> Self {
         self.handlers_mut().commands.push(command);
@@ -2159,6 +2187,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 compose,
                 paste,
                 replaced,
+                told,
             } = *handlers;
             let toggled = |handler: Toggled<M>| carrying!(map, Toggled<N>, move |on| handler(on).mapped(&map));
             let followed = |follow: Followed<M>| {
@@ -2242,6 +2271,12 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 replaced: replaced.map(
                     |replaced| carrying!(map, Told<Replaced, N>, move |what: &Replaced| replaced(what).mapped(&map)),
                 ),
+                told: told
+                    .into_iter()
+                    .map(|(name, told)| {
+                        (name, carrying!(map, Told<Data, N>, move |data: &Data| told(data).mapped(&map)))
+                    })
+                    .collect(),
                 actions: actions
                     .into_iter()
                     .map(|NamedAction { name, description, action }| NamedAction {
@@ -2281,6 +2316,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             place: self.place,
             effect: self.effect,
             entry: self.entry,
+            native: self.native,
             provides: self.provides,
         }
     }

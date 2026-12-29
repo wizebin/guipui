@@ -61,6 +61,8 @@ use guipui::text::TextMeasure;
 use guipui::text::fonts::Fonts;
 use guipui::ui::{Options, Ui};
 use guipui_host::{LINE_PIXELS, default_families};
+#[cfg(target_os = "ios")]
+use winit::event::TouchPhase;
 use winit::event_loop::{EventLoop, EventLoopProxy};
 #[cfg(target_os = "android")]
 use winit::platform::android::EventLoopBuilderExtAndroid;
@@ -93,6 +95,8 @@ use crate::phone::INTER;
 use crate::phone::android::activity;
 #[cfg(target_os = "ios")]
 use crate::phone::ios;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use crate::phone::views::{self, Saying};
 use crate::started::Started;
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 use crate::system::carry::Carried;
@@ -392,6 +396,10 @@ enum Wake {
     TrayPressed(Option<Rect>),
     #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
     Carried(Carried),
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    View(Saying),
+    #[cfg(target_os = "ios")]
+    Finger(TouchPhase, Point),
     #[cfg(target_os = "macos")]
     Reopened,
 }
@@ -715,6 +723,8 @@ fn start<M: Clone + 'static>(
     prepare(event_loop.create_proxy(), window.hash_links);
     #[cfg(target_os = "ios")]
     ios::hear(event_loop.create_proxy());
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    views::hear(event_loop.create_proxy());
     #[cfg(target_os = "macos")]
     let links = window.scheme.as_ref().and_then(|_| Links::hear(event_loop.create_proxy()));
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]

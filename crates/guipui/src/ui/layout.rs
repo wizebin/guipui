@@ -10,6 +10,7 @@ use crate::element::{Element, Handlers, InputContent, Motion, Shading, TextConte
 use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::group::Group;
 use crate::id::{IdMap, NodeId};
+use crate::native::Native;
 use crate::paint::image::ImageSource;
 use crate::paint::stroke::Strokes;
 use crate::paint::{Color, Paint, StatePaint, Transform};
@@ -104,6 +105,7 @@ pub struct Props<M> {
     pub place: Option<Place>,
     pub effect: Option<Shading>,
     pub entry: Option<Box<TextEntry>>,
+    pub native: Option<Arc<Native>>,
     pub inset: Insets,
 }
 
@@ -235,7 +237,7 @@ impl<M> Node<M> {
     /// Whether there's anything of it to point at. What's clear and does nothing is looked through.
     pub(crate) fn is_there(&self) -> bool {
         let seen = self.paint.background.is_some_and(|color| color.alpha > 0.0) || self.paint.gradient.is_some();
-        seen || self.claims_pointer() || !matches!(self.content, Content::None)
+        seen || self.claims_pointer() || self.native.is_some() || !matches!(self.content, Content::None)
     }
 
     /// Whether it's only in the way of a pointer so that a wheel or a finger can scroll it.

@@ -5,7 +5,7 @@ use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
-use crate::ui::layout::Content;
+use crate::ui::layout::{Content, Node};
 use crate::ui::wishes::Wish;
 use crate::ui::{Blink, Ui};
 
@@ -47,7 +47,7 @@ impl<M: Clone> Ui<M> {
         }
     }
 
-    fn give_focus(&mut self, id: Option<NodeId>) {
+    pub(super) fn give_focus(&mut self, id: Option<NodeId>) {
         if id.and_then(|id| self.layout.get(id)).is_some_and(|node| node.disabled) {
             return;
         }
@@ -225,9 +225,14 @@ impl<M: Clone> Ui<M> {
 
     /// What going back would use: the nearest thing round the focus that takes it, or else the last there is.
     pub(super) fn goes_back(&self) -> Option<usize> {
+        self.goes_back_to(|_| false)
+    }
+
+    pub(super) fn goes_back_to(&self, native: impl Fn(&Node<M>) -> bool) -> Option<usize> {
         let takes = |index: &usize| {
-            let handlers = self.layout.nodes[*index].handlers.as_ref();
-            handlers.is_some_and(|handlers| handlers.back.is_some() || handlers.dismiss.is_some())
+            let node = &self.layout.nodes[*index];
+            let handlers = node.handlers.as_ref();
+            native(node) || handlers.is_some_and(|handlers| handlers.back.is_some() || handlers.dismiss.is_some())
         };
         let mut around = successors(self.focused_index(), |index| self.layout.nodes[*index].parent);
         around.find(takes).or_else(|| (0..self.layout.nodes.len()).rev().find(takes))

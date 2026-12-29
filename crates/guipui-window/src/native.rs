@@ -1,10 +1,11 @@
 //! Calling the Swift and the Kotlin that an application has beside its Rust, and being told things by them.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt::{Debug, Display, Formatter, Result as Written};
+use std::fmt::{Display, Formatter, Result as Written};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+use guipui::native::Data;
 
 use crate::app::Handle;
 #[cfg(target_os = "android")]
@@ -16,47 +17,8 @@ use crate::{Asked, Waker, Wakes};
 
 /// Most each name keeps of what it's told before anything hears it.
 const KEPT: usize = 100;
-
-/// What goes either way: words, or anything else as bytes.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Data(pub Vec<u8>);
-
-impl Data {
-    pub fn text(&self) -> Cow<'_, str> {
-        String::from_utf8_lossy(&self.0)
-    }
-}
-
-/// It may be a secret, so it doesn't say what's in it.
-impl Debug for Data {
-    fn fmt(&self, out: &mut Formatter) -> Written {
-        write!(out, "Data({} bytes)", self.0.len())
-    }
-}
-
-impl From<&str> for Data {
-    fn from(text: &str) -> Data {
-        Data(text.into())
-    }
-}
-
-impl From<String> for Data {
-    fn from(text: String) -> Data {
-        Data(text.into())
-    }
-}
-
-impl From<Vec<u8>> for Data {
-    fn from(bytes: Vec<u8>) -> Data {
-        Data(bytes)
-    }
-}
-
-impl From<&[u8]> for Data {
-    fn from(bytes: &[u8]) -> Data {
-        Data(bytes.into())
-    }
-}
+/// Goes before the key of a view and before the name of what's asked of it. `Guipui.swift` and `Guipui.kt` know it too.
+const APART: char = '\u{1f}';
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -86,6 +48,8 @@ type Hears = Box<dyn Fn(Data) + Send>;
 /// A call in a test, which `Bench::answer` answers.
 #[cfg(feature = "testing")]
 pub struct Called {
+    /// The key of the `native` element it's for, from `Handle::call_view`.
+    pub view: Option<String>,
     pub name: String,
     pub given: Data,
     pub(crate) done: Done,
@@ -143,11 +107,35 @@ impl<M: Send + 'static> Handle<M> {
     /// self.handle.call("share", "What to share", |answer| Message::Shared(answer.is_ok()));
     /// ```
     pub fn call(&self, name: &str, given: impl Into<Data>, answered: impl FnOnce(Answer) -> M + Send + 'static) {
-        let (handle, given) = (self.clone(), given.into());
+        self.ask(name, given.into(), answered);
+    }
+
+    /// As `call`, for the view of the `native` element that has this key, which has its own `on(name)` for it. The answer is
+    /// `NativeError::Missing` while there's no such view.
+    ///
+    /// ```ignore
+    /// self.handle.call_view("page", "reload", "", |answer| Message::Reloaded(answer.is_ok()));
+    /// ```
+    pub fn call_view(
+        &self,
+        view: &str,
+        name: &str,
+        given: impl Into<Data>,
+        answered: impl FnOnce(Answer) -> M + Send + 'static,
+    ) {
+        self.ask(&format!("{APART}{view}{APART}{name}"), given.into(), answered);
+    }
+
+    fn ask(&self, name: &str, given: Data, answered: impl FnOnce(Answer) -> M + Send + 'static) {
+        let handle = self.clone();
         let done: Done = Box::new(move |answer| handle.send(answered(answer)));
         #[cfg(feature = "testing")]
         if let Some(Waker(Wakes::Bench(asked))) = self.waker() {
-            asked.send(Asked::Call(Called { name: name.to_owned(), given, done })).ok();
+            let (view, name) = match name.strip_prefix(APART).and_then(|both| both.split_once(APART)) {
+                Some((view, name)) => (Some(view.to_owned()), name.to_owned()),
+                None => (None, name.to_owned()),
+            };
+            asked.send(Asked::Call(Called { view, name, given, done })).ok();
             return;
         }
         begin(name, &given, done);
@@ -167,7 +155,9 @@ impl<M: Send + 'static> Handle<M> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Data, NativeError, told};
+    use guipui::native::Data;
+
+    use super::{NativeError, told};
     use crate::app::Handle;
 
     #[test]

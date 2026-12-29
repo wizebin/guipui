@@ -1,0 +1,91 @@
+//! Views of the system's own, such as a web page or a map, given room among elements with [`native`](crate::element::native).
+
+use std::borrow::Cow;
+use std::fmt::{Debug, Formatter, Result as Written};
+use std::sync::Arc;
+
+use crate::geometry::Rect;
+use crate::id::NodeId;
+
+/// What goes either way between Rust and Swift or Kotlin: words, or anything else as bytes.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Data(pub Vec<u8>);
+
+impl Data {
+    pub fn text(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.0)
+    }
+}
+
+/// It may be a secret, so it doesn't say what's in it.
+impl Debug for Data {
+    fn fmt(&self, out: &mut Formatter) -> Written {
+        write!(out, "Data({} bytes)", self.0.len())
+    }
+}
+
+impl From<&str> for Data {
+    fn from(text: &str) -> Data {
+        Data(text.into())
+    }
+}
+
+impl From<String> for Data {
+    fn from(text: String) -> Data {
+        Data(text.into())
+    }
+}
+
+impl From<&String> for Data {
+    fn from(text: &String) -> Data {
+        Data(text.as_str().into())
+    }
+}
+
+impl From<Vec<u8>> for Data {
+    fn from(bytes: Vec<u8>) -> Data {
+        Data(bytes)
+    }
+}
+
+impl From<&[u8]> for Data {
+    fn from(bytes: &[u8]) -> Data {
+        Data(bytes.into())
+    }
+}
+
+/// Which view an element is for, and what it's given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Native {
+    pub name: Arc<str>,
+    pub given: Data,
+}
+
+/// The ways a finger could move over it for something around it to scroll.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ways {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+/// Where one is now, for a host to put it, from [`Ui::native_views`](crate::ui::Ui::native_views).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeView {
+    pub id: NodeId,
+    pub key: Option<String>,
+    pub label: Option<String>,
+    pub native: Arc<Native>,
+    /// As it's shown, in the window.
+    pub rect: Rect,
+    /// How much larger than its own size it's shown.
+    pub scale: f32,
+    /// The part of it that nothing it's in cuts off, and empty when it's scrolled out of sight.
+    pub seen: Rect,
+    /// What's over it and has the pointer there in its place.
+    pub covers: Vec<Rect>,
+    pub ways: Ways,
+    /// False behind something that has to be answered first.
+    pub reachable: bool,
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A page of the web</title>
+<style>
+  :root { color-scheme: light dark; font: 17px system-ui; }
+  body { margin: 0; padding: 20px; line-height: 1.5; }
+  input, button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid gray; }
+  input { width: 100%; box-sizing: border-box; margin-bottom: 12px; }
+</style>
+<h2 id="title">The first page</h2>
+<p>All of this is a real page of the web, among what guipui draws. It scrolls, has links and takes typing.</p>
+<input id="field" placeholder="Type here too" autocapitalize="off">
+<button onclick="this.textContent = 'Pressed ' + ++count">Pressed 0</button>
+<p><a href="#second">To the second page</a></p>
+<div id="lines"></div>
+<script>
+  let count = 0;
+  const lines = Array.from({ length: 30 }, (_, line) => `<p>Line ${line + 1} of the page.</p>`);
+  document.getElementById("lines").innerHTML = lines.join("");
+  const show = () => {
+    const words = location.hash === "#second" ? "The second page" : "The first page";
+    document.getElementById("title").textContent = document.title = words;
+    scrollTo(0, 0);
+  };
+  addEventListener("hashchange", show);
+  show();
+</script>

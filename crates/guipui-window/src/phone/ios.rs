@@ -30,6 +30,7 @@ use crate::Wake;
 use crate::link::Link;
 use crate::phone::is_light;
 use crate::phone::mirror::{Held, Mirror};
+use crate::phone::native;
 use crate::typed::Typed;
 
 static PROXY: OnceLock<EventLoopProxy<Wake>> = OnceLock::new();
@@ -231,6 +232,10 @@ pub fn typed() -> Option<(Typed, bool)> {
     })
 }
 
+pub fn has_views() -> bool {
+    native::has_views()
+}
+
 /// Before the event loop is made, as the system looks for the scene's class while it starts.
 pub fn prepare() {
     let _ = Scene::class();
@@ -253,7 +258,7 @@ pub fn hear(proxy: EventLoopProxy<Wake>) {
     }
 }
 
-fn view(window: &Window) -> Option<Retained<UIView>> {
+pub fn view(window: &Window) -> Option<Retained<UIView>> {
     let RawWindowHandle::UiKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
     // SAFETY: winit's own view, which is there for as long as its window.
     unsafe { Retained::retain(handle.ui_view.as_ptr().cast()) }

@@ -2087,6 +2087,7 @@ dependencies = [
  "jni",
  "js-sys",
  "log",
+ "metal",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -2862,6 +2863,15 @@ dependencies = [
 
 [[package]]
 name = "native-calls"
+version = "0.4.1"
+dependencies = [
+ "guipui",
+ "guipui-widgets",
+ "guipui-window",
+]
+
+[[package]]
+name = "native-views"
 version = "0.4.1"
 dependencies = [
  "guipui",

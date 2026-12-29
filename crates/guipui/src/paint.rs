@@ -217,6 +217,8 @@ pub enum Blend {
     Screen,
     /// Adds light, as a glow does.
     Add,
+    /// Cuts away what's behind it.
+    Erase,
 }
 
 impl Paint {

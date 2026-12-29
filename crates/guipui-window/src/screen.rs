@@ -2,6 +2,8 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(target_os = "android")]
+use guipui::native::Data;
 use guipui::paint::image::{Pixmap, Textures};
 use guipui_wgpu::Renderer;
 use softbuffer::SoftBufferError;
@@ -9,7 +11,13 @@ use wgpu::util::new_instance_with_webgpu_detection;
 use winit::dpi::PhysicalSize;
 
 #[cfg(target_os = "android")]
-use crate::phone::android::is_emulator;
+use crate::phone::android::{has_views, is_emulator, tell};
+#[cfg(target_os = "ios")]
+use crate::phone::ios::has_views;
+#[cfg(target_os = "ios")]
+use crate::phone::layer::Drawable;
+#[cfg(target_os = "android")]
+use crate::phone::views::Tell;
 #[cfg(target_arch = "wasm32")]
 use crate::web::Making;
 
@@ -31,6 +39,46 @@ pub enum Screen {
         picture: Pixmap,
         textures: Textures,
     },
+}
+
+/// What a frame is drawn on.
+pub enum Frame {
+    Surface(wgpu::SurfaceTexture),
+    #[cfg(target_os = "ios")]
+    Drawable(Drawable),
+}
+
+impl Frame {
+    pub fn next(
+        surface: &wgpu::Surface,
+        #[cfg_attr(not(target_os = "ios"), expect(unused_variables))] (window, config, device): (
+            &winit::window::Window,
+            &wgpu::SurfaceConfiguration,
+            &wgpu::Device,
+        ),
+    ) -> Result<Frame, wgpu::SurfaceError> {
+        #[cfg(target_os = "ios")]
+        if has_views() {
+            return Drawable::next(window, config, device).map(Frame::Drawable).ok_or(wgpu::SurfaceError::Timeout);
+        }
+        surface.get_current_texture().map(Frame::Surface)
+    }
+
+    pub fn texture(&self) -> &wgpu::Texture {
+        match self {
+            Frame::Surface(frame) => &frame.texture,
+            #[cfg(target_os = "ios")]
+            Frame::Drawable(drawable) => &drawable.texture,
+        }
+    }
+
+    pub fn present(self, #[cfg_attr(not(target_os = "ios"), expect(unused_variables))] queue: &wgpu::Queue) {
+        match self {
+            Frame::Surface(frame) => frame.present(),
+            #[cfg(target_os = "ios")]
+            Frame::Drawable(drawable) => drawable.present(queue),
+        }
+    }
 }
 
 pub struct Graphics {
@@ -108,10 +156,19 @@ fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, 
     let capabilities = surface.get_capabilities(adapter);
     config.format = capabilities.formats.iter().copied().find(wgpu::TextureFormat::is_srgb).unwrap_or(config.format);
     if transparent {
-        // Metal calls it post-multiplied, but its layers take the premultiplied colours the renderer draws.
-        let see_through = [wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied];
+        // Metal calls it post-multiplied, but its layers take the premultiplied colours the renderer draws. Android offers
+        // only `Inherit`, which is as the view it's in has it.
+        let see_through = [
+            wgpu::CompositeAlphaMode::PreMultiplied,
+            wgpu::CompositeAlphaMode::PostMultiplied,
+            wgpu::CompositeAlphaMode::Inherit,
+        ];
         let offered = see_through.into_iter().find(|mode| capabilities.alpha_modes.contains(mode));
         config.alpha_mode = offered.unwrap_or(config.alpha_mode);
+        #[cfg(target_os = "android")]
+        if offered.is_none() {
+            tell_opaque();
+        }
     }
     // WebGPU has no sRGB surfaces, but draws into one as though it were.
     let drawn_as = config.format.add_srgb_suffix();
@@ -144,7 +201,16 @@ impl Screen {
     }
 }
 
+#[cfg(target_os = "android")]
+fn tell_opaque() {
+    if has_views() {
+        tell(Tell::Opaque, 0, "", &Data::default());
+    }
+}
+
 pub fn cpu_screen(window: &Shared) -> Result<Screen, String> {
+    #[cfg(target_os = "android")]
+    tell_opaque();
     let undrawable = |why: SoftBufferError| format!("the window can't be drawn into: {why}");
     let context = softbuffer::Context::new(window.clone()).map_err(undrawable)?;
     let surface = softbuffer::Surface::new(&context, window.clone()).map_err(undrawable)?;

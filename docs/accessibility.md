@@ -81,6 +81,9 @@ let response = ui.perform(dial.id, &AccessAction::SetValue(90.0));
 
 `ui.perform` refuses, and says why, wherever a person couldn't do the thing: hidden, disabled, or behind something modal.
 
+A view of the phone's own, in a `native` element, is read by what made it. VoiceOver and TalkBack go over all of those before or after the
+interface, not at their place in it, so give each a `.label(..)`, which is read at its place.
+
 ## Try it by hand
 
 - **macOS**: Command and F5 turns VoiceOver on. Control, Option and an arrow moves; with Space added it presses. Turn it

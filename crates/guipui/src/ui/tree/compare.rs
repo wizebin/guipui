@@ -45,6 +45,7 @@ pub(super) fn props_of<M: Clone>(element: &Element<M>) -> Props<M> {
         place: element.place.clone(),
         effect: element.effect.clone(),
         entry: element.entry.clone(),
+        native: element.native.clone(),
         inset: content_inset(&element.style, border_of(element)),
     }
 }
@@ -91,6 +92,7 @@ pub(super) fn same_props<M>(props: &Props<M>, element: &Element<M>) -> bool {
         && props.place == element.place
         && props.effect == element.effect
         && props.entry == element.entry
+        && props.native == element.native
         && props.inset == content_inset(&element.style, border_of(element))
 }
 

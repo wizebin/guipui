@@ -153,6 +153,8 @@ pub(crate) struct Tree<M> {
     screen: Option<Provided>,
     preferences: Option<Provided>,
     moved: Vec<(NodeId, Axis, f64)>,
+    /// Whether the host has the views of `native`, which are then shown and not what stands in for them.
+    pub(crate) natives: bool,
 }
 
 pub(super) const CARET_ROOM: f32 = 2.0;
@@ -175,6 +177,7 @@ impl<M> Default for Tree<M> {
             screen: None,
             preferences: None,
             moved: Vec::new(),
+            natives: false,
         }
     }
 }
@@ -546,6 +549,9 @@ impl<M: Clone> Tree<M> {
 
     fn reconcile_children(&mut self, index: usize, element: &Element<M>, id: NodeId, scope: NodeId) -> Vec<usize> {
         let mut children = Vec::with_capacity(element.children.len());
+        if self.natives && element.native.is_some() {
+            return children;
+        }
         for (position, child) in element.children.iter().enumerate() {
             // A hole only holds its place among its siblings' identities.
             if matches!(child.kind, Kind::Hole) {

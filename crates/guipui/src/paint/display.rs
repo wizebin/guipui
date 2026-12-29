@@ -122,6 +122,8 @@ pub struct Interaction<'a> {
     pub pressed_at: Option<(Point, f32)>,
     pub less_motion: bool,
     pub still: &'a dyn Fn(NodeId) -> bool,
+    /// Whether to leave room for the views of `native`, which are behind the window.
+    pub natives: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -434,6 +436,7 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
     let surface = layout.nodes.first().map(|root| root.clip);
     let mut painter = Painter { commands: Vec::new(), surface, clipped: None };
     let mut open: Vec<Open> = Vec::new();
+    let mut cuts = false;
     let any = layout.nodes.iter().any(|node| node.effect.is_some());
     let moved = any.then(|| transforms(layout, interaction)).flatten();
     for (index, node) in layout.nodes.iter().enumerate() {
@@ -602,6 +605,16 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
                 }
                 Content::None => {}
             }
+            if interaction.natives && node.native.is_some() {
+                let radius = paint.rounding();
+                painter.commands.extend(cut(DrawCommand::Rect {
+                    rect: node.rect,
+                    fill: Color::BLACK,
+                    radius,
+                    border: None,
+                }));
+                cuts = true;
+            }
         }
         let holds = || layout.nodes.get(index + 1).is_some_and(|next| next.parent == Some(index) && !next.floating);
         let rounded = node.child_clip().filter(|_| paint.rounding() != Corners::ZERO && holds()).map(|cut| {
@@ -630,5 +643,67 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
     if painter.clipped.is_some() {
         painter.commands.push(DrawCommand::PopClip);
     }
-    painter.commands
+    if cuts { cut_through(painter.commands) } else { painter.commands }
+}
+
+fn cut(shape: DrawCommand) -> [DrawCommand; 3] {
+    let DrawCommand::Rect { rect, .. } = &shape else { unreachable!("only a rectangle is cut") };
+    let layered = Layered { area: *rect, shape: None, opacity: 1.0, blend: Blend::Erase };
+    [DrawCommand::PushLayer(Box::new(layered)), shape, DrawCommand::PopLayer]
+}
+
+fn is_cut(command: &DrawCommand) -> bool {
+    matches!(command, DrawCommand::PushLayer(layered) if layered.blend == Blend::Erase)
+}
+
+/// What's cut in a layer is only cut out of that, so the same is cut first from what the layer is put down on, as much as
+/// the layer covers it.
+fn cut_through(commands: Vec<DrawCommand>) -> Vec<DrawCommand> {
+    let mut open: Vec<usize> = Vec::new();
+    let mut before: Vec<(usize, Vec<DrawCommand>)> = Vec::new();
+    for (index, command) in commands.iter().enumerate() {
+        if is_cut(command) {
+            for (depth, outer) in open.iter().enumerate() {
+                let DrawCommand::PushLayer(layered) = &commands[*outer] else { continue };
+                let mut copy =
+                    vec![DrawCommand::PushLayer(Box::new(Layered { blend: Blend::Erase, ..(**layered).clone() }))];
+                let within = open[depth + 1..].iter().map(|within| &commands[*within]);
+                let within: Vec<_> = within.filter(|within| !matches!(within, DrawCommand::PushEffect(_))).collect();
+                copy.extend(within.iter().copied().cloned());
+                copy.extend(commands.get(index + 1).cloned());
+                copy.extend(within.iter().rev().filter_map(|within| closing(within)));
+                copy.push(DrawCommand::PopLayer);
+                before.push((*outer, copy));
+            }
+        }
+        match command {
+            DrawCommand::PopClip | DrawCommand::PopTransform | DrawCommand::PopEffect | DrawCommand::PopLayer => {
+                open.pop();
+            }
+            command => open.extend(closing(command).map(|_| index)),
+        }
+    }
+    if before.is_empty() {
+        return commands;
+    }
+    before.sort_by_key(|(place, _)| *place);
+    let mut before = before.into_iter().peekable();
+    let mut whole = Vec::with_capacity(commands.len() * 2);
+    for (index, command) in commands.into_iter().enumerate() {
+        while let Some((_, copy)) = before.next_if(|(place, _)| *place == index) {
+            whole.extend(copy);
+        }
+        whole.push(command);
+    }
+    whole
+}
+
+fn closing(command: &DrawCommand) -> Option<DrawCommand> {
+    Some(match command {
+        DrawCommand::PushClip(_) => DrawCommand::PopClip,
+        DrawCommand::PushTransform { .. } => DrawCommand::PopTransform,
+        DrawCommand::PushEffect(_) => DrawCommand::PopEffect,
+        DrawCommand::PushLayer(_) => DrawCommand::PopLayer,
+        _ => return None,
+    })
 }

@@ -14,6 +14,8 @@ use guipui::file::File;
 use guipui::geometry::Point;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use guipui::geometry::{Insets, Rect};
+#[cfg(target_os = "android")]
+use guipui::id::NodeId;
 use guipui::platform::Preferences;
 use guipui::profile::{self, Phase};
 use guipui::text::fonts::Fonts;
@@ -56,6 +58,8 @@ use crate::pane::{FRAME_PATIENCE, Open, Pane, level};
 use crate::phone::android as phone;
 #[cfg(target_os = "ios")]
 use crate::phone::ios as phone;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use crate::phone::views::{Said, Saying};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::Screen;
 use crate::screen::{Graphics, pixels_of};
@@ -95,6 +99,9 @@ const CARRY_POLL: Duration = Duration::from_millis(30);
 const SOONEST: Duration = Duration::from_millis(1);
 const PAD_WATCH: Duration = Duration::from_millis(500);
 const MAIN: usize = 0;
+/// Apart from any that the system gives a finger of its own.
+#[cfg(target_os = "ios")]
+const FROM_VIEW: PointerId = PointerId(u64::MAX);
 #[cfg(not(target_arch = "wasm32"))]
 const MOST_MISSES: u32 = 20;
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +109,9 @@ const MOST_LOSSES: u32 = 5;
 
 pub struct Host<M: Clone> {
     main: Pane<M>,
+    /// The views that were asked to go back this time and had nothing to go back to.
+    #[cfg(target_os = "android")]
+    stayed: Vec<NodeId>,
     windows: Windows<M>,
     graphics: Option<Graphics>,
     #[cfg(target_os = "macos")]
@@ -171,7 +181,14 @@ impl<M: Clone> Host<M> {
         // Looking for them keeps a phone from resting.
         let looks = settings.controllers && !cfg!(any(target_os = "ios", target_os = "android"));
         let pads = looks.then(Pads::open).flatten();
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let natives = phone::has_views();
+        // They're behind what's drawn, which has to let them through.
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let settings = Window { transparent: settings.transparent || natives, ..settings };
         let mut main = Pane::new("", settings, root, &fonts);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        main.ui.set_natives(natives);
         main.viewports = hooks.viewports.into_iter().map(|(id, viewport)| Shown::new(id, viewport)).collect();
         Host {
             main,
@@ -179,6 +196,8 @@ impl<M: Clone> Host<M> {
             graphics: None,
             #[cfg(target_os = "macos")]
             covers: Covers::default(),
+            #[cfg(target_os = "android")]
+            stayed: Vec::new(),
             #[cfg(any(target_os = "macos", windows))]
             bar: None,
             fonts,
@@ -334,9 +353,52 @@ impl<M: Clone> Host<M> {
         self.deliver(response.messages);
     }
 
-    /// Back closes what's open over the rest, then goes over the pages, and then leaves.
+    fn touched(&mut self, at: usize, pointer: PointerId, phase: TouchPhase, position: Point) {
+        self.handle(
+            at,
+            match phase {
+                TouchPhase::Started => Event::PointerDown { pointer, position, kind: PointerKind::Touch },
+                TouchPhase::Moved => Event::PointerMove { pointer, position, kind: PointerKind::Touch },
+                TouchPhase::Ended => Event::PointerUp { pointer, position },
+                TouchPhase::Cancelled => Event::PointerCancel { pointer },
+            },
+        );
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    fn view_says(&mut self, saying: Saying) {
+        let Some(id) = self.main.views.id_of(saying.view) else { return };
+        match saying.said {
+            Said::Told(name, data) => {
+                let response = self.main.ui.native_told(id, &name, &data);
+                self.main.redraw();
+                self.deliver(response.messages);
+            }
+            Said::Focused => {
+                self.main.ui.native_focused(id);
+                self.main.redraw();
+            }
+            #[cfg(target_os = "android")]
+            Said::Back(false) => {
+                self.stayed.push(id);
+                self.go_back();
+            }
+            #[cfg(target_os = "android")]
+            Said::Back(true) => self.stayed.clear(),
+            #[cfg(target_os = "ios")]
+            Said::Back(_) => {}
+        }
+    }
+
+    /// Back closes what's open over the rest, then is for the views, then goes over the pages, and then leaves.
     #[cfg(target_os = "android")]
     fn go_back(&mut self) {
+        if let Some(id) = self.main.ui.native_back(&self.stayed)
+            && self.main.views.asks_back(id)
+        {
+            return;
+        }
+        self.stayed.clear();
         if self.handle(MAIN, Event::Back) {
             return;
         }
@@ -978,6 +1040,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         match wake {
             Wake::Access(event) => self.asked(event.window_id, event.window_event),
             Wake::Look => {}
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            Wake::View(saying) => self.view_says(saying),
+            #[cfg(target_os = "ios")]
+            Wake::Finger(phase, position) => {
+                self.touched(MAIN, FROM_VIEW, phase, position);
+            }
             #[cfg(target_arch = "wasm32")]
             Wake::Pasted => self.paste(),
             #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
@@ -1156,15 +1224,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 let position = Point::new(touch.location.x as f32 / scale, touch.location.y as f32 / scale);
                 pane.cursorless = true;
                 self.pressed_by(at, pointer, touch.force.map(|force| force.normalized() as f32));
-                self.handle(
-                    at,
-                    match touch.phase {
-                        TouchPhase::Started => Event::PointerDown { pointer, position, kind: PointerKind::Touch },
-                        TouchPhase::Moved => Event::PointerMove { pointer, position, kind: PointerKind::Touch },
-                        TouchPhase::Ended => Event::PointerUp { pointer, position },
-                        TouchPhase::Cancelled => Event::PointerCancel { pointer },
-                    },
-                );
+                self.touched(at, pointer, touch.phase, position);
                 #[cfg(any(target_os = "ios", target_os = "android"))]
                 if touch.phase == TouchPhase::Ended
                     && self.main.ui.typing().is_some_and(|field| field.area.contains(position))
