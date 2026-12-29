@@ -1,5 +1,7 @@
 //! Measuring, styling and editing text.
 
+#[cfg(target_vendor = "apple")]
+mod apple;
 pub mod commands;
 pub(crate) mod copied;
 pub mod fonts;

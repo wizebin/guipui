@@ -2046,6 +2046,9 @@ version = "0.5.0"
 dependencies = [
  "cosmic-text",
  "log",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
  "png",
  "resvg",
  "unicode-script",

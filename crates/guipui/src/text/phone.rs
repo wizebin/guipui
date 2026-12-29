@@ -4,6 +4,9 @@ use cosmic_text::{Fallback, PlatformFallback};
 use unicode_script::Script;
 
 #[cfg(target_os = "ios")]
+use crate::text::apple;
+
+#[cfg(target_os = "ios")]
 pub const FONTS: &str = "/System/Library/Fonts";
 #[cfg(target_os = "android")]
 pub const FONTS: &str = "/system/fonts";
@@ -44,7 +47,8 @@ fn families(script: Script) -> &'static [&'static str] {
         Script::Ethiopic => &["Kefa III"],
         Script::Gujarati => &["Kohinoor Gujarati"],
         Script::Gurmukhi => &["Mukta Mahee"],
-        Script::Han | Script::Hiragana | Script::Katakana => &["Hiragino Sans", "Apple SD Gothic Neo"],
+        Script::Han | Script::Bopomofo => apple::for_han(),
+        Script::Hiragana | Script::Katakana => &["Hiragino Sans"],
         Script::Hangul => &["Apple SD Gothic Neo"],
         Script::Hebrew => &["Arial Hebrew"],
         Script::Kannada => &["Noto Sans Kannada"],

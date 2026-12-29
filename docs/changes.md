@@ -11,6 +11,7 @@ Any version may break the last. This says what to change for each, then what's n
 - **`.on_item_lifted(..)`** hears when it's picked up and let go of.
 - **`guipui-sound`** plays sounds, short or endless. It's a crate of its own, for those who want it: [the guide](guide.md#sound) has more.
 - **`Sounds::for_media()`** is for sound that's what an application is for, and is heard on an iPhone in silent mode or locked.
+- **Chinese** is written on iPhones, and in Apple's own font on both iPhones and Macs. Most simplified characters were missing there.
 - **`Request::Buzz(..)`** lets a finger feel something on a phone.
 - An iPhone's project links whatever the Rust in it uses of the system, so any crate can be added. A project made earlier links six
   frameworks and no more. To have it do the same, copy the end of a new one's `ios/build-rust.sh` and the `OTHER_LDFLAGS` of its

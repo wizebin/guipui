@@ -779,6 +779,9 @@ text("\u{e88a}").font("Material Icons").font_size(24).label("Home")
 - `fonts` are your own to write everything in, and `families` then goes unused.
 - `extra_fonts` leave that as it is, and are for what asks for one by name with `.font(..)`, as an icon does.
 - An icon can also be an `svg`, which takes the color you give it and needs no font.
+- Chinese and Japanese draw many of the same characters in different ways. Where it's known which one some text is in, say so with
+  a font, such as `PingFang SC`, `PingFang TC` or `Hiragino Sans` on Apple's systems. Without one, an iPhone goes by the languages its owner has
+  chosen, and a Mac takes them for simplified Chinese.
 
 ## Shaders
 

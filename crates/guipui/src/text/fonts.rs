@@ -14,6 +14,8 @@ use crate::element::{Features, TextContent, Truncate};
 use crate::geometry::{Point, Rect, Size};
 use crate::paint::Color;
 use crate::style::TextAlign;
+#[cfg(target_vendor = "apple")]
+use crate::text::apple;
 use crate::text::line::{Letter, TextLine};
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::text::phone;
@@ -346,6 +348,10 @@ fn blocks(inner: &mut Inner, content: &TextContent, width: f32) -> Vec<(usize, A
 }
 
 fn rasterize(system: &mut FontSystem, swash: &mut SwashCache, key: CacheKey) -> Option<(i32, i32, Arc<GlyphMask>)> {
+    #[cfg(target_vendor = "apple")]
+    if let Some(name) = apple::drawn_by_system(system.db(), key.font_id) {
+        return apple::draw(name, key);
+    }
     let image = swash.get_image_uncached(system, key)?;
     let (color, data) = match image.content {
         SwashContent::Mask => (false, image.data),
@@ -418,6 +424,12 @@ impl Fonts {
         // It knows of no phone's.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         inner.system.db_mut().load_fonts_dir(phone::FONTS);
+        #[cfg(target_vendor = "apple")]
+        {
+            let database = inner.system.db_mut();
+            apple::load(database);
+            apple::FAMILIES.iter().for_each(|family| fill_weights(database, family));
+        }
         inner.forget();
     }
 
