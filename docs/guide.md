@@ -1332,7 +1332,7 @@ music.stop(2.0);
 ```
 
 - Make one `Sounds` and keep it in your `App`: dropping it ends them all. Nothing is opened until something plays, and it's paused
-  again after a few quiet seconds, so it doesn't keep a computer awake.
+  again after a few quiet seconds, so it doesn't keep a computer awake. A page goes on until `rest`.
 - `stream` takes any `Iterator<Item = f32>`, and asks it for samples as they're heard. It can't wait for a file or a lock.
 - In `App::showing`, call `sounds.rest(!showing.seen)`, or a phone goes on playing in a pocket.
 - An iPhone's silent switch silences it, and music from elsewhere goes on.
