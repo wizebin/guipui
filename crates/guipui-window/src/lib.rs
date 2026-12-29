@@ -11,6 +11,7 @@ mod address;
 pub mod app;
 #[cfg(feature = "testing")]
 pub mod bench;
+mod buzz;
 #[cfg(feature = "dialogs")]
 pub mod dialog;
 #[cfg(not(target_arch = "wasm32"))]
@@ -122,6 +123,23 @@ pub enum Clock {
     ByBackground,
     Black,
     White,
+}
+
+/// What a phone lets a finger feel. Each is the system's own, so it's as strong as it is everywhere else on that phone,
+/// and nothing at all if its owner has turned that off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Buzz {
+    /// Going past something, as on a wheel of numbers.
+    Tick,
+    /// Something small has been touched or put down.
+    Tap,
+    /// Something has met something else.
+    Bump,
+    /// As `Bump`, with some weight to it.
+    Thud,
+    Success,
+    Warning,
+    Failure,
 }
 
 /// How a window opens. Begin with `..Window::default()`.
@@ -455,6 +473,8 @@ pub enum Request {
     Background(Color),
     /// What `Window::clock` is from now on, as when the page under it changes.
     Clock(Clock),
+    /// Lets the finger feel something, on a phone and on a page in Android's browsers. Nothing happens elsewhere.
+    Buzz(Buzz),
     Drag,
     /// Opens a web page in the browser, or begins a letter with `mailto:`. In a browser it leaves for it.
     Visit(String),

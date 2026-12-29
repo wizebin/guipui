@@ -464,6 +464,12 @@ pub const GROUPS: &[Group] = &[
                 "gamepad joystick stick trigger button xbox playstation raw input"
             ),
             entry!(
+                sounds from notes,
+                "Sounds and buzzes",
+                "Short sounds, made up rather than read from a file, and what a phone lets a finger feel.",
+                "audio music play note volume haptic vibrate vibration feedback phone"
+            ),
+            entry!(
                 cube from cube,
                 "Cube",
                 "Controls on every side of a cube. Drag it to turn it, or throw it.",

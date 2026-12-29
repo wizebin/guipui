@@ -66,6 +66,23 @@ fn ask_activity<Answer>(
     })
 }
 
+/// Does something to the activity's own window, on the thread that made it, as no other may.
+pub fn on_window(
+    what: &'static str,
+    change: impl FnOnce(&mut Env, &JObject) -> Result<(), jni::errors::Error> + Send + 'static,
+) {
+    let Some(activity) = activity() else { return };
+    let kept = activity.clone();
+    activity.run_on_java_main_thread(Box::new(move || {
+        ask(what, |env, _| {
+            // SAFETY: a reference of the activity's that's only looked at, while `kept` keeps it.
+            let own = unsafe { JObject::from_raw(env, kept.activity_as_ptr().cast()) };
+            let window = env.call_method(&own, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
+            change(env, &window)
+        });
+    }));
+}
+
 /// An emulator says it has Vulkan, and stops for good at the first thing that's drawn with it.
 pub fn is_emulator() -> bool {
     AndroidSystemProperties::new().get("ro.boot.qemu").is_some_and(|said| said == "1")
@@ -110,22 +127,14 @@ pub fn preferences(window: &Window) -> Preferences {
 }
 
 pub fn show_clock_on(_window: &Window, background: Color) {
-    let Some(activity) = activity() else { return };
     let light = is_light(background);
-    let kept = activity.clone();
-    // Only the thread that made the window may change it.
-    activity.run_on_java_main_thread(Box::new(move || {
-        ask("colour the clock", |env, _| {
-            // SAFETY: a reference of the activity's that's only looked at, while `kept` keeps it.
-            let own = unsafe { JObject::from_raw(env, kept.activity_as_ptr().cast()) };
-            let window = env.call_method(&own, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
-            let signature = jni_sig!("()Landroid/view/WindowInsetsController;");
-            let bars = env.call_method(&window, jni_str!("getInsetsController"), signature, &[])?.l()?;
-            let shown = if light { DARK_LETTERS } else { 0 };
-            let given = [shown.into(), DARK_LETTERS.into()];
-            env.call_method(&bars, jni_str!("setSystemBarsAppearance"), jni_sig!("(II)V"), &given)?.v()
-        });
-    }));
+    on_window("colour the clock", move |env, window| {
+        let signature = jni_sig!("()Landroid/view/WindowInsetsController;");
+        let bars = env.call_method(window, jni_str!("getInsetsController"), signature, &[])?.l()?;
+        let shown = if light { DARK_LETTERS } else { 0 };
+        let given = [shown.into(), DARK_LETTERS.into()];
+        env.call_method(&bars, jni_str!("setSystemBarsAppearance"), jni_sig!("(II)V"), &given)?.v()
+    });
 }
 
 /// The box around what a screen reader is on is drawn in the activity's own window, which Android leaves out wherever

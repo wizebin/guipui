@@ -1317,6 +1317,29 @@ fn pads(&mut self, pads: &[Pad], _ui: &mut Ui<Msg>) -> bool {
 Returning true keeps controllers from moving the focus. `Window::pad_events` says what each button does otherwise. A browser shows a controller only once something on it is pressed,
 and may do so only over `https` or on `localhost`.
 
+## Sound
+
+`guipui-sound` plays sounds given as samples from -1 to 1, so read from a file or made up. Add it only if you need it. On Linux
+it takes the headers of ALSA to build (`libasound2-dev`).
+
+```rust
+let sounds = Sounds::new();
+let coin = Clip::new(44_100, samples);
+sounds.play(&coin);
+sounds.play_as(&coin, Manner { volume: 0.5, speed: 1.2, side: -0.3 });
+let music = sounds.stream(44_100, composer, Manner { volume: 0.4, ..Manner::default() });
+music.stop(2.0);
+```
+
+- Make one `Sounds` and keep it in your `App`: dropping it ends them all. Nothing is opened until something plays, and it's paused
+  again after a few quiet seconds, so it doesn't keep a computer awake.
+- `stream` takes any `Iterator<Item = f32>`, and asks it for samples as they're heard. It can't wait for a file or a lock.
+- In `App::showing`, call `sounds.rest(!showing.seen)`, or a phone goes on playing in a pocket.
+- An iPhone's silent switch silences it, and music from elsewhere goes on.
+- A browser plays nothing until something on the page has been pressed.
+- With nothing to play on, it's silent and says so in the log.
+- In a test, `Sounds::unheard()` plays nothing, and `take` gives what would have been heard.
+
 ## Screen readers and AI
 
 Screen readers work without any setup; [accessibility.md](accessibility.md) says what to tell them about elements of your own. To let
@@ -1398,6 +1421,7 @@ guipui-bevy = { path = "../guipui/crates/guipui-bevy" }
 guipui-gpu = { path = "../guipui/crates/guipui-gpu" }
 guipui-host = { path = "../guipui/crates/guipui-host" }
 guipui-hotkeys = { path = "../guipui/crates/guipui-hotkeys" }
+guipui-sound = { path = "../guipui/crates/guipui-sound" }
 guipui-macros = { path = "../guipui/crates/guipui-macros" }
 guipui-mcp = { path = "../guipui/crates/guipui-mcp" }
 guipui-model = { path = "../guipui/crates/guipui-model" }

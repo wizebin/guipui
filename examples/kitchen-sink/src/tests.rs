@@ -10,6 +10,7 @@ use guipui::text::fonts::Fonts;
 use guipui::ui::driver::FRAME;
 use guipui::ui::layout::Content;
 use guipui::ui::{Options, Ui};
+use guipui_sound::Sounds;
 use guipui_wgpu::effects::problem_in;
 use guipui_widgets::theme::Theme;
 use guipui_window::pad::Pad;
@@ -17,6 +18,7 @@ use guipui_window::pad::Pad;
 use crate::app::{App, Msg, Preset, SEARCH, Source, Style, Swatch};
 use crate::gallery::{Entry, entries, matching};
 use crate::kit::backdrop::flowing;
+use crate::kit::notes::plucked;
 use crate::kit::shaders::{dissolve, foil, tube, waves};
 use crate::view::{show_in_sidebar, tray_menu, view};
 
@@ -900,4 +902,14 @@ fn the_menu_button_moves_out_from_under_a_clock_that_comes_late() {
     driven.run(0.1);
     let menu = driven.ui.rect("Open the menu");
     assert!(menu.y >= 174.0, "{menu:?}");
+}
+
+#[test]
+fn a_plucked_string_begins_and_ends_quietly() {
+    let sounds = Sounds::unheard();
+    let playing = sounds.play(&plucked());
+    let taken = sounds.take(44_100, 44_100 * 2);
+    let loudest = |part: &[[f32; 2]]| part.iter().flatten().fold(0.0, |most: f32, sample| most.max(sample.abs()));
+    assert!(loudest(&taken[..20]) < 0.1 && loudest(&taken) > 0.3 && loudest(&taken[60_000..]) < 0.02);
+    assert!(playing.is_over());
 }

@@ -42,6 +42,7 @@ use winit::window::{Fullscreen, WindowId};
 use crate::OnStarted;
 #[cfg(target_os = "android")]
 use crate::address::back;
+use crate::buzz::buzz as buzz_it;
 use crate::input::{held_key, named_key, other_button, placed, raw_input, unmodified, wheel};
 use crate::link::Link;
 #[cfg(any(target_os = "macos", windows))]
@@ -968,6 +969,11 @@ impl<M: Clone> Host<M> {
             }
             Request::Background(background) => self.pane(at).set_background(background),
             Request::Clock(clock) => self.pane(at).set_clock(clock),
+            Request::Buzz(buzz) => {
+                buzz_it(buzz);
+                // There's nothing new to see.
+                return;
+            }
             Request::Drag => {
                 window.drag_window().ok();
             }

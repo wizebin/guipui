@@ -3,6 +3,7 @@ use guipui::keymap::Keymap;
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use guipui_widgets::theme::{Theme, ink_on};
+use guipui_window::Buzz;
 use guipui_window::pad::Pad;
 
 use crate::gallery;
@@ -188,6 +189,8 @@ pub enum Msg {
     SaveList,
     Profile,
     Front,
+    Note(f32),
+    Buzz(Buzz),
     Quit,
 }
 
@@ -261,6 +264,7 @@ impl App {
             // In a narrow window the search is in the drawer.
             Msg::FocusSearch => self.drawer = true,
             Msg::ChooseFiles | Msg::SaveList | Msg::Profile | Msg::Front | Msg::Quit => {}
+            Msg::Note(_) | Msg::Buzz(_) => {}
             Msg::Written(style) => (self.style, self.source) = (style, Source::Demo),
             Msg::Show(source) => self.source = source,
             Msg::Preferences(preferences) if self.follows => self.theme = Theme::of(&preferences),

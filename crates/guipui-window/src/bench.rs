@@ -352,7 +352,7 @@ mod tests {
     use crate::link::Link;
     use crate::multi_window::Windows;
     use crate::started::Started;
-    use crate::{Closing, Request, Showing, Window};
+    use crate::{Buzz, Closing, Request, Showing, Window};
 
     #[derive(Clone)]
     enum Msg {
@@ -423,6 +423,8 @@ mod tests {
         bench.act(|ui| ui.click_key("did"));
         assert_eq!(bench.requests(), [Request::Title("Notes *".to_owned())]);
         assert_eq!(bench.requests(), []);
+        bench.app().handle.request(Request::Buzz(Buzz::Tap));
+        assert_eq!(bench.requests(), [Request::Buzz(Buzz::Tap)]);
         assert!(!bench.close(Closing::Window), "it has something to save");
         bench.wait_until(|notes| !notes.unsaved);
         bench.follow(&Link::new("page"));

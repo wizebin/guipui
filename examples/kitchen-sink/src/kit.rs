@@ -10,6 +10,7 @@ pub mod cube;
 pub mod donut;
 pub mod key_log;
 pub mod look;
+pub mod notes;
 pub mod pad;
 pub mod popover;
 pub mod shaders;

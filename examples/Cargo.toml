@@ -14,6 +14,7 @@ guipui = { path = "../crates/guipui" }
 guipui-host = { path = "../crates/guipui-host" }
 guipui-model = { path = "../crates/guipui-model" }
 guipui-macros = { path = "../crates/guipui-macros" }
+guipui-sound = { path = "../crates/guipui-sound" }
 guipui-widgets = { path = "../crates/guipui-widgets" }
 guipui-wgpu = { path = "../crates/guipui-wgpu" }
 guipui-window = { path = "../crates/guipui-window" }

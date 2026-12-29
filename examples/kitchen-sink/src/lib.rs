@@ -16,6 +16,7 @@ use guipui::paint::display::Hints;
 use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
+use guipui_sound::{Clip, Manner, Sounds};
 use guipui_widgets::theme::Theme;
 use guipui_window::app::{Handle, run_app};
 use guipui_window::dialog::Dialog;
@@ -25,10 +26,11 @@ use guipui_window::pad::Pad;
 use guipui_window::phone::INTER;
 #[cfg(target_arch = "wasm32")]
 use guipui_window::web::INTER;
-use guipui_window::{Request, RunError, Viewport, Window};
+use guipui_window::{Request, RunError, Showing, Viewport, Window};
 
 use crate::app::{App, Msg, SEARCH, Tube};
 use crate::kit::creature::PICTURE;
+use crate::kit::notes::plucked;
 use crate::kit::shaders::tube;
 use crate::view::{show_in_sidebar, view};
 
@@ -53,6 +55,8 @@ struct Kitchen {
     app: App,
     handle: Handle<Msg>,
     seen: Seen,
+    sounds: Sounds,
+    plucked: Clip,
 }
 
 /// What the window was last given, as setting it again would do it over.
@@ -103,6 +107,8 @@ impl guipui_window::app::App for Kitchen {
     fn update(&mut self, message: Msg, ui: &mut Ui<Msg>) {
         match message {
             Msg::Front => self.handle.request(Request::Focus),
+            Msg::Note(speed) => drop(self.sounds.play_as(&self.plucked, Manner { speed, ..Manner::default() })),
+            Msg::Buzz(buzz) => self.handle.request(Request::Buzz(buzz)),
             Msg::Quit => self.handle.request(Request::Close),
             Msg::ChooseFiles => self.choose_files(),
             Msg::SaveList => self.save_list(),
@@ -147,6 +153,10 @@ impl guipui_window::app::App for Kitchen {
         self.app.pads.kept
     }
 
+    fn showing(&mut self, showing: Showing, _ui: &mut Ui<Msg>) {
+        self.sounds.rest(!showing.seen);
+    }
+
     fn preferences(&mut self, preferences: &Preferences) -> Option<Msg> {
         Some(Msg::Preferences(*preferences))
     }
@@ -173,7 +183,7 @@ pub fn run() -> Result<(), RunError> {
         }
         window.hints = Some(hints(&app.theme));
         window.background = app.theme.background;
-        Kitchen { seen: Seen::of(&app), app, handle }
+        Kitchen { seen: Seen::of(&app), app, handle, sounds: Sounds::new(), plucked: plucked() }
     })
 }
 

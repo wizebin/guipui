@@ -86,6 +86,10 @@ pub mod files {
     pub mod builders;
     pub mod rsx;
 }
+pub mod sounds {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod controller {
     pub mod builders;
     pub mod rsx;

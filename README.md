@@ -99,6 +99,7 @@ fn main() -> Result<(), RunError> {
 | `crates/guipui-accesskit` | Hands an interface to screen readers through AccessKit. Both window hosts use it already. |
 | `crates/guipui-model` | Animated 3D models from GLB files, drawn with wgpu in a `viewport`. Only applications that depend on it get it. |
 | `crates/guipui-hotkeys` | Shortcuts that work whatever application is in front, on macOS, Windows and Linux with X11. Only applications that depend on it get it. |
+| `crates/guipui-sound` | Plays short sounds, and music made as it's heard, on every system and in a browser. It needs nothing else of guipui, so any application can use it. Only applications that depend on it get it, and on Linux they need the headers of ALSA. |
 | `crates/guipui-mcp` | Lets an AI client read and use an application over MCP, when the application allows it. |
 | `crates/guipui-bevy` | Draws surfaces with a `Material2d` into the window or an image, adapts Bevy input, and (feature `world`) puts surfaces in the 3D scene as panels or billboards. |
 

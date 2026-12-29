@@ -9,6 +9,9 @@ Any version may break the last. This says what to change for each, then what's n
 - **`cx.safe_screen()`** is the size of what's clear of a phone's clock and camera, for an interface that fills the edges. `cx.screen()`
   has those in it there.
 - **`.on_item_lifted(..)`** hears when it's picked up and let go of.
+- **`guipui-sound`** plays sounds, short or endless. It's a crate of its own, for those who want it: [the guide](guide.md#sound) has more.
+- **`Request::Buzz(..)`** lets a finger feel something on a phone.
+- `guipui-bevy-window` no longer brings Bevy's audio. If you use it, add `bevy_audio` to your own `bevy`.
 
 ## 0.5.0
 

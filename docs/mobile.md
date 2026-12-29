@@ -158,6 +158,16 @@ let folder = guipui_window::folder::own_folder("com.example.card-game")?;
 run_app(window, |handle, _window| CardGame::new(folder.join("saved.json"), handle))
 ```
 
+## Letting a finger feel it
+
+```rust
+self.handle.request(Request::Buzz(Buzz::Tap));
+```
+
+There's `Tick`, `Tap`, `Bump`, `Thud`, `Success`, `Warning` and `Failure`. Each is the system's own, so it needs no permission, and does
+nothing for someone who has turned them off. An older Android has no `Success` or `Failure`, and leaves them out. It works on a page in
+Android's browsers too, and does nothing elsewhere. In a test, `Bench::requests` has them.
+
 ## Links into it
 
 `Request::Visit` opens a page or a letter. To be opened by links of your own, set `Window::scheme` and say so to the system.

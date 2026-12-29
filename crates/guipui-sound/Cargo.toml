@@ -1,0 +1,23 @@
+[package]
+name = "guipui-sound"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Plays short sounds and endless ones, for guipui applications and any others"
+publish.workspace = true
+
+[dependencies]
+cpal = "0.18.2"
+log = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpal = { version = "0.18.2", features = ["wasm-bindgen"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
+
+[lints]
+workspace = true
