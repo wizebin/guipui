@@ -192,6 +192,11 @@ On a desk every call is answered with `NativeError::Missing`. In a test, `Bench:
 `Bench::answer` answers it. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
 shows a screen of its own on both.
 
+## Screen readers
+
+VoiceOver and TalkBack read the interface without any setup. [accessibility.md](accessibility.md) says what to tell them,
+and how to try it.
+
 ## On a real iPhone
 
 It has to be signed by your Apple team. Put the team's ten letters in `App.xcconfig`, or give them:

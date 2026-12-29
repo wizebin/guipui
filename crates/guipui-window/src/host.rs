@@ -633,6 +633,8 @@ impl<M: Clone> Host<M> {
                 access.listening = true;
                 access.bridge.forget();
                 pane.announce();
+                #[cfg(target_os = "android")]
+                phone::show_reader_box();
             }
             AccessAsked::AccessibilityDeactivated => access.listening = false,
             AccessAsked::ActionRequested(request) => {

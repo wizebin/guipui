@@ -1,4 +1,4 @@
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, Once, PoisonError};
 
 use android_activity::input::{ImeOptions, InputType, TextInputAction, TextInputState, TextSpan};
 use android_activity::ndk::configuration::UiModeNight;
@@ -30,6 +30,12 @@ static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Mutex::default);
 
 /// `APPEARANCE_LIGHT_STATUS_BARS` and `APPEARANCE_LIGHT_NAVIGATION_BARS`.
 const DARK_LETTERS: i32 = 8 | 16;
+
+/// `IMPORTANT_FOR_ACCESSIBILITY_NO`.
+const NOT_FOR_READERS: i32 = 2;
+
+/// `MATCH_PARENT`.
+const FILLING: i32 = -1;
 
 fn lock<Value>(shared: &'static Mutex<Value>) -> MutexGuard<'static, Value> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -117,6 +123,33 @@ pub fn show_clock_on(_window: &Window, background: Color) {
             env.call_method(&bars, jni_str!("setSystemBarsAppearance"), jni_sig!("(II)V"), &given)?.v()
         });
     }));
+}
+
+/// The box around what a screen reader is on is drawn in the activity's own window, which Android leaves out wherever
+/// all that's there is a surface behind it. A view with nothing in it counts as something, and puts it back.
+pub fn show_reader_box() {
+    static SHOWN: Once = Once::new();
+    let Some(activity) = activity() else { return };
+    let kept = activity.clone();
+    SHOWN.call_once(|| {
+        activity.run_on_java_main_thread(Box::new(move || {
+            ask("show where a screen reader is", |env, _| {
+                // SAFETY: a reference of the activity's that's only looked at, while `kept` keeps it.
+                let own = unsafe { JObject::from_raw(env, kept.activity_as_ptr().cast()) };
+                let signature = jni_sig!("(Landroid/content/Context;)V");
+                let cover = env.new_object(jni_str!("android/view/View"), signature, &[(&own).into()])?;
+                env.call_method(&cover, jni_str!("setWillNotDraw"), jni_sig!("(Z)V"), &[false.into()])?;
+                let hidden = [NOT_FOR_READERS.into()];
+                env.call_method(&cover, jni_str!("setImportantForAccessibility"), jni_sig!("(I)V"), &hidden)?;
+                let class = jni_str!("android/view/ViewGroup$LayoutParams");
+                let filling = [FILLING.into(), FILLING.into()];
+                let size = env.new_object(class, jni_sig!("(II)V"), &filling)?;
+                let signature = jni_sig!("(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V");
+                let given = [(&cover).into(), (&size).into()];
+                env.call_method(&own, jni_str!("addContentView"), signature, &given)?.v()
+            });
+        }));
+    });
 }
 
 pub fn visit(address: &str) {

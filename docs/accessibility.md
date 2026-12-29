@@ -1,7 +1,7 @@
 # Accessibility
 
-A guipui window works with screen readers without any setup: VoiceOver on macOS, Narrator and NVDA on Windows, Orca on
-Linux, and whatever reads a web page. The same description of the interface serves tests (`ui.by_role(..)`) and, if the application allows it, AI
+A guipui window works with screen readers without any setup: VoiceOver on macOS and iPhones, TalkBack on Android,
+Narrator and NVDA on Windows, Orca on Linux, and whatever reads a web page. The same description of the interface serves tests (`ui.by_role(..)`) and, if the application allows it, AI
 clients ([mcp.md](mcp.md)). So saying what an element is and does, once, covers all of them.
 
 It goes through [AccessKit](https://accesskit.dev). Nothing is worked out until a screen reader asks for the interface,
@@ -88,6 +88,10 @@ let response = ui.perform(dial.id, &AccessAction::SetValue(90.0));
 - **Windows**: Control, Windows and Enter starts Narrator. Caps Lock and an arrow moves. Accessibility Insights shows the
   tree.
 - **Linux**: Super, Alt and S starts Orca.
+- **An iPhone**: Settings, Accessibility, VoiceOver. A swipe right moves on and a double tap presses. Set the side
+  button's triple click to turn it off again, under Accessibility Shortcut, before you begin.
+- **Android**: Settings, Accessibility, TalkBack, with the same swipes. `adb exec-out uiautomator dump /dev/tty` shows
+  the tree of what's open.
 - **A web page**: any of those. The Accessibility tab of a browser's developer tools shows the tree.
 
 Go through one whole task with the screen off or your eyes shut. Listen for something with no name, for focus vanishing
@@ -107,4 +111,5 @@ interface filling its window can do what `guipui-bevy-window` does in `answer_ac
 
 - `.selectable()` text is read, but its selection isn't given.
 - In a browser, moving through a long list doesn't scroll it. Its rows can be focused, which does.
+- On Android a heading is read as plain text, and a menu that's folded or open isn't said to be.
 - An element's place is where it's laid out, not where a motion or transform moves it.
