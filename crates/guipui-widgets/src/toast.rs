@@ -13,6 +13,7 @@ use guipui::text::words::IntoText;
 
 use crate::icons::{Icon, icon};
 use crate::menu::shadow;
+use crate::safe_area::safe_area;
 use crate::theme::{Theme, Tint, theme};
 use crate::words::words;
 
@@ -131,12 +132,6 @@ pub fn toasts<M: Clone + Send + Sync + 'static, Marker>(
         let slip = Slip { toast: toast.clone(), seconds, on_close: on_close.clone() };
         column().key(format!("slip-{}", toast.id)).child(component(render::<M>, slip))
     });
-    column()
-        .key("toasts")
-        .float(Float::screen())
-        .pad(20)
-        .gap(10)
-        .align(Align::End)
-        .justify(Justify::End)
-        .children(slips)
+    let clear = safe_area(column().pad(20).gap(10).align(Align::End).children(slips));
+    column().key("toasts").float(Float::screen()).justify(Justify::End).child(clear)
 }

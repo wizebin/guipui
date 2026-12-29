@@ -296,10 +296,10 @@ pub fn follow(typing: Option<Typing>, lifted: bool) {
         let new = swapped || field.following != Some(typing.id);
         if new {
             field.composing = false;
-            let plain = if typing.masked { "off" } else { "on" };
+            let plain = if typing.verbatim { "off" } else { "on" };
             let area = field.area.element();
             area.set_attribute("autocorrect", plain).ok();
-            area.set_attribute("autocapitalize", if typing.masked { "off" } else { "sentences" }).ok();
+            area.set_attribute("autocapitalize", if typing.verbatim { "off" } else { "sentences" }).ok();
             area.set_attribute("enterkeyhint", if typing.multiline { "enter" } else { "done" }).ok();
         }
         field.following = Some(typing.id);

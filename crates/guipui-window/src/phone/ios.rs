@@ -154,7 +154,7 @@ impl Writer {
     }
 
     fn suit(&self, typing: &Typing) {
-        let (capitals, corrects, checks) = if typing.masked {
+        let (capitals, corrects, checks) = if typing.verbatim {
             (UITextAutocapitalizationType::None, UITextAutocorrectionType::No, UITextSpellCheckingType::No)
         } else {
             (

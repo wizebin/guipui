@@ -137,3 +137,17 @@ fn a_title_alone_leaves_the_strip_to_the_clock() {
     ui.set_covered(vec![CLOCK]);
     assert_eq!((ui.rect("page").y, ui.rect("page").right()), (40.0, 616.0));
 }
+
+#[test]
+fn what_waits_in_a_tab_is_a_dot_that_a_screen_reader_says() {
+    let marked = |mark: Option<&'static str>| {
+        let tabs = vec![BarItem::new("People", Icon::Person, "people").marked(mark)];
+        let mut ui = Ui::new(PHONE, bars(BarsProps { tabs, ..BarsProps::new("Notes") }, column()));
+        let drawn = ui.display_list().len();
+        let node = ui.access_tree().into_iter().find(|node| node.name == "People").unwrap();
+        (node.description, drawn)
+    };
+    let (plain, waiting) = (marked(None), marked(Some("2 new messages")));
+    assert_eq!((plain.0, waiting.0.as_deref()), (None, Some("2 new messages")));
+    assert!(waiting.1 > plain.1);
+}

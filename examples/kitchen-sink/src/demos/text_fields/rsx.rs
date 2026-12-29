@@ -31,7 +31,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
             {form_row(
                 &theme,
                 "Code",
-                field(&theme, code.get()).key("code").placeholder("Six digits").on_change(digits),
+                field(&theme, code.get()).verbatim().key("code").placeholder("Six digits").on_change(digits),
                 unfinished,
             )}
             {field(&theme, secret.get())

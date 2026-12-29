@@ -2,6 +2,7 @@ use crate::element::Kind;
 use crate::geometry::{Point, Rect, Size};
 use crate::id::IdMap;
 use crate::paint::Color;
+use crate::style::Anchor;
 use crate::ui::layout::{Layout, Node, ScrollInfo};
 use crate::ui::tree::compare::builds_children;
 use crate::ui::tree::sizing::snapped;
@@ -20,10 +21,10 @@ impl<M: Clone> Tree<M> {
         if let Some(root) = self.root {
             self.emit(root, None, None, 0, Point::new(room.x, room.y), [bounds; 2], &mut taken);
         }
-        self.emit_floats(bounds, clear, &mut taken);
+        self.emit_floats(bounds, [room, clear], &mut taken);
         if let Some(over) = self.over {
             taken.floats = vec![Floating { index: over, parent: None, against: room }];
-            self.emit_floats(bounds, clear, &mut taken);
+            self.emit_floats(bounds, [room, clear], &mut taken);
         }
         let nodes = taken.nodes;
         let mut index = IdMap::default();
@@ -32,13 +33,14 @@ impl<M: Clone> Tree<M> {
         Layout { nodes, index }
     }
 
-    fn emit_floats(&self, bounds: Rect, room: Rect, taken: &mut Taken<M>) {
+    fn emit_floats(&self, bounds: Rect, [room, clear]: [Rect; 2], taken: &mut Taken<M>) {
         let mut next = 0;
         while let Some(Floating { index, parent, against }) = taken.floats.get(next).copied() {
             next += 1;
             let node = self.at(index);
             let Some(float) = node.style.float else { continue };
-            let corner = float.place(&against, node.size, &room);
+            let within = if float.anchor == Anchor::Screen { room } else { clear };
+            let corner = float.place(&against, node.size, &within);
             let at = taken.nodes.len();
             self.emit(index, parent, None, 0, corner, [bounds; 2], taken);
             taken.nodes[at].floating = true;

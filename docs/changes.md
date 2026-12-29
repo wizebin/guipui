@@ -4,17 +4,20 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## Next
 
-Nothing to change, unless you fill in every field of `Window` or `TextMenu`, or match on every `Anchor`. They have a new `fills_edges`,
-`around` and `Around`.
+Nothing to change, unless you fill in every field of `Window`, `TextMenu` or `InputContent`, or match on every `Anchor`. They have a new
+`fills_edges`, `around`, `verbatim` and `Around`.
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
 - **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::hear`** is told what
   they have to say. `Bench::called` and `Bench::answer` stand in for them in a test.
 - **`bars`** puts a title, buttons and tabs around a page, or beside it in the strip an iPhone Duo has its clock in.
+- **`BarItem::marked`** puts a dot on a button or a tab, for something that waits there.
+- **`.verbatim()`** keeps a phone's keyboard from correcting or learning what's typed in a field.
 - **`cx.whole_screen()`** is all that's known of the screen, with where the clock is and how tall the keyboard is. A `Screen` can be
   provided to what's inside something.
 - **The menu of text** is a short bar for a finger, clear of what's selected. One of your own is told of that by `TextMenu::around`.
+- **Dialogs and toasts** of an application that fills the edges are in the middle and clear of the edges, and dim all of the screen.
 - **`Float::around`** puts something above a part of the window, or below it.
 - **Hints** go once what they're about is pressed, and never show for what's in a menu that came from it.
 - **A border that's partly clear** shows the background of its own element through it, not what's behind that.

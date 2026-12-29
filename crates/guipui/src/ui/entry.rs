@@ -25,6 +25,7 @@ impl<M: Clone> Ui<M> {
             caret: entry.caret,
             multiline: entry.multiline,
             masked: false,
+            verbatim: false,
             several: false,
             area: node.visible_rect(),
         })

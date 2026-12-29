@@ -8,13 +8,14 @@ use guipui::style::{Align, Float, Justify, Length};
 use guipui::text::words::IntoText;
 
 use crate::menu::shadow;
+use crate::safe_area::safe_area;
 use crate::theme::Theme;
 
 /// Between a dialog and the edges of a window that's hardly bigger.
 const EDGE: f32 = 12.0;
 
 /// Over everything else, which can't be used until it closes. Escape does `close`, as does pressing outside it.
-pub fn dialog<M, Words, Marker>(
+pub fn dialog<M: Clone + Send + Sync + 'static, Words, Marker>(
     theme: &Theme,
     title: impl IntoText<Words>,
     body: impl IntoChildren<M>,
@@ -37,7 +38,7 @@ pub fn dialog<M, Words, Marker>(
         .child(text(title).font_size(theme.text_size + 4.0).color(theme.text).role(Role::Heading).level(1))
         .child(body);
     // One that's taller than what it's in scrolls.
-    let room =
-        column().pad(EDGE).min_height(Length::Parent(1.0)).justify(Justify::Center).align(Align::Center).child(window);
+    let clear = safe_area(column().pad(EDGE).align(Align::Center).child(window));
+    let room = column().min_height(Length::Parent(1.0)).justify(Justify::Center).child(clear);
     scroll().float(Float::screen()).background(Color::BLACK.with_alpha(0.5)).blocks_pointer(true).child(room)
 }

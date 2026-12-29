@@ -145,6 +145,7 @@ pub struct InputContent {
     pub placeholder: Option<Arc<str>>,
     pub placeholder_color: Option<Color>,
     pub masked: bool,
+    pub verbatim: bool,
     pub multiline: bool,
     pub group: Option<Arc<str>>,
     pub code: Option<Code>,
@@ -158,6 +159,7 @@ impl fmt::Debug for InputContent {
         let text: &dyn fmt::Debug = if self.masked { &"(masked)" } else { &self.text };
         let mut shown = words.debug_struct("InputContent");
         shown.field("text", text).field("placeholder", &self.placeholder).field("masked", &self.masked);
+        shown.field("verbatim", &self.verbatim);
         shown.field("multiline", &self.multiline).field("group", &self.group).field("code", &self.code);
         shown.field("rich", &self.rich).field("enter_submits", &self.enter_submits).finish()
     }
@@ -659,6 +661,7 @@ pub fn input<M>(value: impl Into<String>) -> Element<M> {
         placeholder: None,
         placeholder_color: None,
         masked: false,
+        verbatim: false,
         multiline: false,
         group: None,
         code: None,
@@ -1478,6 +1481,15 @@ impl<M> Element<M> {
     pub fn password(mut self) -> Self {
         if let Kind::Input(content) = &mut self.kind {
             content.masked = true;
+        }
+        self
+    }
+
+    /// For an address, a name to sign in with or a code: a phone's keyboard doesn't correct it, begin it with a capital or
+    /// learn it. A `password` is so already, but not once it's shown.
+    pub fn verbatim(mut self) -> Self {
+        if let Kind::Input(content) = &mut self.kind {
+            content.verbatim = true;
         }
         self
     }

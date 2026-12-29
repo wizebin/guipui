@@ -161,6 +161,8 @@ pub struct Typing {
     pub caret: usize,
     pub multiline: bool,
     pub masked: bool,
+    /// Not to be corrected, given capitals or learnt, as nothing masked is either.
+    pub verbatim: bool,
     pub several: bool,
     pub area: Rect,
 }
@@ -170,7 +172,8 @@ impl fmt::Debug for Typing {
         let text: &dyn fmt::Debug = if self.masked { &"(masked)" } else { &self.text };
         let mut shown = words.debug_struct("Typing");
         shown.field("id", &self.id).field("text", text).field("anchor", &self.anchor).field("caret", &self.caret);
-        shown.field("multiline", &self.multiline).field("masked", &self.masked).field("several", &self.several);
+        shown.field("multiline", &self.multiline).field("masked", &self.masked);
+        shown.field("verbatim", &self.verbatim).field("several", &self.several);
         shown.field("area", &self.area).finish()
     }
 }
@@ -1330,6 +1333,7 @@ impl<M: Clone> Ui<M> {
             caret,
             multiline: content.multiline,
             masked: content.masked,
+            verbatim: content.verbatim || content.masked,
             several: self.has_several(index, &content),
             area: node.visible_rect(),
         })

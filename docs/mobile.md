@@ -102,7 +102,8 @@ doesn't fill the edges, so the same code is right everywhere. Menus and other fl
 It opens when a text field has the focus. The interface is made shorter while it's there, and the field that's typed in is
 scrolled to where it can be seen, so there's nothing to do. `cx.safe_area()` never counts it.
 
-Suggestions, corrections and capitals are the system's own. A `.password()` field has none of them.
+Suggestions, corrections and capitals are the system's own. A `.password()` field has none of them, nor
+does a `.verbatim()` one, as for an address, a code, or a password that's being shown.
 
 ## Going back
 

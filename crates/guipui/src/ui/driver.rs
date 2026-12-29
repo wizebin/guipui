@@ -2,7 +2,7 @@ use crate::access::{AccessAction, AccessNode, Refusal, Role};
 use crate::event::{Direction, Event, Key, PointerId, PointerKind, Response, steer};
 use crate::geometry::{Point, Rect};
 use crate::ui::Ui;
-use crate::ui::layout::Node;
+use crate::ui::layout::{Content, Node};
 
 pub const FRAME: f32 = 1.0 / 60.0;
 
@@ -181,11 +181,16 @@ impl<M: Clone> Ui<M> {
         self.find(key).and_then(|node| node.scroll).unwrap_or_else(|| panic!("{key:?} doesn't scroll")).offset
     }
 
-    /// All the words in view, in the order they're painted.
+    /// All the words in view, in the order they're painted. A password is the dots that are shown for it.
     ///
     /// Needs the `testing` feature.
     pub fn visible_texts(&mut self) -> Vec<String> {
         let shown = self.all_shown();
-        shown.into_iter().filter_map(|index| self.layout().nodes[index].text().map(str::to_owned)).collect()
+        let nodes = &self.layout().nodes;
+        let words = shown.into_iter().filter_map(|index| match &nodes[index].content {
+            Content::Input(content) if content.masked => Some(content.shown().text.to_string()),
+            _ => nodes[index].text().map(str::to_owned),
+        });
+        words.collect()
     }
 }

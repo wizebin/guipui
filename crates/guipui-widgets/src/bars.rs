@@ -20,6 +20,8 @@ const TARGET: f32 = 48.0;
 /// The least a side has to have for buttons to go there.
 const STRIP: f32 = 56.0;
 const APART: f32 = 12.0;
+const PICTURE: f32 = 22.0;
+const DOT: f32 = 8.0;
 /// As much as an iPhone Duo's clock and camera take, for when the system doesn't say.
 const CLOCK: f32 = 174.0;
 /// How far in from the edge of the screen its middle is, which isn't the middle of the strip.
@@ -32,11 +34,17 @@ pub struct BarItem<M> {
     pub label: Arc<str>,
     pub icon: Icon,
     pub action: Action<M>,
+    /// What's waiting there, such as "3 unread". It's a dot on the picture, and a screen reader says it.
+    pub mark: Option<Arc<str>>,
 }
 
 impl<M> BarItem<M> {
     pub fn new<Marker>(label: impl Into<Arc<str>>, icon: Icon, action: impl IntoAction<M, Marker>) -> BarItem<M> {
-        BarItem { label: label.into(), icon, action: action.into_action() }
+        BarItem { label: label.into(), icon, action: action.into_action(), mark: None }
+    }
+
+    pub fn marked(self, mark: Option<impl Into<Arc<str>>>) -> BarItem<M> {
+        BarItem { mark: mark.map(Into::into), ..self }
     }
 }
 
@@ -158,7 +166,7 @@ fn strip_of(screen: &Screen, wants: f32) -> Option<Strip> {
 
 fn target<M: Clone>(theme: &Theme, item: &BarItem<M>) -> Element<M> {
     let theme = *theme;
-    row()
+    let button = row()
         .key(&*item.label)
         .label(item.label.to_string())
         .hint(item.label.to_string())
@@ -174,11 +182,23 @@ fn target<M: Clone>(theme: &Theme, item: &BarItem<M>) -> Element<M> {
         .hovered(move |paint| Paint { background: Some(theme.accent.with_alpha(0.12)), ..paint })
         .focused(move |paint| theme.focused(paint))
         .cursor(Cursor::Pointer)
-        .on_press(item.action.clone())
+        .on_press(item.action.clone());
+    match &item.mark {
+        Some(mark) => button.description(mark.to_string()),
+        None => button,
+    }
+}
+
+fn picture<M>(theme: &Theme, item: &BarItem<M>, ink: Color) -> Element<M> {
+    let dot = item.mark.as_ref().map(|_| {
+        let across = column().size(DOT, DOT).radius(DOT * 0.5).background(theme.danger);
+        row().absolute().width(Length::Fill(1.0)).justify(Justify::End).child(across)
+    });
+    stack().size(PICTURE, PICTURE).child(icon(item.icon, PICTURE, ink)).child(dot)
 }
 
 fn button<M: Clone>(theme: &Theme, item: &BarItem<M>) -> Element<M> {
-    target(theme, item).child(icon(item.icon, 22.0, theme.text))
+    target(theme, item).child(picture(theme, item, theme.text))
 }
 
 fn tabs<M: Clone>(theme: &Theme, props: &BarsProps<M>, axis: Axis) -> Vec<Element<M>> {
@@ -186,7 +206,7 @@ fn tabs<M: Clone>(theme: &Theme, props: &BarsProps<M>, axis: Axis) -> Vec<Elemen
     let made = props.tabs.iter().enumerate().map(|(place, item)| {
         let chosen = props.chosen == Some(place);
         let ink = if chosen { theme.accent } else { theme.muted };
-        let picture = icon(item.icon, 22.0, ink);
+        let picture = picture(theme, item, ink);
         let drawn = match axis {
             Axis::Vertical if chosen => target(theme, item).background(theme.accent.with_alpha(0.16)).child(picture),
             Axis::Vertical => target(theme, item).child(picture),

@@ -63,10 +63,13 @@ pub enum Icon {
     Ascending,
     Descending,
     Hidden,
+    Key,
+    /// The corners of what a camera looks at, as for a code to scan.
+    Scan,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 47] = [
+    pub const ALL: [Icon; 49] = [
         Icon::Grid,
         Icon::List,
         Icon::Alert,
@@ -114,6 +117,8 @@ impl Icon {
         Icon::Ascending,
         Icon::Descending,
         Icon::Hidden,
+        Icon::Key,
+        Icon::Scan,
     ];
 }
 
@@ -375,6 +380,18 @@ fn paint(painter: &mut Painter, (icon, color): &(Icon, Color)) {
                 pen.line(&[(4.0, y), (20.0, y)]);
                 pen.dot(x, y, 2.9);
             }
+        }
+        Icon::Key => {
+            pen.ring(8.0, 12.0, 4.5);
+            pen.line(&[(12.5, 12.0), (21.0, 12.0), (21.0, 16.0)]);
+            pen.line(&[(17.0, 12.0), (17.0, 15.0)]);
+        }
+        Icon::Scan => {
+            for (x, y) in [(3.5, 3.5), (20.5, 3.5), (20.5, 20.5), (3.5, 20.5)] {
+                let inward = |from: f32| if from < 12.0 { 5.0 } else { -5.0 };
+                pen.line(&[(x + inward(x), y), (x, y), (x, y + inward(y))]);
+            }
+            pen.line(&[(7.0, 12.0), (17.0, 12.0)]);
         }
         Icon::Menu => {
             for y in [6.5, 12.0, 17.5] {

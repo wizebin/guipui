@@ -186,6 +186,9 @@ pub fn follow(typing: Option<Typing>) {
     if told.new {
         let kind = if typing.masked {
             InputType::TYPE_TEXT_VARIATION_PASSWORD
+        } else if typing.verbatim {
+            // Some keyboards go on suggesting with only the flag.
+            InputType::TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType::TYPE_TEXT_FLAG_NO_SUGGESTIONS
         } else {
             InputType::TYPE_TEXT_FLAG_CAP_SENTENCES | InputType::TYPE_TEXT_FLAG_AUTO_CORRECT
         };

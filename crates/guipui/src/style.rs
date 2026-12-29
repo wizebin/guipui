@@ -124,7 +124,7 @@ impl Float {
         Float::new(Anchor::Over)
     }
 
-    /// Covers the window.
+    /// Covers the window, also under a phone's clock with `Window::fills_edges`: what's in it is to stay clear of that.
     pub const fn screen() -> Float {
         Float::new(Anchor::Screen)
     }

@@ -29,7 +29,14 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     };
     let props = BarsProps {
         leading: vec![BarItem::new("Back", Icon::Left, place.set(0))],
-        tabs: PLACES.iter().enumerate().map(|(at, (name, icon))| BarItem::new(*name, *icon, place.set(at))).collect(),
+        tabs: PLACES
+            .iter()
+            .enumerate()
+            .map(|(at, (name, icon))| {
+                let waiting = (*name == "People").then_some("2 new messages");
+                BarItem::new(*name, *icon, place.set(at)).marked(waiting)
+            })
+            .collect(),
         chosen: Some(*place.get()),
         ..BarsProps::new(PLACES[*place.get()].0)
     };

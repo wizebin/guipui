@@ -465,3 +465,9 @@ fn an_input_methods_window_goes_beside_the_caret() {
     assert!(end.x > start.x + 20.0, "{start:?} {end:?}");
     assert!(start.height < 40.0);
 }
+
+#[test]
+fn a_password_in_view_is_only_its_dots() {
+    let mut ui: Ui<()> = Ui::new(Size::new(200.0, 100.0), column().child(input("sesame").password().size(100, 20)));
+    assert_eq!(ui.visible_texts(), ["••••••"]);
+}

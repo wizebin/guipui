@@ -181,7 +181,8 @@ it, and Control or Command and A takes them all. They're copied in order, with a
 line between the rest. Text that isn't `.selectable()`, such as line numbers, is left out. Rows of a `list` or `grid` that
 haven't been built are built to be copied, and dropped again.
 
-`.placeholder(..)` shows while it's empty and `.password()` shows dots and keeps the text off the clipboard. Text
+`.placeholder(..)` shows while it's empty and `.password()` shows dots and keeps the text off the clipboard.
+`.verbatim()` is for what's to be kept as it's typed, such as a name to sign in with: a phone's keyboard doesn't correct it. Text
 longer than the box scrolls to keep the caret in view. `ui.text_input_area()` says where typing is happening, for
 raising an on-screen keyboard, and `ui.cursor()` what the pointer should look like (an element's `.cursor(..)`, or a
 text cursor over an input).
