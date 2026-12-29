@@ -77,6 +77,15 @@ impl Device {
         self.playing
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn ask_again(&self) {
+        if self.playing
+            && let Err(why) = self.stream.play()
+        {
+            log::warn!("sound couldn't be started: {why}");
+        }
+    }
+
     pub fn play(&mut self, playing: bool) {
         if self.playing == playing {
             return;
