@@ -85,3 +85,16 @@ fn a_clock_thats_a_column_in_a_corner_is_stayed_beside_and_not_under() {
     let upright = Rect::new(530.0, 0.0, 139.0, 82.0);
     assert_eq!(told(upright, true).1, "669 82 30", "one that's wider than tall has a band to itself");
 }
+
+fn room(cx: &mut Cx, _props: &()) -> Element<&'static str> {
+    let room = cx.safe_screen();
+    text(format!("{} {}", room.width, room.height))
+}
+
+#[test]
+fn the_room_to_lay_a_page_out_in_is_the_same_however_the_window_is_filled() {
+    let mut ui = phone(component(room, ()));
+    assert_eq!(ui.visible_texts(), ["400 720"]);
+    ui.set_fills_edges(true);
+    assert_eq!(ui.visible_texts(), ["400 720"]);
+}

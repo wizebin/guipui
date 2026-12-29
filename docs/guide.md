@@ -521,7 +521,10 @@ row()
 - The nearest element around the pointer that takes items has it. So a card can say where among the others, and the column
   behind them, which takes items too, is for the space under the last.
 - A mouse picks one up at once, and a finger after resting on it. Near the end of something that scrolls, that scrolls.
-- What's dragged follows the pointer as a faint copy, and stays in its place, fainter still, until it's dropped. Escape puts it back.
+- What's dragged is lifted a little, follows the pointer and swings as it's carried, and stays in its place, faint, until it's dropped.
+  Escape puts it back. One that nothing takes goes back by itself.
+- `.on_item_lifted(|lifted| ..)` beside `.drag_item(..)` hears true as it's picked up and false as it's let go of. It's for showing what
+  takes it only meanwhile, such as somewhere to throw it away.
 - Going from one element to another, the first hears `None` and then the next hears where it is. So one "where it would land" in the
   application is always right.
 - The same element can be pressed, and can have others in it that are dragged by themselves. Its list may scroll it out of view

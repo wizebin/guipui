@@ -2,6 +2,14 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- What's dragged with `.drag_item(..)` is lifted, swings as it's carried, and goes back to its place if nothing takes it. Someone who
+  asked for less movement sees it only follow.
+- **`cx.safe_screen()`** is the size of what's clear of a phone's clock and camera, for an interface that fills the edges. `cx.screen()`
+  has those in it there.
+- **`.on_item_lifted(..)`** hears when it's picked up and let go of.
+
 ## 0.5.0
 
 `group::Edge` is now `AtEdge`, as there was another `Edge`. Otherwise there's nothing to change, unless you fill in every field of

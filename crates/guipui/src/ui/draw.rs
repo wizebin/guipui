@@ -123,7 +123,7 @@ impl<M: Clone> Ui<M> {
             less_motion: self.preferences.less_motion,
             focused: self.shown_focus(),
             hovered: self.hover,
-            lifted: self.lifted.as_ref().map(|lifted| lifted.id),
+            lifted: self.away(),
             pressed: self.pressed(),
             age: &age,
             time: now as f32,

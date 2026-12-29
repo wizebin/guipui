@@ -597,10 +597,19 @@ impl<'a> Cx<'a> {
         provided.value.clone().downcast::<T>().ok()
     }
 
-    /// The size of the window, or on a phone of what there is inside its safe area. Whatever asks is rendered again as it
-    /// changes.
+    /// The size of the window, or on a phone of what's clear of its clock and camera. An interface that fills the edges has
+    /// those in it as well, and `safe_screen` is what's left without them. Whatever asks is rendered again as it changes.
     pub fn screen(&mut self) -> Size {
         self.context::<Screen>().map_or(Size::ZERO, |screen| screen.size)
+    }
+
+    /// The size of what's inside `safe_area`, which is what there is to lay a page out in however the window is filled.
+    pub fn safe_screen(&mut self) -> Size {
+        let (screen, edges) = (self.screen(), self.safe_area());
+        Size::new(
+            (screen.width - edges.left - edges.right).max(0.0),
+            (screen.height - edges.top - edges.bottom).max(0.0),
+        )
     }
 
     /// How far to stay from each edge of the window, for a phone's clock and camera. It's zero unless the interface fills

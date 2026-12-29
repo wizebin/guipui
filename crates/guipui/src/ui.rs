@@ -51,7 +51,7 @@ use crate::text::{FixedMeasure, TextMeasure};
 use crate::ui::cells::Celled;
 use crate::ui::edit::{Edit, Marked};
 use crate::ui::layout::{Layout, Node, ScrollInfo};
-use crate::ui::lift::Lifted;
+use crate::ui::lift::{Lifted, Returning};
 use crate::ui::pace::Pace;
 use crate::ui::pinch::Pinching;
 use crate::ui::profile_panel::Panel;
@@ -289,6 +289,7 @@ pub struct Ui<M> {
     /// How each thing with a transform was last shown, and since when.
     poses: HashMap<NodeId, (Projection, f64)>,
     lifted: Option<Lifted>,
+    returning: Option<Returning>,
     pinching: Option<Pinching>,
     now: f64,
     seen: HashMap<NodeId, Seen>,
@@ -380,6 +381,7 @@ impl<M: Clone> Ui<M> {
             pulled: Vec::new(),
             poses: HashMap::new(),
             lifted: None,
+            returning: None,
             pinching: None,
             now: 0.0,
             seen: HashMap::new(),
@@ -1066,6 +1068,7 @@ impl<M: Clone> Ui<M> {
         messages.extend(self.timed_messages());
         self.pull_held(seconds, &mut messages);
         self.pull_lifted(seconds, &mut messages);
+        self.carry(seconds);
         self.tell_rested(&mut messages);
         self.report(&mut messages);
         messages
@@ -1196,6 +1199,7 @@ impl<M: Clone> Ui<M> {
         let playing = self.tree.components.states.animating();
         coasting
             || self.lifted_scrolls()
+            || self.carrying()
             || self.pulled().is_some_and(|(_, pulled)| !pulled.is_empty())
             || shading
             || moving

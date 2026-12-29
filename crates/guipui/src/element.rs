@@ -309,6 +309,7 @@ pub struct Handlers<M> {
     pub(crate) carry: Option<Carries>,
     pub(crate) item: Option<Arc<str>>,
     pub(crate) cells: Option<Told<CellEvent, M>>,
+    pub(crate) item_lifted: Option<Told<bool, M>>,
     pub(crate) item_over: Option<ItemMoved<M>>,
     pub(crate) item_drop: Option<Told<ItemOver, M>>,
     pub(crate) pinch: Option<Told<Pinch, M>>,
@@ -440,6 +441,7 @@ impl<M: Clone> Handlers<M> {
             carry: self.carry.clone().or_else(|| inner.carry.clone()),
             item: self.item.clone().or_else(|| inner.item.clone()),
             cells: self.cells.clone().or_else(|| inner.cells.clone()),
+            item_lifted: self.item_lifted.clone().or_else(|| inner.item_lifted.clone()),
             item_over: self.item_over.clone().or_else(|| inner.item_over.clone()),
             item_drop: self.item_drop.clone().or_else(|| inner.item_drop.clone()),
             pinch: self.pinch.clone().or_else(|| inner.pinch.clone()),
@@ -496,6 +498,7 @@ impl<M> Default for Handlers<M> {
             carry: None,
             item: None,
             cells: None,
+            item_lifted: None,
             item_over: None,
             item_drop: None,
             pinch: None,
@@ -1265,6 +1268,16 @@ impl<M> Element<M> {
         told: impl Fn(&CellEvent) -> Done + Send + Sync + 'static,
     ) -> Self {
         self.handlers_mut().cells = Some(Arc::new(move |event| told(event).into_action()));
+        self
+    }
+
+    /// Told true as this is picked up to be dragged, before anything is told it's over it, and false once it's let go of
+    /// or put back, before anything is told it was dropped there. For showing what would take it only meanwhile.
+    pub fn on_item_lifted<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        follow: impl Fn(bool) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().item_lifted = Some(Arc::new(move |lifted: &bool| follow(*lifted).into_action()));
         self
     }
 
@@ -2178,6 +2191,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 carry,
                 item,
                 cells,
+                item_lifted,
                 item_over,
                 item_drop,
                 pinch,
@@ -2241,6 +2255,8 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 item,
                 cells: cells
                     .map(|told| carrying!(map, Told<CellEvent, N>, move |over: &CellEvent| told(over).mapped(&map))),
+                item_lifted: item_lifted
+                    .map(|told| carrying!(map, Told<bool, N>, move |lifted: &bool| told(lifted).mapped(&map))),
                 item_over: item_over
                     .map(|told| carrying!(map, ItemMoved<N>, move |over: Option<&ItemOver>| told(over).mapped(&map))),
                 item_drop: item_drop

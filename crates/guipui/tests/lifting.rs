@@ -1,7 +1,9 @@
 use guipui::element::{Element, column, row, scroll, text};
 use guipui::event::{Event, ItemOver, Key, Modifiers, Pinch, PointerId, PointerKind, Response};
 use guipui::geometry::{Axis, Point, Size};
-use guipui::platform::Cursor;
+use guipui::paint::display::DrawCommand;
+use guipui::paint::projection::Projection;
+use guipui::platform::{Cursor, Preferences};
 use guipui::ui::Ui;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -173,4 +175,67 @@ fn a_trackpad_and_a_wheel_with_control_pinch_too() {
     assert_eq!(turned, [Msg::Pinched(82, at, Point::ZERO)]);
     ui.handle(Event::Modifiers(Modifiers::NONE));
     assert_eq!(ui.handle(Event::Scroll { position, delta: Point::new(0.0, 40.0) }).messages, [], "it scrolls");
+}
+
+fn carried(ui: &mut Ui<Msg>) -> Option<Projection> {
+    ui.display_list().iter().rev().find_map(|command| match command {
+        DrawCommand::PushTransform { transform, still: false, .. } => Some(*transform),
+        _ => None,
+    })
+}
+
+#[test]
+fn it_is_lifted_swings_and_comes_to_rest() {
+    let mut ui = ui(board());
+    mouse(&mut ui, Some(true), 50.0, 20.0);
+    mouse(&mut ui, None, 60.0, 20.0);
+    ui.run(1.0);
+    let still = carried(&mut ui).expect("it's drawn where it's carried");
+    ui.tick(1.0 / 60.0);
+    assert!(!ui.needs_frame(), "it rests in the hand");
+    let (from, to) = (still.apply(Point::new(0.0, 20.0)), still.apply(Point::new(100.0, 20.0)));
+    let wide = to.zip(from).map(|(to, from)| to.x - from.x).unwrap_or_default();
+    assert!((wide - 109.0).abs() < 0.2, "a little longer: {wide}");
+    for step in 1..6 {
+        mouse(&mut ui, None, 60.0 + step as f32 * 20.0, 20.0);
+        ui.tick(1.0 / 60.0);
+    }
+    let swung =
+        carried(&mut ui).and_then(|moving| moving.apply(Point::new(100.0, 20.0)).zip(moving.apply(Point::ZERO)));
+    assert!(swung.is_some_and(|(right, left)| right.y - left.y > 21.0 + 2.0), "{swung:?}");
+}
+
+#[test]
+fn what_nothing_takes_goes_back_and_what_is_taken_does_not() {
+    let mut ui = ui(board());
+    ui.drag_mouse(Point::new(10.0, 10.0), Point::new(350.0, 200.0), 2);
+    assert!(carried(&mut ui).is_some() && ui.needs_frame());
+    ui.run(0.3);
+    assert!(carried(&mut ui).is_none());
+    assert!(!ui.needs_frame());
+    ui.drag_mouse(Point::new(10.0, 10.0), Point::new(150.0, 200.0), 2);
+    assert!(carried(&mut ui).is_none());
+}
+
+#[test]
+fn it_only_follows_for_someone_who_wants_less_movement() {
+    let mut ui = ui(board());
+    ui.set_preferences(Preferences { less_motion: true, ..Preferences::default() });
+    ui.drag_mouse(Point::new(10.0, 10.0), Point::new(350.0, 200.0), 2);
+    assert!(carried(&mut ui).is_none());
+}
+
+#[test]
+fn it_hears_when_it_is_picked_up_and_let_go_of() {
+    let item = row().key("item").size(100, 40).drag_item("item").on_item_lifted(Told::Lifted);
+    let to = row().key("to").size(100, 40).on_item_drop(|_| Told::Dropped);
+    let mut ui = Ui::new(Size::new(400.0, 300.0), row().child(item).child(to));
+    let heard = ui.drag_mouse(Point::new(10.0, 10.0), Point::new(150.0, 10.0), 2).messages;
+    assert_eq!(heard, [Told::Lifted(true), Told::Lifted(false), Told::Dropped]);
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Told {
+    Lifted(bool),
+    Dropped,
 }

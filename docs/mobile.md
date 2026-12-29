@@ -108,7 +108,7 @@ takes its colours from the theme that's provided over it. For a strip of your ow
 from iOS 27.1 on. It can be empty even there, so don't count on it. iOS blurs what's drawn behind the clock, so keep lines and words
 from crossing it.
 
-For anything else, `cx.safe_area()` gives a component the four distances. An iPhone Duo's clock is counted at the side, open as well as
+For anything else, `cx.safe_area()` gives a component the four distances, and `cx.safe_screen()` the size of what's left inside them. An iPhone Duo's clock is counted at the side, open as well as
 folded, unless it's held upright. They're zero on a desk, and where the interface doesn't fill the edges, so the same code is right
 everywhere. Menus and other floating things stay clear of them by themselves.
 

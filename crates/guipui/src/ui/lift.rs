@@ -3,14 +3,24 @@ use std::sync::Arc;
 
 use crate::component::Action;
 use crate::event::{ItemOver, PointerId, Response};
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{DrawCommand, Interaction, display_list};
 use crate::paint::projection::Projection;
 use crate::ui::layout::{Node, ScrollInfo};
 use crate::ui::{Track, Ui};
 
-const LIFTED_OPACITY: f32 = 0.9;
+const LIFTED_OPACITY: f32 = 0.95;
+/// How many points longer the longest side is while it's carried, and how many its end swings at most. Points and not
+/// parts, so that a wide row is lifted as gently as a card.
+const LIFT: f32 = 9.0;
+const SWING: f32 = 9.0;
+/// How many points a second it's carried at to swing that far.
+const SWINGS_AT: f32 = 900.0;
+const STIFF: f32 = 420.0;
+const DAMPED: f32 = 24.0;
+/// How long one that nothing took is on its way back.
+const RETURNS_IN: f32 = 0.18;
 /// How near to the end of something that scrolls an item has to be for it to.
 const EDGE: f32 = 28.0;
 
@@ -21,6 +31,58 @@ pub(super) struct Lifted {
     start: Point,
     at: Point,
     over: Option<NodeId>,
+    carried: Carried,
+}
+
+/// How far it's lifted, from 0 to 1 and a little past that as it springs up, and which way it swings, from -1 to 1.
+#[derive(Clone, Copy, Default)]
+struct Carried {
+    height: f32,
+    rising: f32,
+    swing: f32,
+    before: Point,
+}
+
+impl Carried {
+    fn advance(&mut self, at: Point, seconds: f32, less_motion: bool) {
+        if less_motion {
+            (self.height, self.rising, self.swing) = (1.0, 0.0, 0.0);
+            return;
+        }
+        // In short steps, as a late frame would throw the spring.
+        let steps = (seconds / 0.008).ceil().max(1.0);
+        let step = seconds / steps;
+        for _ in 0..steps as usize {
+            self.rising += ((1.0 - self.height) * STIFF - self.rising * DAMPED) * step;
+            self.height += self.rising * step;
+        }
+        let speed = if seconds > 0.0 { (at.x - self.before.x) / seconds } else { 0.0 };
+        let wanted = (speed / SWINGS_AT).clamp(-1.0, 1.0);
+        self.swing += (wanted - self.swing) * (1.0 - (-10.0 * seconds).exp());
+        self.before = at;
+    }
+
+    fn moves(&self) -> bool {
+        (1.0 - self.height).abs() > 0.004 || self.rising.abs() > 0.05 || self.swing.abs() > 0.004
+    }
+
+    fn projection(&self, rect: &Rect, by: Point) -> Projection {
+        let longest = rect.width.max(rect.height).max(1.0);
+        let grown = 1.0 + LIFT / longest * self.height;
+        let center = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        Projection::translate(Point::new(-center.x, -center.y))
+            .then(Projection::scale(Point::new(grown, grown)))
+            .then(Projection::rotate(SWING / (longest / 2.0) * self.swing * self.height))
+            .then(Projection::translate(center + by))
+    }
+}
+
+/// Something that nothing took, on its way back to its place.
+pub(super) struct Returning {
+    pub id: NodeId,
+    by: Point,
+    carried: Carried,
+    age: f32,
 }
 
 impl<M: Clone> Ui<M> {
@@ -39,8 +101,14 @@ impl<M: Clone> Ui<M> {
         let Some(item) = node.handlers.as_ref().and_then(|handlers| handlers.item.clone()) else {
             return Response::ignored();
         };
-        self.lifted = Some(Lifted { id: node.id, pointer, item, start, at, over: None });
+        let told = node.handlers.as_ref().and_then(|handlers| handlers.item_lifted.clone());
+        let carried = Carried { before: at, ..Carried::default() };
+        self.lifted = Some(Lifted { id: node.id, pointer, item, start, at, over: None, carried });
+        self.returning = None;
         let mut messages = Vec::new();
+        if let Some(told) = told {
+            self.act(told(&true), &mut messages);
+        }
         if let Some(place) = self.presses.iter().position(|press| press.pointer == pointer) {
             let press = self.presses.remove(place);
             self.release_cells(&press, &mut messages);
@@ -111,6 +179,9 @@ impl<M: Clone> Ui<M> {
         };
         let taken = takers.into_iter().find_map(receive);
         let mut response = self.put_back();
+        if taken.is_some() {
+            self.returning = None;
+        }
         if let Some(action) = taken {
             self.act(action, &mut response.messages);
         }
@@ -122,7 +193,41 @@ impl<M: Clone> Ui<M> {
         self.undrawn = true;
         let mut messages = Vec::new();
         self.tell_item_left(lifted.over, &mut messages);
+        let handlers = self.layout.get(lifted.id).and_then(|node| node.handlers.as_ref());
+        if let Some(told) = handlers.and_then(|handlers| handlers.item_lifted.clone()) {
+            self.act(told(&false), &mut messages);
+        }
+        if !self.preferences.less_motion {
+            let by = lifted.at - lifted.start;
+            self.returning = Some(Returning { id: lifted.id, by, carried: lifted.carried, age: 0.0 });
+        }
         Response { messages, consumed: true }
+    }
+
+    pub(super) fn carry(&mut self, seconds: f32) {
+        let less_motion = self.preferences.less_motion;
+        if let Some(lifted) = &mut self.lifted {
+            let before = lifted.carried.moves();
+            lifted.carried.advance(lifted.at, seconds, less_motion);
+            self.undrawn |= before || lifted.carried.moves();
+        }
+        if let Some(returning) = &mut self.returning {
+            returning.age += seconds;
+            self.undrawn = true;
+        }
+        if self.returning.as_ref().is_some_and(|returning| returning.age >= RETURNS_IN) {
+            self.returning = None;
+        }
+    }
+
+    pub(super) fn carrying(&self) -> bool {
+        self.returning.is_some() || self.lifted.as_ref().is_some_and(|lifted| lifted.carried.moves())
+    }
+
+    /// What's drawn faint in its place, as it's drawn somewhere else.
+    pub(super) fn away(&self) -> Option<NodeId> {
+        let returning = || self.returning.as_ref().map(|returning| returning.id);
+        self.lifted.as_ref().map(|lifted| lifted.id).or_else(returning)
     }
 
     fn lifted_pulls(&self) -> Vec<(Track, f32)> {
@@ -162,10 +267,21 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn lifted_marks(&self) -> Vec<DrawCommand> {
-        let Some(lifted) = &self.lifted else { return Vec::new() };
-        let Some(index) = self.layout.index.get(&lifted.id).copied() else { return Vec::new() };
+        let Some(id) = self.away() else { return Vec::new() };
+        let Some(index) = self.layout.index.get(&id).copied() else { return Vec::new() };
         let part = self.layout.part(index);
-        let transform = Projection::translate(lifted.at - lifted.start);
+        let rect = &self.layout.nodes[index].rect;
+        let transform = if let Some(lifted) = &self.lifted {
+            lifted.carried.projection(rect, lifted.at - lifted.start)
+        } else if let Some(returning) = &self.returning {
+            let left: f32 = (1.0 - returning.age / RETURNS_IN).clamp(0.0, 1.0);
+            let left = left * left * (3.0 - 2.0 * left);
+            let Carried { height, swing, .. } = returning.carried;
+            let carried = Carried { height: height * left, swing: swing * left, ..returning.carried };
+            carried.projection(rect, Point::new(returning.by.x * left, returning.by.y * left))
+        } else {
+            return Vec::new();
+        };
         let mut commands = vec![DrawCommand::PushTransform { transform, opacity: LIFTED_OPACITY, still: false }];
         commands.extend(self.with_interaction(|interaction| {
             display_list(
