@@ -18,6 +18,7 @@ pub mod layout;
 mod lift;
 mod native;
 mod nav;
+mod pace;
 mod pinch;
 mod pointer;
 mod profile_panel;
@@ -51,6 +52,7 @@ use crate::ui::cells::Celled;
 use crate::ui::edit::{Edit, Marked};
 use crate::ui::layout::{Layout, Node, ScrollInfo};
 use crate::ui::lift::Lifted;
+use crate::ui::pace::Pace;
 use crate::ui::pinch::Pinching;
 use crate::ui::profile_panel::Panel;
 use crate::ui::text_menu::Opened;
@@ -63,7 +65,8 @@ pub const HOLD_SECONDS: f64 = 0.4;
 const CLICK_SECONDS: f64 = 0.4;
 /// A press still for this long may have lost its release.
 pub const STALE_PRESS_SECONDS: f32 = 5.0;
-pub const FRICTION: f32 = 4.0;
+/// What Apple's own scrolling slows down by.
+pub const FRICTION: f32 = 2.0;
 pub const STOP_SPEED: f32 = 10.0;
 pub const FOCUS_MARGIN: f32 = 8.0;
 pub const MOTION_MEMORY: f64 = 0.5;
@@ -189,8 +192,7 @@ struct Press {
     swiping: Option<Swiping>,
     selecting: bool,
     thumb: Option<(Track, f32)>,
-    moved: f32,
-    velocity: f32,
+    pace: Pace,
     idle: f32,
     began: f64,
     exploring: bool,
@@ -1005,10 +1007,7 @@ impl<M: Clone> Ui<M> {
         self.grow_bars(seconds);
         for press in &mut self.presses {
             press.idle += seconds;
-            if press.dragging.is_some() || press.swiping.is_some() {
-                press.velocity = press.velocity * 0.4 + (press.moved / seconds) * 0.6;
-                press.moved = 0.0;
-            }
+            press.pace.frame(self.now);
         }
         self.hold_text();
         let mut messages = self.hold_for_menu();
@@ -1020,9 +1019,9 @@ impl<M: Clone> Ui<M> {
             .map(|(track, state)| (*track, state.velocity))
             .collect();
         for (track, velocity) in moving {
-            let leftover = self.scroll_region(track, f64::from(velocity * seconds));
-            let state = self.scrolls.entry(track).or_default();
             let decayed = velocity * (-FRICTION * seconds).exp();
+            let leftover = self.scroll_region(track, f64::from((velocity - decayed) / FRICTION));
+            let state = self.scrolls.entry(track).or_default();
             let stopped = leftover != 0.0 || decayed.abs() < STOP_SPEED || self.layout.get(track.0).is_none();
             state.velocity = if stopped { 0.0 } else { decayed };
         }
@@ -1150,8 +1149,13 @@ impl<M: Clone> Ui<M> {
         let holding = self.presses.iter().any(|press| {
             !press.kind.is_precise() && !press.selecting && self.now - press.began < self.hold_seconds() + 0.05
         });
-        let easing =
-            holding || hint_due || self.bars_changing() || self.fades.values().any(|fade| fade.under_way(self.now));
+        // Whether a finger has stopped can only be told as time goes by.
+        let dragging = self.presses.iter().any(|press| press.dragging.is_some() || press.swiping.is_some());
+        let easing = dragging
+            || holding
+            || hint_due
+            || self.bars_changing()
+            || self.fades.values().any(|fade| fade.under_way(self.now));
         let playing = self.tree.components.states.animating();
         coasting
             || self.lifted_scrolls()

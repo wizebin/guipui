@@ -286,6 +286,13 @@ impl Spans {
         self.parts.get(after).filter(|span| span.part.contains(&index)).map(|span| &span.style)
     }
 
+    /// Those with any of `part` in them.
+    pub(crate) fn within(&self, part: &Range<usize>) -> &[TextSpan] {
+        let first = self.parts.partition_point(|span| span.part.end <= part.start);
+        let last = self.parts.partition_point(|span| span.part.start < part.end);
+        &self.parts[first..last.max(first)]
+    }
+
     /// The same letters all in one colour, for a shadow of them.
     pub(crate) fn in_shadow(&self) -> Spans {
         let plain = |span: &TextSpan| {

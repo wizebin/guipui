@@ -22,7 +22,7 @@ use web_sys::{
 };
 use winit::event_loop::EventLoopProxy;
 
-use crate::screen::{Graphics, Shared, first};
+use crate::screen::{Graphics, Shared, draw_next, first};
 use crate::system::carry::{Carried, takes};
 use crate::{Showing, Wake};
 
@@ -235,7 +235,7 @@ pub(crate) fn make_graphics(window: Shared, proxy: EventLoopProxy<Wake>) -> Maki
         let graphics = first(&window).await;
         *made.borrow_mut() = Some(graphics);
         proxy.send_event(Wake::Look).ok();
-        window.request_redraw();
+        draw_next(&window);
     });
     making
 }

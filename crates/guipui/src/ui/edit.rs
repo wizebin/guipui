@@ -595,8 +595,8 @@ impl<M: Clone> Ui<M> {
     /// Text on one line that isn't against the left needs to know where the right is, for as long as it fits.
     fn wide_for(&self, content: &InputContent, shown: &TextContent, inside: f32) -> f32 {
         let wraps = content.multiline && content.code.is_none();
-        let from_left = shown.align == TextAlign::Start && !has_leftward(&shown.text);
-        if wraps || (!content.multiline && !from_left && self.measure.measure(shown, f32::INFINITY).width <= inside) {
+        let from_left = || shown.align == TextAlign::Start && !has_leftward(&shown.text);
+        if wraps || (!content.multiline && !from_left() && self.measure.measure(shown, f32::INFINITY).width <= inside) {
             inside
         } else {
             f32::INFINITY

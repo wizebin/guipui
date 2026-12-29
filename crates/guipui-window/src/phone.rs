@@ -4,6 +4,8 @@
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(target_os = "ios")]
+pub(crate) mod clock;
+#[cfg(target_os = "ios")]
 pub(crate) mod ios;
 #[cfg(target_os = "ios")]
 pub(crate) mod layer;

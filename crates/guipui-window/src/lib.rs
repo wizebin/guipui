@@ -29,6 +29,7 @@ mod pane;
 pub mod phone;
 mod screen;
 pub mod started;
+mod steps;
 mod system;
 #[cfg(feature = "tray")]
 pub mod tray;

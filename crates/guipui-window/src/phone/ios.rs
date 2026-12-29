@@ -28,9 +28,10 @@ use winit::window::Window;
 
 use crate::Wake;
 use crate::link::Link;
-use crate::phone::is_light;
 use crate::phone::mirror::{Held, Mirror};
 use crate::phone::native;
+use crate::phone::{clock, is_light};
+use crate::screen::Shared;
 use crate::typed::Typed;
 
 static PROXY: OnceLock<EventLoopProxy<Wake>> = OnceLock::new();
@@ -265,7 +266,7 @@ pub fn view(window: &Window) -> Option<Retained<UIView>> {
 }
 
 /// winit makes windows that are in no scene, and those aren't shown.
-pub fn opened(window: &Window) {
+pub fn opened(window: &Shared) {
     let (Some(main), Some(shown)) = (MainThreadMarker::new(), view(window).and_then(|view| view.window())) else {
         return;
     };
@@ -273,6 +274,7 @@ pub fn opened(window: &Window) {
     let Some(scene) = scenes.iter().find_map(|scene| scene.downcast::<UIWindowScene>().ok()) else { return };
     shown.setWindowScene(Some(&scene));
     shown.makeKeyAndVisible();
+    clock::start(window, main);
 }
 
 /// In pixels.

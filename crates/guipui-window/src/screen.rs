@@ -13,6 +13,8 @@ use winit::dpi::PhysicalSize;
 #[cfg(target_os = "android")]
 use crate::phone::android::{has_views, is_emulator, tell};
 #[cfg(target_os = "ios")]
+use crate::phone::clock;
+#[cfg(target_os = "ios")]
 use crate::phone::ios::has_views;
 #[cfg(target_os = "ios")]
 use crate::phone::layer::Drawable;
@@ -22,6 +24,13 @@ use crate::phone::views::Tell;
 use crate::web::Making;
 
 pub type Shared = Arc<winit::window::Window>;
+
+pub fn draw_next(#[cfg_attr(target_os = "ios", expect(unused_variables))] window: &winit::window::Window) {
+    #[cfg(target_os = "ios")]
+    clock::draw_next();
+    #[cfg(not(target_os = "ios"))]
+    window.request_redraw();
+}
 
 pub enum Screen {
     Gpu {

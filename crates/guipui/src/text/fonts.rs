@@ -484,9 +484,8 @@ fn whole_pixels(rect: Rect, scale: f32) -> Rect {
     Rect::new(left, top, edge(rect.right()) - left, edge(rect.bottom()) - top)
 }
 
-fn decorate(placed: &mut PlacedText, spans: &[TextSpan], line: &TextLine, origin: Point, scale: f32) {
-    let near = |span: &&TextSpan| span.part.start < line.part.end && span.part.end > line.part.start;
-    for TextSpan { part, style } in spans.iter().filter(near) {
+fn decorate(placed: &mut PlacedText, spans: &Spans, line: &TextLine, origin: Point, scale: f32) {
+    for TextSpan { part, style } in spans.within(&line.part) {
         if style.highlight.is_none() && style.underline != Some(true) && style.strike != Some(true) {
             continue;
         }

@@ -62,7 +62,7 @@ use crate::phone::ios as phone;
 use crate::phone::views::{Said, Saying};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::Screen;
-use crate::screen::{Graphics, pixels_of};
+use crate::screen::{Graphics, draw_next, pixels_of};
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 use crate::system::carry::{Carried, TAKES};
 use crate::system::carry_out::carry_out;
@@ -591,7 +591,7 @@ impl<M: Clone> Host<M> {
             self.covers.cover(&window, true);
             window.set_visible(pane.settings.visible);
         }
-        window.request_redraw();
+        draw_next(&window);
         self.see_preferences(at);
     }
 
@@ -701,7 +701,7 @@ impl<M: Clone> Host<M> {
             AccessAsked::AccessibilityDeactivated => access.listening = false,
             AccessAsked::ActionRequested(request) => {
                 let Some((id, action)) = access.bridge.requested(&request) else { return };
-                window.request_redraw();
+                draw_next(window);
                 if let Ok(response) = pane.ui.perform(id, &action) {
                     self.deliver(response.messages);
                 }
@@ -976,7 +976,7 @@ impl<M: Clone> Host<M> {
             #[cfg(feature = "tray")]
             Request::Tray(_) | Request::PressTray => {}
         }
-        window.request_redraw();
+        draw_next(window);
     }
 }
 
@@ -1176,7 +1176,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                         (config.width, config.height) = (size.width.min(longest), size.height.min(longest));
                         surface.configure(renderer.device(), config);
                     }
-                    open.window.request_redraw();
+                    draw_next(&open.window);
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => pane.redraw(),
@@ -1358,7 +1358,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             let shown = size.width > 0 && size.height > 0;
             let resized = shown && pane.inner != (size.width, size.height);
             if resized || due || draws {
-                open.window.request_redraw();
+                draw_next(&open.window);
                 pane.asked_at.get_or_insert(now);
             }
         }

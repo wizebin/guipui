@@ -12,10 +12,10 @@ use crate::id::NodeId;
 use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
 use crate::ui::layout::{Content, Node, ScrollInfo};
+use crate::ui::pace::Pace;
 use crate::ui::{Asking, DRAG_SLOP, Press, STALE_PRESS_SECONDS, Swiping, Track, Ui};
 
 const CARRY_SLOP: f32 = 4.0;
-const USUAL_RATE: f32 = 60.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct Pointing {
@@ -31,13 +31,6 @@ impl Press {
     fn pointing(&self, phase: PointerPhase, position: Point) -> Pointing {
         let Press { pointer, kind, clicks, .. } = *self;
         Pointing { phase, pointer, kind, button: PointerButton::Main, clicks, position }
-    }
-}
-
-impl Press {
-    /// What came since the last frame counts too, as a flick can be over within one.
-    fn swipe_speed(&self) -> f32 {
-        if self.moved == 0.0 { self.velocity } else { self.velocity * 0.4 + self.moved * USUAL_RATE * 0.6 }
     }
 }
 
@@ -397,8 +390,7 @@ impl<M: Clone> Ui<M> {
             thumb,
             dragging: None,
             swiping: None,
-            moved: 0.0,
-            velocity: 0.0,
+            pace: Pace::new(self.now),
             idle: 0.0,
             began: self.now,
             exploring: false,
@@ -548,7 +540,7 @@ impl<M: Clone> Ui<M> {
     fn drag_region(&mut self, press_index: usize, track: Track, delta: Point) -> Response<M> {
         let amount = -track.1.of(delta);
         let leftover = self.scroll_region(track, f64::from(amount)) as f32;
-        self.presses[press_index].moved += amount - leftover;
+        self.presses[press_index].pace.went(amount - leftover);
         Response::consumed()
     }
 
@@ -594,9 +586,9 @@ impl<M: Clone> Ui<M> {
         let press = &mut self.presses[press_index];
         let Some(swiping) = press.swiping else { return Response::ignored() };
         let axis = swiping.way.axis();
-        press.moved += axis.of(position - press.last);
+        press.pace.went(axis.of(position - press.last));
         press.last = position;
-        let speed = press.swipe_speed();
+        let speed = press.pace.speed(self.now);
         let moved = axis.of(position - press.start);
         let mut messages = Vec::new();
         let action = self.layout.get(swiping.id).and_then(|node| {
@@ -632,7 +624,7 @@ impl<M: Clone> Ui<M> {
             return Response::consumed();
         }
         if let Some(region) = press.dragging {
-            self.scrolls.entry(region).or_default().velocity = press.velocity;
+            self.scrolls.entry(region).or_default().velocity = press.pace.speed(self.now);
             return Response::consumed();
         }
         if press.thumb.is_some() {

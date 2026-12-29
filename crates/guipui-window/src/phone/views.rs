@@ -10,9 +10,9 @@ use winit::event_loop::EventLoopProxy;
 
 use crate::Wake;
 #[cfg(target_os = "android")]
-use crate::phone::android::{place, tell};
+use crate::phone::android::{has_views, place, tell};
 #[cfg(target_os = "ios")]
-use crate::phone::native::{place, tell};
+use crate::phone::native::{has_views, place, tell};
 
 static PROXY: OnceLock<EventLoopProxy<Wake>> = OnceLock::new();
 
@@ -85,7 +85,8 @@ pub fn said(view: u32, what: u8, name: &str, data: Data) {
 impl Views {
     /// Before each frame is shown, so that they move with it. What the system counts in is `scale` to each of ours.
     pub fn arrange(&mut self, views: &[NativeView], focused: Option<NodeId>, scale: f32) {
-        if views.is_empty() && self.known.is_empty() {
+        // On Android it's this that has frames wait for the display, so an application with views has to for all of them.
+        if views.is_empty() && self.known.is_empty() && !(cfg!(target_os = "android") && has_views()) {
             return;
         }
         self.known.retain(|id, known| {

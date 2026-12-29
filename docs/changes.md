@@ -13,6 +13,9 @@ a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
   they have to say. `Bench::called` and `Bench::answer` stand in for them in a test.
 - **`native`** gives room to a view of the phone's own, such as a page of the web, a map or a camera, which moves, scrolls and types along
   with the rest. [mobile.md](mobile.md#views-of-the-phones-own) has how it's made.
+- **Scrolling** by finger glides about as far as Apple's own does, keeps the speed a flick had, and stops when the finger did. It moves in
+  even steps, 120 times a second on an iPhone that can, and goes on while a view of the phone's own scrolls.
+- **Long code** scrolls at the same speed however many lines it has.
 - **`Blend::Erase`** takes away what's behind instead of drawing on it.
 - **`bars`** puts a title, buttons and tabs around a page, or beside it in the strip an iPhone Duo has its clock in.
 - **`BarItem::marked`** puts a dot on a button or a tab, for something that waits there.

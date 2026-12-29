@@ -42,9 +42,10 @@ use crate::phone::ios::{self, covered, keyboard, safe_area, show_clock_on};
 use crate::phone::reader;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::views::Views;
-use crate::screen::{Frame, Graphics, Screen, Shared, pixels_of, present, view_format};
+use crate::screen::{Frame, Graphics, Screen, Shared, draw_next, pixels_of, present, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
+use crate::steps::Steps;
 use crate::system::carry::pointer_in;
 #[cfg(target_os = "macos")]
 use crate::system::macos;
@@ -118,6 +119,7 @@ pub struct Pane<M: Clone> {
     pub covered: bool,
     pub modifiers: Modifiers,
     pub last_frame: Instant,
+    steps: Steps,
     /// When a frame was asked for that hasn't come.
     pub asked_at: Option<Instant>,
     /// Something that isn't in the interface wants another frame.
@@ -204,6 +206,7 @@ impl<M: Clone> Pane<M> {
             covered: false,
             modifiers: Modifiers::NONE,
             last_frame: Instant::now(),
+            steps: Steps::default(),
             asked_at: None,
             again: false,
             pace: USUAL_PACE,
@@ -233,7 +236,7 @@ impl<M: Clone> Pane<M> {
 
     pub fn redraw(&self) {
         if let Some(open) = &self.open {
-            open.window.request_redraw();
+            draw_next(&open.window);
         }
     }
 
@@ -340,7 +343,7 @@ impl<M: Clone> Pane<M> {
                 log::error!("{why}");
                 Screen::Lost
             });
-            open.window.request_redraw();
+            draw_next(&open.window);
         }
     }
 
@@ -439,7 +442,7 @@ impl<M: Clone> Pane<M> {
         let seconds = elapsed.min(0.1);
         self.last_frame = now;
         self.ui.idle(elapsed - seconds);
-        seconds
+        self.steps.even(seconds)
     }
 
     /// How large the interface is to be drawn, if that isn't how large it is or was first drawn.
@@ -549,7 +552,7 @@ impl<M: Clone> Pane<M> {
                     Err(why) => {
                         self.misses += u32::from(why != wgpu::SurfaceError::Timeout);
                         surface.configure(renderer.device(), config);
-                        open.window.request_redraw();
+                        draw_next(&open.window);
                         return;
                     }
                 };
