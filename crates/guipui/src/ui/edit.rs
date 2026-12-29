@@ -512,6 +512,7 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn place_edited(&mut self, id: NodeId, spans: Vec<Span>) -> &mut Edit {
         self.undrawn = true;
+        self.steady();
         let mut spans = joined(spans).into_iter();
         let main = spans.next().unwrap_or(Span::at(0));
         let edit = self.edit_mut(id);

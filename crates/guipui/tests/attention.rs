@@ -77,6 +77,13 @@ fn the_caret_blinks_until_it_rests_and_shows_while_typing() {
     assert_eq!(count(&mut ui), 0);
     ui.handle(Event::Text("a".to_owned()));
     assert_eq!(count(&mut ui), 1);
+    for _ in 0..8 {
+        ui.blink(0.4);
+        ui.slide_caret(Some(Point::new(1.0, 0.0)));
+        assert_eq!(count(&mut ui), 1, "it's in sight for as long as it's moved");
+    }
+    ui.blink(0.6);
+    assert_eq!(count(&mut ui), 0);
     while ui.blink(0.6).is_some() {}
     assert_eq!((count(&mut ui), ui.blink(0.6)), (1, None));
 }
