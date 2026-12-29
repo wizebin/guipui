@@ -920,7 +920,11 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.main.open.is_some() {
             #[cfg(target_os = "android")]
-            self.main.draw_again_on(&mut self.graphics);
+            {
+                self.main.draw_again_on(&mut self.graphics);
+                self.main.covered = false;
+                self.seeing = true;
+            }
             #[cfg(any(target_os = "ios", target_os = "android"))]
             self.see_preferences(MAIN);
             return;
@@ -960,10 +964,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         }
     }
 
-    /// The surface is taken away as the application is left.
+    /// The surface is taken away as the application is left, which nothing else tells of on Android.
     #[cfg(target_os = "android")]
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.main.let_go_of_gpu();
+        self.main.covered = true;
+        self.seeing = true;
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
