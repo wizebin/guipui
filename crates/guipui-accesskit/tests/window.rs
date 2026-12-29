@@ -196,3 +196,22 @@ fn a_long_list_says_how_long_it_is() {
     let asked = ActionRequest { action: Action::Focus, target_tree: TreeId::ROOT, target_node: rows, data: None };
     assert_eq!(reader.bridge.requested(&asked).map(|(_, action)| action), Some(AccessAction::Focus));
 }
+
+#[test]
+fn what_is_called_something_else_is_known_until_it_goes() {
+    let clock = |time: &str| -> Element<Msg> {
+        column()
+            .child(row().key("clock").size(80, 30).on_press(Msg::Pressed).label(time))
+            .child(row().key("still").size(80, 30).on_press(Msg::Pressed).label("Still"))
+    };
+    let mut reader = Reader::new(clock("One"));
+    assert_eq!(reader.bridge.renamed().count(), 0);
+    reader.ui.set_root(clock("Two"));
+    reader.update();
+    assert_eq!(reader.bridge.renamed().collect::<Vec<_>>(), ["Two"]);
+    reader.update();
+    assert_eq!(reader.bridge.renamed().collect::<Vec<_>>(), ["Two"], "it may change again");
+    reader.ui.set_root(column());
+    reader.update();
+    assert_eq!(reader.bridge.renamed().count(), 0);
+}

@@ -8,6 +8,8 @@ pub(crate) mod ios;
 mod mirror;
 #[cfg(target_os = "ios")]
 pub(crate) mod native;
+#[cfg(target_os = "ios")]
+pub(crate) mod reader;
 
 use std::fmt::Display;
 

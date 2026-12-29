@@ -38,6 +38,8 @@ use crate::multi_window::{find, size_of};
 use crate::phone::android::{self, covered, keyboard, safe_area, show_clock_on};
 #[cfg(target_os = "ios")]
 use crate::phone::ios::{self, covered, keyboard, safe_area, show_clock_on};
+#[cfg(target_os = "ios")]
+use crate::phone::reader;
 use crate::screen::{Graphics, Screen, Shared, pixels_of, present, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
@@ -358,6 +360,8 @@ impl<M: Clone> Pane<M> {
         };
         let title = open.window.title();
         adapter.update_if_active(|| bridge.update(&mut self.ui, &title, scale));
+        #[cfg(target_os = "ios")]
+        reader::ask_again_about(bridge.renamed());
     }
 
     fn supply_pictures(&mut self, commands: &[DrawCommand]) {

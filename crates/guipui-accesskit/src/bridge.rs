@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use guipui::access::{AccessAction, AccessNode, Live, Named, Role};
 use guipui::geometry::{Point, Rect};
@@ -18,6 +18,8 @@ const PAGE: f32 = 0.9;
 pub struct Bridge {
     root: kit::NodeId,
     shown: HashMap<kit::NodeId, kit::Node>,
+    /// What has been called more than one thing.
+    renamed: HashSet<kit::NodeId>,
     /// No platform's adapter offers custom actions yet, so each is a button of its own as well.
     buttons: HashMap<kit::NodeId, (NodeId, String)>,
     runs: HashMap<kit::NodeId, Run>,
@@ -215,6 +217,10 @@ fn mapped(node: &AccessNode) -> kit::Node {
     made
 }
 
+fn called(node: &kit::Node) -> Option<&str> {
+    if node.role() == kit::Role::Label { node.value() } else { node.label() }
+}
+
 fn worded(action: &Named) -> String {
     let name = action.name.replace(['_', '-'], " ");
     let mut letters = name.chars();
@@ -246,6 +252,7 @@ impl Bridge {
         Bridge {
             root: kit::NodeId(root),
             shown: HashMap::new(),
+            renamed: HashSet::new(),
             buttons: HashMap::new(),
             runs: HashMap::new(),
             values: HashMap::new(),
@@ -254,6 +261,11 @@ impl Bridge {
 
     pub fn forget(&mut self) {
         self.shown.clear();
+    }
+
+    /// What's called now each thing that was called something else before, as a clock is.
+    pub fn renamed(&self) -> impl Iterator<Item = &str> {
+        self.renamed.iter().filter_map(|id| called(self.shown.get(id)?))
     }
 
     pub fn update<M: Clone>(&mut self, ui: &mut Ui<M>, title: &str, scale: f32) -> kit::TreeUpdate {
@@ -336,12 +348,16 @@ impl Bridge {
         let mut shown = HashMap::with_capacity(made.len());
         let mut nodes = Vec::new();
         for (id, node) in made {
+            if self.shown.get(&id).is_some_and(|before| called(before) != called(&node)) {
+                self.renamed.insert(id);
+            }
             if self.shown.get(&id) != Some(&node) {
                 nodes.push((id, node.clone()));
             }
             shown.insert(id, node);
         }
         self.shown = shown;
+        self.renamed.retain(|id| self.shown.contains_key(id));
         update(nodes, fresh.then_some(self.root), focus)
     }
 
