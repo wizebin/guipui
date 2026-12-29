@@ -26,7 +26,7 @@ sed -i.old -e 's|](docs/|](|g' -e 's|](\.\./README.md|](README.md|g' \
     -e "s|](\(\.\./\)*\(examples/[^)]*\))|]($source/tree/main/\2)|g" \
     -e "s|](\([A-Z]*\))|]($source/blob/main/\1)|g" -e "s|](CONTRIBUTING.md)|]($source/blob/main/CONTRIBUTING.md)|g" "$front"/llms/*.md
 rm "$front"/llms/*.old
-for page in README guide reference changes mobile accessibility mcp; do
+for page in README guide reference changes mobile native accessibility mcp; do
     cat "$front/llms/$page.md"
     printf '\n\n'
 done > "$front/llms-full.txt"

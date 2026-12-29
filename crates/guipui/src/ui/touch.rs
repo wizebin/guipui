@@ -8,13 +8,15 @@ use crate::style::TextAlign;
 use crate::ui::edit::{Marked, previous, word_round};
 use crate::ui::layout::Content;
 use crate::ui::tree::OVER;
-use crate::ui::{Asking, Press, Ui};
+use crate::ui::{Asking, Placing, Press, Ui};
 
 const KNOB: f32 = 11.0;
 const REACH: f32 = 22.0;
 const HANDLE: Color = Color::hex(0x3b_82f6);
 const LENS: (f32, f32) = (132.0, 44.0);
 const LENS_ABOVE: f32 = 26.0;
+/// A finger that's held still moves about this much.
+const TREMBLE: f32 = 4.0;
 const MAGNIFIED: f32 = 1.6;
 
 /// The word a finger is on, or the one before the space it's on.
@@ -186,11 +188,9 @@ impl<M: Clone> Ui<M> {
             let content = content.clone();
             let under = self.index_under(index, &content, position);
             self.focus_pressed(id);
-            let whole = content.text.text.len();
-            let word = if content.masked { (0, whole) } else { word_held(&content.text.text, under) };
-            let (start, end) = if content.is_empty() { (0, 0) } else { word };
-            self.picked = (start < end).then_some((start, end));
-            self.place_caret(id, end, start);
+            self.picked = None;
+            self.place_caret(id, under, under);
+            self.presses[place].placing = Some(Placing { from: under, moved: false });
         } else if let Some(view) = self.text_view(index) {
             let under = self.mark_under(index, &view, position);
             let (start, end) = word_held(&view.shown.text, under);
@@ -201,7 +201,42 @@ impl<M: Clone> Ui<M> {
         }
     }
 
-    pub(super) fn release_text(&mut self, index: usize) {
+    pub(super) fn carry_caret(&mut self, press_index: usize, index: usize, position: Point) {
+        let Content::Input(content) = &self.layout.nodes[index].content else { return };
+        let content = content.clone();
+        let id = self.layout.nodes[index].id;
+        let under = self.index_under(index, &content, position);
+        let press = &mut self.presses[press_index];
+        let went = (position - press.start).length() >= TREMBLE;
+        let Some(placing) = &mut press.placing else { return };
+        placing.moved |= went && under != placing.from;
+        if placing.moved {
+            self.place_caret(id, under, under);
+            self.reveals_caret = content.code.is_some();
+        }
+    }
+
+    fn pick_word(&mut self, index: usize, under: usize) {
+        let node = &self.layout.nodes[index];
+        let Content::Input(content) = &node.content else { return };
+        let (id, words) = (node.id, content.text.text.clone());
+        let (start, end) = match (content.is_empty(), content.masked) {
+            (true, _) => (0, 0),
+            (_, true) => (0, words.len()),
+            _ => word_held(&words, under),
+        };
+        self.place_caret(id, end, start);
+    }
+
+    pub(super) fn release_text(&mut self, index: usize, placing: Option<Placing>) {
+        match placing {
+            Some(Placing { moved: true, .. }) => {
+                self.undrawn = true;
+                return;
+            }
+            Some(Placing { from, .. }) => self.pick_word(index, from),
+            None => {}
+        }
         let above = self.selected_ends().and_then(|[first, last]| {
             let ((_, first), (_, last)) = (first.or(last)?, last.or(first)?);
             Some(Point::new(first.x, last.bottom().max(first.bottom()) + KNOB * 1.5))

@@ -387,6 +387,7 @@ impl<M: Clone> Ui<M> {
             lets_go: target.and_then(|index| self.nearest(index, lets_go)).map(|index| self.layout.nodes[index].id),
             captured,
             selecting,
+            placing: None,
             thumb,
             dragging: None,
             swiping: None,
@@ -460,10 +461,15 @@ impl<M: Clone> Ui<M> {
             return Response::ignored();
         };
         if press.selecting {
+            let placing = press.placing.is_some();
             self.presses[press_index].last = position;
             self.undrawn = true;
-            self.edit_drag(target, position);
-            self.mark_drag(target, position);
+            if placing {
+                self.carry_caret(press_index, target, position);
+            } else {
+                self.edit_drag(target, position);
+                self.mark_drag(target, position);
+            }
             return Response::consumed();
         }
         let steady = press.kind.is_precise() || self.now - press.began >= self.hold_seconds();
@@ -650,7 +656,7 @@ impl<M: Clone> Ui<M> {
             && !press.kind.is_precise()
         {
             if press.selecting {
-                self.release_text(index);
+                self.release_text(index, press.placing);
                 return Response::consumed();
             }
             self.tap_text(index, position);

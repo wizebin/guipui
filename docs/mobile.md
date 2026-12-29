@@ -22,6 +22,8 @@ What each needs:
 - **Android**: Android Studio, or its command line tools, with NDK 28.2.13676358, Java 17 or later, and
   `rustup target add aarch64-linux-android`.
 
+`cargo guipui doctor` looks for all of it, and says how to get what's missing.
+
 ## What it makes
 
 ```text
@@ -32,9 +34,19 @@ card-game/
   android/        an ordinary Gradle project
 ```
 
-They're yours to change, and nothing writes over them later. Open `ios/App.xcodeproj` in Xcode or `android/` in Android
-Studio and press Run, and the Rust is built as part of it. Swift files put in `ios/App` and Kotlin beside `MainActivity.kt`
-are built with the rest. `Guipui.swift` and `Guipui.kt` are guipui's own side of them, and so best left as they are.
+They're yours to change, and nothing writes over them later, but for the three files below. Open `ios/App.xcodeproj` in Xcode or
+`android/` in Android Studio and press Run, and the Rust is built as part of it. Swift files put in `ios/App` and Kotlin beside
+`MainActivity.kt` are built with the rest.
+
+`Guipui.swift`, `Guipui.h` and `Guipui.kt` are the only ones that are guipui's. They go with its version, so after changing that in
+`Cargo.toml`, install the same `cargo-guipui` and have it renew them. Nothing else is touched, and whatever was changed in them is lost:
+
+```sh
+cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo guipui update
+```
+
+That installs the newest. For another, give its tag too, as `--tag v` and the version.
 
 A phone starts the application from one line in `lib.rs`:
 
@@ -146,122 +158,8 @@ And in the `<activity>` of `AndroidManifest.xml`:
 
 ## Swift and Kotlin
 
-What guipui has no word for, an application does in Swift and in Kotlin, and asks for from Rust by name:
-
-```rust,ignore
-self.handle.call("share", self.note.clone(), Message::Shared);
-```
-
-`call` takes text or bytes, and makes a message of the answer: `Ok(Data)`, or `Err(NativeError)` with why not. In `ios/App/Calls.swift`:
-
-```swift
-Guipui.on("share") { call in
-    guard let screen = Guipui.screen else { return call.fail("there's nowhere to show it") }
-    let sheet = UIActivityViewController(activityItems: [call.text], applicationActivities: nil)
-    sheet.completionWithItemsHandler = { _, shared, _, _ in call.answer(shared ? "yes" : "no") }
-    screen.present(sheet, animated: true)
-}
-```
-
-And in `Calls.kt`, beside `MainActivity.kt`:
-
-```kotlin
-Guipui.on("share") { call ->
-    val given = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, call.text)
-    startActivity(Intent.createChooser(given, null))
-    call.answer("offered")
-}
-```
-
-Both run on the main thread, and can answer later and from any other. Answer each call once: an iPhone answers for one that's
-forgotten, as when its sheet is swiped away, but Android can't tell. A whole screen is shown in the same way. On an iPhone it's
-presented from `Guipui.screen`, in SwiftUI with a `UIHostingController`. On Android it's an activity, whose
-`registerForActivityResult` has to be in `addCalls` itself and not in a call.
-
-For news that nobody asked for, such as the battery's, hear a name in Rust and tell it from either:
-
-```rust,ignore
-handle.hear("battery", |level| Message::Battery(level.text().into_owned()));
-```
-
-```swift
-Guipui.tell("battery", "80")
-```
-
-On a desk every call is answered with `NativeError::Missing`. In a test, `Bench::called` is what was asked for, and
-`Bench::answer` answers it. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
-shows a screen of its own on both.
-
-## Views of the phone's own
-
-A page of the web, a map or what a camera sees is a view that the phone already has. Give it room with `native`:
-
-```rust,ignore
-native("web", "https://example.com")
-    .key("page")
-    .label("The shop's page")
-    .on_told("title", |title| Message::Title(title.text().into_owned()))
-    .child(text("The page is on your phone"))
-```
-
-What's in it, here the text, is shown instead on a desk and in a test. `addCalls` in `Calls.swift` says what makes the view:
-
-```swift
-Guipui.view("web") { view in
-    let page = WKWebView()
-    view.scrolls = page.scrollView
-    view.onData { page.load(URLRequest(url: URL(string: String(decoding: $0, as: UTF8.self))!)) }
-    view.on("reload") { call in
-        page.reload()
-        call.answer()
-    }
-    view.keep(page.observe(\.title) { page, _ in
-        MainActor.assumeIsolated { view.tell("title", page.title ?? "") }
-    })
-    return page
-}
-```
-
-And in `Calls.kt`:
-
-```kotlin
-Guipui.view("web") { view ->
-    val page = WebView(view.context)
-    page.webViewClient = WebViewClient()
-    page.webChromeClient = object : WebChromeClient() {
-        override fun onReceivedTitle(web: WebView, title: String) = view.tell("title", title)
-    }
-    view.scrolls = page
-    view.onData { page.loadUrl(it.decodeToString()) }
-    view.on("reload") { call ->
-        page.reload()
-        call.answer()
-    }
-    view.onBack { page.canGoBack().also { if (it) page.goBack() } }
-    page
-}
-```
-
-- `onData` hears what the element is given, at first and whenever that changes. The view stays the same one for as long as its
-  element does, so give it a `key` if it can move about.
-- `self.handle.call_view("page", "reload", "", ..)` asks something of the one view with that key, as `call` does of the application.
-- `onShown` is told as it comes into sight and goes out of it, and `onGone` as its element goes. Stop a camera or a video in both.
-- **What's over it** is drawn over it: a dialog dims it, corners round it, and a button can be on it. It moves with what it's in, and can
-  be made larger or smaller, but not turned.
-- **The screen's edges** are guipui's to keep clear of, for a view as for anything else in the interface. An iPhone's safe area is always
-  empty inside one, so pad around the element if it reaches an edge.
-- **Touches** are for whichever of the two they begin on. A drag on a view is for what it says `scrolls`, for as long as that can go that
-  way, then for what the element is in. With `takesDrags`, every drag is the view's own, as for a map.
-  While what it's in still glides from a flick, a finger put down on a view stops that, and the view doesn't hear of it.
-- **Typing** goes to whichever has the focus, and the keyboard passes between them.
-- **Back on Android** closes what's open over the view, then asks its `onBack`, then does what it does without one.
-- In a `list`, a view goes as its row is scrolled well out of sight, and another is made as it comes back. Keep what matters in Rust.
-- For a test, `ui.set_natives(true)` and then `ui.native_views()` says which there are and where, and `ui.native_told(..)` speaks for one.
-  `Called::view` is the key of the view that a call was for.
-
-An Android project made earlier needs the `onCreateSurfaceView` of a new one's `MainActivity.kt`, and both need the newer `Guipui`
-files. In an emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
-[`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both.
+What guipui has no word for, an application does in Swift and in Kotlin. [native.md](native.md) has how to call them, what goes across,
+how to use a library made for the phone, and how to put a map, a camera or a page of the web in the interface.
 
 ## Screen readers
 

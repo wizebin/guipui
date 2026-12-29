@@ -9,7 +9,7 @@ See it running at [guipui.com](https://guipui.com).
 
 ![A drawing of disk space made with guipui](examples/disk-space/shots/dark.png)
 
-- **One way to write it, everywhere.** macOS, Windows, Linux, a browser, or inside a Bevy game.
+- **One way to write it, everywhere.** macOS, Windows, Linux, a browser, iPhones and Android, or inside a Bevy game.
 - **An interface is plain data.** `view(&state)` gives back elements and handlers give back messages, so tests press buttons
   and read the screen without a window.
 - **It draws only when something changes**, and an idle window uses almost no CPU.
@@ -78,6 +78,7 @@ fn main() -> Result<(), RunError> {
 | [The kitchen sink](examples/kitchen-sink) | Everything on show, with the code beside it, and a "How do I..." table. |
 | [What changed](docs/changes.md) | What to change for a new version, and what it adds. |
 | [On a phone](docs/mobile.md) | iPhones and Android: beginning, the edges of the screen, the keyboard, links, and giving it to others. |
+| [Swift and Kotlin](docs/native.md) | Calling them from Rust, libraries made for the phone, permissions, and views such as maps and cameras. |
 | [Accessibility](docs/accessibility.md) | Screen readers, and a checklist for elements of your own. |
 | [AI clients](docs/mcp.md) | Letting an AI read and use an application, and what it can't do. |
 

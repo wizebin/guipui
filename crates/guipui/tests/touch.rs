@@ -113,10 +113,35 @@ fn holding_picks_a_word_and_offers_the_menu() {
     let mut ui = writing();
     down(&mut ui, 4.0, 20.0);
     hold(&mut ui);
-    assert_eq!(ui.selection().as_deref(), Some("one"));
-    up(&mut ui, 4.0, 20.0);
+    assert_eq!(ui.selection().as_deref(), Some(""), "it may be about to move");
+    to(&mut ui, 6.0, 21.0);
+    up(&mut ui, 6.0, 21.0);
     assert!(ui.find("text-menu-Copy").is_some());
     assert_eq!(ui.typing().map(|typing| (typing.anchor, typing.caret)), Some((0, 3)), "it's still being typed in");
+}
+
+#[test]
+fn a_finger_held_in_a_field_carries_the_caret_with_it() {
+    let field = input("evolved").key("field").width(300).height(40);
+    let mut ui: Ui<Msg> = Ui::new(Size::new(400.0, 200.0), field.on_change(|_: &str| None::<Msg>));
+    let caret = |ui: &mut Ui<Msg>| ui.typing().map(|typing| (typing.anchor, typing.caret)).unwrap();
+    down(&mut ui, 200.0, 20.0);
+    hold(&mut ui);
+    assert_eq!(caret(&mut ui), (7, 7));
+    let mut seen: Vec<usize> = (0..=20)
+        .rev()
+        .map(|part| {
+            to(&mut ui, part as f32 * 5.0, 20.0);
+            let (anchor, caret) = caret(&mut ui);
+            assert_eq!(anchor, caret, "nothing is picked on the way");
+            caret
+        })
+        .collect();
+    seen.dedup();
+    assert_eq!(seen, [7, 6, 5, 4, 3, 2, 1, 0]);
+    up(&mut ui, 0.0, 20.0);
+    assert_eq!(caret(&mut ui), (0, 0));
+    assert!(ui.find("text-menu-Paste").is_none(), "it was only put somewhere");
 }
 
 #[test]
@@ -226,7 +251,8 @@ fn a_finger_past_the_words_picks_the_last_one() {
     );
     down(&mut ui, 280.0, 20.0);
     hold(&mut ui);
-    assert_eq!(ui.selection().as_deref(), Some("two"));
+    up(&mut ui, 280.0, 20.0);
+    assert_eq!(ui.typing().map(|typing| (typing.anchor, typing.caret)), Some((4, 7)));
 }
 
 #[test]

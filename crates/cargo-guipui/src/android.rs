@@ -5,12 +5,16 @@ use std::process::Command;
 use crate::Asked;
 use crate::run::{heard, show};
 
-fn tools() -> Result<PathBuf, String> {
+pub fn tools() -> Result<PathBuf, String> {
     let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
     let told = ["ANDROID_HOME", "ANDROID_SDK_ROOT"].into_iter().filter_map(env::var_os).map(PathBuf::from);
     let usual = ["Library/Android/sdk", "Android/Sdk", "AppData/Local/Android/Sdk"].map(|place| home.join(place));
     let found = told.chain(usual).find(|place| place.join("platform-tools").exists());
     found.ok_or_else(|| "Android's tools weren't found. Install Android Studio, or set ANDROID_HOME".to_owned())
+}
+
+pub fn adb() -> Result<PathBuf, String> {
+    Ok(tools()?.join("platform-tools/adb"))
 }
 
 fn kind(asked: &Asked) -> &'static str {
@@ -31,7 +35,7 @@ pub fn build(folder: &Path, asked: &Asked) -> Result<(), String> {
 }
 
 /// Reads lines of an id, a tab and `device`.
-fn devices(listed: &str) -> Vec<&str> {
+pub fn devices(listed: &str) -> Vec<&str> {
     listed
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -46,7 +50,7 @@ fn id_in(settings: &str) -> Option<&str> {
 }
 
 pub fn run(folder: &Path, asked: &Asked) -> Result<(), String> {
-    let program = tools()?.join("platform-tools/adb");
+    let program = adb()?;
     let listed = heard(Command::new(&program).arg("devices"))?;
     let found = devices(&listed);
     let device = match (&asked.device, found.as_slice()) {

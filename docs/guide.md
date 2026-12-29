@@ -685,7 +685,7 @@ stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&
 The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`.
 
 A page of the web, a map or a camera is a view the phone already has, and `native` gives it room:
-[mobile.md](mobile.md#views-of-the-phones-own).
+[native.md](native.md#views-of-the-phones-own).
 
 ## Animate
 

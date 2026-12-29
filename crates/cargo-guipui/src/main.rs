@@ -1,6 +1,7 @@
 //! `cargo guipui` makes an application, gives one what a phone needs, and runs and builds it there.
 
 mod android;
+mod doctor;
 mod ios;
 mod named;
 mod run;
@@ -11,12 +12,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::named::Named;
+use crate::template::Made;
 
 const HELP: &str = "\
 Makes guipui applications, and runs and builds them for phones.
 
 cargo guipui new <folder> [--id com.example.app]    a new application for every system
 cargo guipui add ios|android [--id com.example.app] gives the application here a phone's project
+cargo guipui update                                 renews guipui's own files in ios and android
+cargo guipui doctor [ios|android]                   says what's missing for a phone, and how to get it
 cargo guipui run ios|android [--release]            runs it on a phone that's plugged in, or a simulated one
 cargo guipui build ios|android [--release]          builds it, and says where it is
 
@@ -35,6 +39,13 @@ impl Phone {
             "ios" => Ok(Phone::Ios),
             "android" => Ok(Phone::Android),
             _ => Err(format!("there's ios and android, and no {word}")),
+        }
+    }
+
+    fn files(self) -> &'static [Made] {
+        match self {
+            Phone::Ios => template::IOS,
+            Phone::Android => template::ANDROID,
         }
     }
 
@@ -62,6 +73,7 @@ impl Asked {
         while let Some(word) = given.next() {
             let mut value = || given.next().ok_or(format!("{word} needs something after it"));
             match word.as_str() {
+                "--help" | "-h" => return Ok(Asked { words: vec!["help".to_owned()], ..Asked::default() }),
                 "--release" => asked.release = true,
                 "--id" => asked.id = Some(value()?),
                 "--device" => asked.device = Some(value()?),
@@ -102,16 +114,36 @@ fn add(place: &Path, phone: Phone, named: &Named) -> Result<(), String> {
     if folder.exists() {
         return Err(format!("there's already a {} here", phone.folder()));
     }
-    let files = match phone {
-        Phone::Ios => template::IOS,
-        Phone::Android => template::ANDROID,
-    };
-    template::write(&folder, files, named)
+    template::write(&folder, phone.files(), named)
+}
+
+fn update(here: &Path) -> Result<(), String> {
+    let phones = [Phone::Ios, Phone::Android].into_iter().filter(|phone| here.join(phone.folder()).exists());
+    let mut any = false;
+    for phone in phones {
+        any = true;
+        let changed = template::renew(&here.join(phone.folder()), phone.files())?;
+        for file in &changed {
+            println!("Renewed {}/{file}", phone.folder());
+        }
+        if changed.is_empty() {
+            println!("{} is up to date", phone.folder());
+        }
+    }
+    if !any {
+        return Err("there's no ios or android here. `cargo guipui add` makes them".to_owned());
+    }
+    println!("These are for guipui {}. Use the same in Cargo.toml.", env!("CARGO_PKG_VERSION"));
+    Ok(())
 }
 
 fn act(asked: &Asked) -> Result<(), String> {
     let words: Vec<&str> = asked.words.iter().map(String::as_str).collect();
     match words.as_slice() {
+        [] | ["help"] => {
+            println!("{HELP}");
+            Ok(())
+        }
         ["new", folder] => new(folder, asked),
         ["add", phone] => {
             let phone = Phone::read(phone)?;
@@ -123,6 +155,9 @@ fn act(asked: &Asked) -> Result<(), String> {
             }
             Ok(())
         }
+        ["update"] => update(&package_here()?.0),
+        ["doctor"] => doctor::look(&[Phone::Ios, Phone::Android]),
+        ["doctor", phone] => doctor::look(&[Phone::read(phone)?]),
         [doing @ ("run" | "build"), phone] => {
             let phone = Phone::read(phone)?;
             let (here, _) = package_here()?;
@@ -167,6 +202,7 @@ mod tests {
         let read = asked("run --release ios --device Pixel").unwrap();
         assert_eq!((read.words, read.release), (vec!["run".to_owned(), "ios".to_owned()], true));
         assert_eq!(read.device.as_deref(), Some("Pixel"));
+        assert_eq!(asked("run ios --help").unwrap().words, ["help"]);
         assert!(asked("run ios --team").is_err());
         assert!(asked("run ios --fast").is_err());
     }

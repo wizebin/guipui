@@ -269,7 +269,7 @@ a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, s
 
 `strokes(all)` draws lines and curves on the GPU, for those that move or that there are many of. For drawing of your own there,
 `viewport(id)` shows what the application draws there itself: see the guide. `native(name, given)` has a view of the phone's own there: see
-[mobile.md](mobile.md#views-of-the-phones-own).
+[native.md](native.md#views-of-the-phones-own).
 
 A canvas that changes is painted and sent to the GPU again whole; one that doesn't costs next to nothing after its first frame. So
 many small ones that all change cost more than one large one. [What costs most](guide.md#what-costs-most) has numbers.

@@ -8,13 +8,15 @@ Nothing to change, unless you fill in every field of `Window`, `TextMenu` or `In
 a new `fills_edges`, `around`, `verbatim`, `Around` and `Erase`.
 
 - **iPhones and Android**: an application runs on both, and `cargo guipui` makes, runs and builds it. [mobile.md](mobile.md) has all of it.
+- **`cargo guipui update`** renews guipui's own files in a phone's project, and **`cargo guipui doctor`** says what's missing to build for one.
 - **Edges of the screen**: `Window::fills_edges`, `cx.safe_area()`, and `safe_area` and `safe_edges` in `guipui-widgets`.
 - **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::hear`** is told what
   they have to say. `Bench::called` and `Bench::answer` stand in for them in a test.
 - **`native`** gives room to a view of the phone's own, such as a page of the web, a map or a camera, which moves, scrolls and types along
-  with the rest. [mobile.md](mobile.md#views-of-the-phones-own) has how it's made.
+  with the rest. [native.md](native.md#views-of-the-phones-own) has how it's made.
 - **Scrolling** by finger glides about as far as Apple's own does, keeps the speed a flick had, and stops when the finger did. It moves in
   even steps, 120 times a second on an iPhone that can, and goes on while a view of the phone's own scrolls.
+- **A finger held in a field** carries the cursor with it, a letter at a time, under a magnifier. Lifted where it was, it picks the word.
 - **Long code** scrolls at the same speed however many lines it has.
 - **A phone's own fonts** write code, emoji and whatever else the one guipui brings can't, and `MONOSPACE` names the phone's.
 - **`Blend::Erase`** takes away what's behind instead of drawing on it.

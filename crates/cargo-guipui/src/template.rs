@@ -1,7 +1,7 @@
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::named::Named;
 
@@ -10,6 +10,17 @@ pub struct Made {
     path: &'static str,
     held: &'static [u8],
     runs: bool,
+}
+
+impl Made {
+    /// Ours, and not for the application to change.
+    fn is_ours(&self) -> bool {
+        self.path.rsplit('/').next().is_some_and(|name| name.starts_with("Guipui."))
+    }
+
+    fn place(&self, folder: &Path, named: &Named) -> PathBuf {
+        folder.join(self.path.replace("{{id}}", &named.id.replace('.', "/")))
+    }
 }
 
 macro_rules! files {
@@ -82,8 +93,8 @@ fn filled(text: &str, named: &Named) -> String {
 }
 
 pub fn write(folder: &Path, files: &[Made], named: &Named) -> Result<(), String> {
-    for Made { path, held, runs } in files {
-        let place = folder.join(path.replace("{{id}}", &named.id.replace('.', "/")));
+    for made @ Made { held, runs, .. } in files {
+        let place = made.place(folder, named);
         let problem = |why| format!("{} couldn't be written: {why}", place.display());
         place.parent().map_or(Ok(()), fs::create_dir_all).map_err(problem)?;
         match std::str::from_utf8(held) {
@@ -98,6 +109,22 @@ pub fn write(folder: &Path, files: &[Made], named: &Named) -> Result<(), String>
     Ok(())
 }
 
+/// Puts this version's own files over those of an earlier one, and gives the names of what that changed.
+pub fn renew(folder: &Path, files: &[Made]) -> Result<Vec<String>, String> {
+    let mut changed = Vec::new();
+    for Made { path, held, .. } in files.iter().filter(|made| made.is_ours()) {
+        let place = folder.join(path);
+        if fs::read(&place).is_ok_and(|had| had == *held) {
+            continue;
+        }
+        let problem = |why| format!("{} couldn't be written: {why}", place.display());
+        place.parent().map_or(Ok(()), fs::create_dir_all).map_err(problem)?;
+        fs::write(&place, held).map_err(problem)?;
+        changed.push((*path).to_owned());
+    }
+    Ok(changed)
+}
+
 #[cfg(unix)]
 fn let_run(place: &Path) -> std::io::Result<()> {
     fs::set_permissions(place, fs::Permissions::from_mode(0o755))
@@ -110,7 +137,9 @@ fn let_run(_place: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ANDROID, APP, IOS, filled};
+    use std::{env, fs, process};
+
+    use super::{ANDROID, APP, IOS, filled, renew, write};
     use crate::named::Named;
 
     #[test]
@@ -121,5 +150,25 @@ mod tests {
             let text = filled(text, &named);
             assert!(!text.contains("{{"), "{} has something left to fill in", made.path);
         }
+    }
+
+    #[test]
+    fn only_our_own_files_are_renewed() {
+        let folder = env::temp_dir().join(format!("guipui-renewed-{}", process::id()));
+        let named = Named::new("card-game", None).unwrap();
+        for (files, ours, theirs) in [
+            (IOS, "App/Guipui.swift", "App/Calls.swift"),
+            (ANDROID, "app/src/main/java/com/guipui/Guipui.kt", "app/build.gradle.kts"),
+        ] {
+            write(&folder, files, &named).unwrap();
+            assert_eq!(renew(&folder, files).unwrap(), [""; 0]);
+            for file in [ours, theirs] {
+                fs::write(folder.join(file), "changed").unwrap();
+            }
+            assert_eq!(renew(&folder, files).unwrap(), [ours]);
+            assert_ne!(fs::read_to_string(folder.join(ours)).unwrap(), "changed");
+            assert_eq!(fs::read_to_string(folder.join(theirs)).unwrap(), "changed");
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 }

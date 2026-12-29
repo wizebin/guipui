@@ -191,12 +191,20 @@ struct Press {
     dragging: Option<Track>,
     swiping: Option<Swiping>,
     selecting: bool,
+    placing: Option<Placing>,
     thumb: Option<(Track, f32)>,
     pace: Pace,
     idle: f32,
     began: f64,
     exploring: bool,
     asking: Asking,
+}
+
+/// A finger that's held in a field carries the caret about. One that never moved it was there for the word.
+#[derive(Clone, Copy)]
+struct Placing {
+    from: usize,
+    moved: bool,
 }
 
 /// Whether a finger that's staying where it went down opens a menu.
