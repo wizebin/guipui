@@ -16,6 +16,8 @@ use objc2_ui_kit::{
 use crate::Buzz;
 #[cfg(target_os = "android")]
 use crate::phone::android::on_window;
+#[cfg(target_arch = "wasm32")]
+use crate::web::has;
 
 /// Kept, as one that has been used a moment ago answers at once.
 #[cfg(target_os = "ios")]
@@ -104,8 +106,9 @@ pub fn buzz(buzz: Buzz) {
         Buzz::Thud | Buzz::Success => 35,
         Buzz::Warning | Buzz::Failure => 60,
     };
-    if let Some(window) = web_sys::window() {
-        window.navigator().vibrate_with_duration(lasts);
+    let navigator = web_sys::window().map(|window| window.navigator());
+    if let Some(navigator) = navigator.filter(|navigator| has(navigator, "vibrate")) {
+        navigator.vibrate_with_duration(lasts);
     }
 }
 

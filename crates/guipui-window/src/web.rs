@@ -13,8 +13,8 @@ use guipui::file::File;
 use guipui::geometry::{Point, Size};
 use guipui::platform::{MemoryClipboard, Platform, Preferences};
 use js_sys::{Error, Reflect, Uint8Array};
-use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     ClipboardEvent, Document, DragEvent, Element, Event, EventTarget, FileList, HtmlCanvasElement, KeyboardEvent,
@@ -38,6 +38,11 @@ pub(crate) type Making = Rc<RefCell<Option<Made>>>;
 
 pub(crate) fn document() -> Option<Document> {
     web_sys::window()?.document()
+}
+
+/// Asked before whatever only some browsers have. Calling what isn't there stops the page for good.
+pub(crate) fn has(on: &JsValue, name: &str) -> bool {
+    Reflect::has(on, &name.into()).unwrap_or(false)
 }
 
 pub(crate) fn canvas() -> Option<HtmlCanvasElement> {
@@ -350,7 +355,11 @@ impl Platform for SystemClipboard {
 
     fn ask_to_paste(&mut self) -> bool {
         let Some(window) = web_sys::window().filter(web_sys::Window::is_secure_context) else { return false };
-        let asked = window.navigator().clipboard().read_text();
+        let clipboard = window.navigator().clipboard();
+        if !has(&clipboard, "readText") {
+            return false;
+        }
+        let asked = clipboard.read_text();
         spawn_local(async move {
             let Some(text) = JsFuture::from(asked).await.ok().and_then(|text| text.as_string()) else { return };
             if held().contents().as_ref() != Some(&text) {
