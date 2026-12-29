@@ -20,6 +20,7 @@ fn page(cx: &mut Cx, _props: &()) -> Element<&'static str> {
 fn app() -> Element<&'static str> {
     let props = BarsProps {
         leading: vec![BarItem::new("Back", Icon::Left, "back")],
+        trailing: vec![BarItem::new("More", Icon::More, "more")],
         tabs: vec![BarItem::new("Home", Icon::Grid, "home"), BarItem::new("People", Icon::Person, "people")],
         chosen: Some(0),
         ..BarsProps::new("Notes")
@@ -111,11 +112,21 @@ fn a_bar_is_beside_a_clock_thats_in_a_corner() {
     let size = Size::new(669.0, 951.0);
     let mut ui = shown(size, edges, &[Rect::new(530.0, 0.0, 139.0, 82.0)]);
     let back = ui.rect("Back");
-    assert_eq!((ui.rect("page").y, back.y + back.height * 0.5), (82.0, 41.0));
+    assert_eq!((ui.rect("page").y, back.y + back.height * 0.5), (82.0, 48.0));
     let mut unsaid = shown(size, edges, &[]);
     assert_eq!(unsaid.rect("page").y, 134.0);
     let mut notched = shown(PHONE, Insets { top: 60.0, ..PHONE_EDGES }, &[Rect::new(140.0, 11.0, 120.0, 37.0)]);
     assert_eq!(notched.rect("page").y, 112.0);
+}
+
+#[test]
+fn a_bar_is_as_tall_as_the_clock_its_beside() {
+    let edges = Insets { top: 82.0, right: 0.0, bottom: 34.0, left: 0.0 };
+    let camera = Rect::new(885.0, 60.0, 37.0, 37.0);
+    let mut ui = shown(Size::new(951.0, 669.0), edges, &[camera, Rect::new(867.0, 0.0, 84.0, 110.0)]);
+    let back = ui.rect("Back");
+    assert_eq!((ui.rect("page").y, back.y + back.height * 0.5), (110.0, 41.0));
+    assert!(ui.rect("More").right() <= 867.0);
 }
 
 #[test]

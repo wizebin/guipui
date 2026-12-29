@@ -97,16 +97,38 @@ fn left_free(over: impl Iterator<Item = (f32, f32)>, whole: (f32, f32)) -> (f32,
     free
 }
 
-/// What there is beside a clock that's in a corner, for the bar to be there and not under it.
-fn beside_clock(screen: &Screen) -> Option<(f32, f32)> {
-    let band = Rect::new(0.0, 0.0, screen.size.width, screen.safe_area.top);
-    let mut over =
-        screen.covered.iter().filter(|rect| rect.intersects(&band)).map(|rect| (rect.x, rect.right())).peekable();
-    if band.height < BAR || over.peek().is_none() {
-        return None;
+/// A bar over the page, and what's kept clear around what's in it.
+struct Top {
+    height: f32,
+    clear: Insets,
+}
+
+/// With a clock in a corner it's beside that and not under it, and as tall.
+fn top_of(screen: &Screen) -> Top {
+    let safe = screen.safe_area;
+    let under = Top { height: BAR + safe.top, clear: Insets { bottom: 0.0, ..safe } };
+    let band = Rect::new(0.0, 0.0, screen.size.width, safe.top);
+    let over: Vec<&Rect> = screen.covered.iter().filter(|rect| rect.intersects(&band)).collect();
+    let Some(clock) =
+        over.iter().max_by(|one, other| (one.width * one.height).total_cmp(&(other.width * other.height)))
+    else {
+        return under;
+    };
+    let (from, until) = left_free(over.iter().map(|rect| (rect.x, rect.right())), (0.0, band.width));
+    if band.height < BAR || until - from < BESIDE {
+        return under;
     }
-    let free = left_free(over, (0.0, band.width));
-    (free.1 - free.0 >= BESIDE).then_some(free)
+    let height = over.iter().map(|rect| rect.bottom()).fold(safe.top, f32::max);
+    // One that's upright has the time over the rest, level with the bar as it is.
+    let lower =
+        if clock.width > clock.height { (CLOCK_IN * 2.0 - safe.top).clamp(0.0, safe.top - TARGET) } else { 0.0 };
+    let clear = Insets {
+        top: lower,
+        bottom: height - safe.top,
+        left: from.max(safe.left),
+        right: (screen.size.width - until).max(safe.right),
+    };
+    Top { height, clear }
 }
 
 /// A phone on its side has as much at both sides, and its bars where they always are.
@@ -256,10 +278,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
         |top: Color, bottom: Color| Border { width: 1.0, colors: Sides { top, left: clear, right: clear, bottom } };
     let bar = |edge: Border| Paint { background: Some(theme.surface), border: Some(edge), ..Paint::default() };
     let has_top = groups[0] + groups[1] > 0 || !props.title.is_empty();
-    let (height, over, from, until) = match beside_clock(&screen) {
-        Some((from, until)) => (safe.top, 0.0, from.max(safe.left), (screen.size.width - until).max(safe.right)),
-        None => (BAR + safe.top, safe.top, safe.left, safe.right),
-    };
+    let Top { height, clear: around } = top_of(&screen);
     let top = has_top.then(|| {
         row()
             .height(height)
@@ -267,7 +286,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, whole: &Whole<M>) -> El
             .align(Align::Center)
             .gap(4)
             .paint(bar(line(clear, theme.line)))
-            .padding(Insets { top: over, left: from + 4.0, right: until + 4.0, bottom: 0.0 })
+            .padding(Insets { left: around.left + 4.0, right: around.right + 4.0, ..around })
             .children(buttons(&props.leading))
             .child(title.font_size(16).expand(1).margin(Insets { left: 12.0, ..Insets::ZERO }))
             .children(buttons(&props.trailing))
