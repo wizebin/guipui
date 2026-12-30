@@ -33,6 +33,7 @@ pub mod phone;
 mod screen;
 pub mod started;
 mod steps;
+pub mod store;
 mod system;
 #[cfg(feature = "tray")]
 pub mod tray;

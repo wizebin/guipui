@@ -1,11 +1,13 @@
-//! `cargo guipui` makes an application, gives one what a phone needs, and runs and builds it there.
+//! `cargo guipui` makes an application, gives one what a phone needs, and runs and builds it there or as a web page.
 
 mod android;
 mod doctor;
 mod ios;
 mod named;
 mod run;
+mod serve;
 mod template;
+mod web;
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -15,17 +17,19 @@ use crate::named::Named;
 use crate::template::Made;
 
 const HELP: &str = "\
-Makes guipui applications, and runs and builds them for phones.
+Makes guipui applications, and runs and builds them for phones and the web.
 
 cargo guipui new <folder> [--id com.example.app]    a new application for every system
 cargo guipui add ios|android [--id com.example.app] gives the application here a phone's project
 cargo guipui update                                 renews guipui's own files in ios and android
-cargo guipui doctor [ios|android]                   says what's missing for a phone, and how to get it
+cargo guipui doctor [ios|android|web]               says what's missing to build for one, and how to get it
 cargo guipui run ios|android [--release]            runs it on a phone that's plugged in, or a simulated one
-cargo guipui build ios|android [--release]          builds it, and says where it is
+cargo guipui run web [--release]                    runs it in a browser on this computer
+cargo guipui build ios|android|web [--release]      builds it, and says where it is
 
 --device <name or id>   which phone, for run
---team <ten letters>    your Apple team, for a real iPhone";
+--team <ten letters>    your Apple team, for a real iPhone
+--port <number>         where run web is, or else the first that's free from 8000";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phone {
@@ -38,7 +42,7 @@ impl Phone {
         match word {
             "ios" => Ok(Phone::Ios),
             "android" => Ok(Phone::Android),
-            _ => Err(format!("there's ios and android, and no {word}")),
+            _ => Err(format!("there's ios, android and web, and no {word}")),
         }
     }
 
@@ -57,6 +61,19 @@ impl Phone {
     }
 }
 
+/// Where an application can be built for, besides the computer it's built on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Goes {
+    To(Phone),
+    Web,
+}
+
+impl Goes {
+    fn read(word: &str) -> Result<Goes, String> {
+        if word == "web" { Ok(Goes::Web) } else { Phone::read(word).map(Goes::To) }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Asked {
     words: Vec<String>,
@@ -64,6 +81,7 @@ struct Asked {
     id: Option<String>,
     device: Option<String>,
     team: Option<String>,
+    port: Option<String>,
 }
 
 impl Asked {
@@ -78,6 +96,7 @@ impl Asked {
                 "--id" => asked.id = Some(value()?),
                 "--device" => asked.device = Some(value()?),
                 "--team" => asked.team = Some(value()?),
+                "--port" => asked.port = Some(value()?),
                 _ if word.starts_with('-') => return Err(format!("there's no {word}")),
                 _ => asked.words.push(word),
             }
@@ -105,7 +124,9 @@ fn new(folder: &str, asked: &Asked) -> Result<(), String> {
     for phone in [Phone::Ios, Phone::Android] {
         add(place, phone, &named)?;
     }
-    println!("Made {folder}. In it, `cargo run` opens a window, and `cargo guipui run ios` or `android` a phone.");
+    println!(
+        "Made {folder}. In it, `cargo run` opens a window, and `cargo guipui run ios`, `android` or `web` a phone or a page."
+    );
     Ok(())
 }
 
@@ -145,6 +166,10 @@ fn act(asked: &Asked) -> Result<(), String> {
             Ok(())
         }
         ["new", folder] => new(folder, asked),
+        ["add", "web"] => {
+            Err("a page needs nothing added: `cargo guipui run web` makes it. An index.html of your own goes in web"
+                .to_owned())
+        }
         ["add", phone] => {
             let phone = Phone::read(phone)?;
             let (here, package) = package_here()?;
@@ -156,8 +181,12 @@ fn act(asked: &Asked) -> Result<(), String> {
             Ok(())
         }
         ["update"] => update(&package_here()?.0),
-        ["doctor"] => doctor::look(&[Phone::Ios, Phone::Android]),
-        ["doctor", phone] => doctor::look(&[Phone::read(phone)?]),
+        ["doctor"] => doctor::look(&[Goes::To(Phone::Ios), Goes::To(Phone::Android), Goes::Web]),
+        ["doctor", place] => doctor::look(&[Goes::read(place)?]),
+        [doing @ ("run" | "build"), "web"] => {
+            let (here, package) = package_here()?;
+            if *doing == "run" { web::run(&here, &package, asked) } else { web::build(&here, &package, asked) }
+        }
         [doing @ ("run" | "build"), phone] => {
             let phone = Phone::read(phone)?;
             let (here, _) = package_here()?;

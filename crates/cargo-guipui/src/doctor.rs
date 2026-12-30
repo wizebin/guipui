@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-use crate::{Phone, android};
+use crate::{Goes, Phone, android};
 
 /// As in the template's `build.gradle.kts`.
 const NDK: &str = "28.2.13676358";
@@ -22,7 +22,7 @@ fn found(what: &'static str, is: Result<String, String>) -> Found {
 }
 
 /// What it says, wherever it says it. Java's version is among its errors.
-fn said(program: impl AsRef<Path>, given: &[&str]) -> Option<String> {
+pub fn said(program: impl AsRef<Path>, given: &[&str]) -> Option<String> {
     let ended = Command::new(program.as_ref()).args(given).output().ok().filter(|ended| ended.status.success())?;
     let [out, err] = [ended.stdout, ended.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     Some(if out.trim().is_empty() { err } else { out })
@@ -46,6 +46,16 @@ fn at_least(words: Option<String>, least: u32, how: &str) -> Result<String, Stri
     } else {
         Err(format!("this is {line}. {how}"))
     }
+}
+
+/// What Rust builds a page as.
+pub const WEB: &[&str] = &["wasm32-unknown-unknown"];
+
+/// Without rustup there's no telling, and the build says it.
+pub fn installed(wanted: &[&str]) -> Result<(), String> {
+    let has = said("rustup", &["target", "list", "--installed"]);
+    let lacks = has.and_then(|has| lacking(&has, wanted));
+    lacks.map_or(Ok(()), |lacks| Err(format!("`rustup target add {lacks}` comes first")))
 }
 
 fn targets(wanted: &[&str]) -> Result<String, String> {
@@ -123,12 +133,18 @@ fn android() -> Vec<Found> {
     ]
 }
 
-pub fn look(phones: &[Phone]) -> Result<(), String> {
+/// Its other tool is gotten as it's needed.
+fn page() -> Vec<Found> {
+    vec![found("Rust for the web", targets(WEB))]
+}
+
+pub fn look(places: &[Goes]) -> Result<(), String> {
     let mut missing = 0;
-    for phone in phones {
-        let (name, all) = match phone {
-            Phone::Ios => ("iPhone", iphone()),
-            Phone::Android => ("Android", android()),
+    for place in places {
+        let (name, all) = match place {
+            Goes::To(Phone::Ios) => ("iPhone", iphone()),
+            Goes::To(Phone::Android) => ("Android", android()),
+            Goes::Web => ("Web", page()),
         };
         println!("{name}");
         for Found { what, is } in all {
@@ -140,7 +156,7 @@ pub fn look(phones: &[Phone]) -> Result<(), String> {
                 }
             }
         }
-        if *phone == Phone::Android {
+        if *place == Goes::To(Phone::Android) {
             println!("  {}", connected());
         }
     }

@@ -151,12 +151,14 @@ opened an `.on_back(Message::Close)`.
 `App::showing` says when the application is left and come back to. A phone can end one that's been left at any time and says
 nothing of it, so save as things change, or then at the latest.
 
-`own_folder` gives a folder for that, on a phone and on a desk:
+`Store` keeps it, on a phone as on a desk and a web page, and [the guide](guide.md#keep-something-for-next-time) has more of it:
 
 ```rust,ignore
-let folder = guipui_window::folder::own_folder("com.example.card-game")?;
-run_app(window, |handle, _window| CardGame::new(folder.join("saved.json"), handle))
+let store = Store::own("com.example.card-game").unwrap_or_else(|_| Store::in_memory());
+run_app(window, |handle, _window| CardGame::new(store, handle))
 ```
+
+For more than words, `folder::own_folder` gives a folder.
 
 ## Letting a finger feel it
 

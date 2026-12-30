@@ -1305,6 +1305,23 @@ folder. A browser has neither.
 In a browser, opening shows the page's file picker and saving downloads. The `Files` demo in the kitchen sink does all of
 this.
 
+### Keep something for next time
+
+`Store` keeps words by name: files in the application's own folder on a desk or a phone, and what the browser keeps for the
+page on the web.
+
+```rust,ignore
+let store = Store::own("com.example.notes").unwrap_or_else(|_| Store::in_memory());
+store.write("settings.json", &serde_json::to_string(&settings)?)?;
+let kept: Option<String> = store.read("settings.json")?;
+```
+
+- `read` gives `None` for what was never written, and an error for what's there and can't be read. Don't write over that unasked.
+- `write` leaves what was there before if it's stopped halfway. It's done at once, so keep what's written often small.
+- Make it once and give it to the application, and a test can give it `Store::in_memory()`, or `Store::at(folder)` for a folder.
+- A browser keeps about 5 MB for each address, and a different port is another address. It forgets it all if it's told to.
+- For what's larger or isn't words, on a desk and a phone, `folder::own_folder` gives the folder itself.
+
 ## Controllers
 
 A controller moves the focus and presses things with nothing to set up. To read it yourself, as a game would, use
@@ -1357,31 +1374,29 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 
 ## Build for the web
 
-The same application runs in a browser, on WebGPU or else WebGL. `scripts/build-web.sh` builds a sample app as a page, and
-shows what a build needs. By hand, for an application called `todo`:
+The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo build --release --target wasm32-unknown-unknown
-wasm-bindgen --target web --no-typescript --out-dir page target/wasm32-unknown-unknown/release/todo.wasm
+cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo guipui run web              # says where it is, as http://localhost:8000
+cargo guipui build web --release  # makes the page, for any server of files
 ```
 
-and `page/index.html`, served by anything that serves files:
+It needs `rustup target add wasm32-unknown-unknown` once, and gets the version of `wasm-bindgen` that the application was built with.
+
+- What's in a folder called `web` beside `Cargo.toml` goes with the page. An `index.html` there is used in place of the usual one.
+  It has to have this in it, where `{{made}}` becomes something new whenever the application changes, so that no browser runs an
+  old one it kept. `{{name}}` becomes the application's name:
 
 ```html
-<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Todo</title>
 <script type="module">
-import start from "./todo.js";
-start();
+import start from "./app.js?{{made}}";
+start({ module_or_path: "./app_bg.wasm?{{made}}" });
 </script>
 ```
 
-
-- A small application comes to 12 MB like that, and 6 MB built for size, which is 2.3 MB as it's sent with gzip and 1.7 MB with
-  Brotli. Have what serves it compress it. In `Cargo.toml`, with `--profile web` in place of `--release` and `--remove-name-section`
-  given to `wasm-bindgen`:
+- A small application comes to 12 MB, and 6 MB built for size, which is 2.3 MB as it's sent with gzip and 1.7 MB with Brotli. Have
+  what serves it compress it. `--release` builds with this if it's in `Cargo.toml`:
 
 ```toml
 [profile.web]
@@ -1394,13 +1409,12 @@ strip = "debuginfo"
 
 - It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page. The canvas
   it makes itself stays as large as the screen when the window is made smaller, and only what's in sight is laid out and shown.
-- `wasm-bindgen` has to be exactly the version in your `Cargo.lock`: `cargo install wasm-bindgen-cli --version ...`.
 - A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `guipui_window::web::INTER` is there to give
   along with yours, first if it's what the interface is written in. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
   give a font that has them, or they show as empty space.
 - `run` returns at once, and the application goes on running.
 - Use `web_time` in place of `std::time` for `Instant` and `SystemTime`, which panic in a browser. There are no threads, and
-  files only as they're dropped or chosen.
+  files only as they're dropped or chosen. [`Store`](#keep-something-for-next-time) keeps things there as anywhere else.
 - A page is one window: it has no tray, no menus of the system's, and `App::windows` isn't called.
 - Copying needs `https` or `localhost`. Pasting text works with the browser's own Paste. `guipui_host::clipboard` isn't there:
   use `copy`, `copy_with` or `ui.clipboard()` to copy, which work as a key or button is pressed, and `on_paste` to hear what's pasted
@@ -1491,6 +1505,7 @@ These environment variables work in any application with a guipui window, withou
 | `GUIPUI_SOFTWARE=1` | Draws on the CPU. |
 | `GUIPUI_SHOT=<png>` | Saves a picture of what the window shows, once it has drawn for a moment. |
 | `GUIPUI_PROFILE=<file>` | Saves where the time of the last few seconds went as the application closes. |
+| `GUIPUI_HOME=<folder>` | Keeps its own files there, away from those really kept. |
 | `GUIPUI_LOG=debug` | Prints what game controllers send, and with `GUIPUI_SOFTWARE` how long each frame took. |
 
 guipui reports its own problems, such as a missing font or two elements with one key, through the

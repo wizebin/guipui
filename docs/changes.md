@@ -13,6 +13,10 @@ Any version may break the last. This says what to change for each, then what's n
 - **`Sounds::for_media()`** is for sound that's what an application is for, and is heard on an iPhone in silent mode or locked.
 - **Chinese** is written on iPhones, and in Apple's own font on both iPhones and Macs. Most simplified characters were missing there.
 - **`Request::Buzz(..)`** lets a finger feel something on a phone.
+- **`cargo guipui run web`** and `build web` make a page of an application and show it.
+- **`Store`** keeps words from one time to the next, the same way on a desk, a phone and the web. `GUIPUI_HOME` has an application keep
+  its files in another folder.
+- On Android, the first thing to fade in no longer holds up a few frames.
 - An iPhone's project links whatever the Rust in it uses of the system, so any crate can be added. A project made earlier links six
   frameworks and no more. To have it do the same, copy the end of a new one's `ios/build-rust.sh` and the `OTHER_LDFLAGS` of its
   `App.xcconfig`. `guipui-sound` needs it.
