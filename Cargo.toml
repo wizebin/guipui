@@ -15,8 +15,13 @@ publish = false
 many_single_char_names = "deny"
 mod_module_files = "deny"
 
+# A crash still says which line it was at. The rest is only for a debugger, and is most of what's in a build folder.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 [profile.test]
 opt-level = 1

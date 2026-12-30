@@ -79,21 +79,20 @@ impl Driver {
         self.handle(Event::PointerUp { pointer, position: places[places.len() - 1] });
     }
 
-    fn key(&mut self, key: RawKey, text: Option<&str>) {
+    fn key(&mut self, key: RawKey) {
         for down in [true, false] {
-            let text = text.filter(|_| down).map(str::to_owned);
-            self.session.raw(&mut self.ui, &RawInput::Key { key, down, repeat: false, text, place: String::new() });
+            self.session.raw(&mut self.ui, &RawInput::key(key, "", down));
         }
         self.session.settle(&mut self.ui);
     }
 
     fn letter(&mut self, letter: char) {
-        self.key(RawKey::Known(Key::Character(letter)), Some(&letter.to_string()));
+        self.key(RawKey::Known(Key::Character(letter)));
     }
 
     fn with_command(&mut self, letter: char) {
         let held = if cfg!(target_os = "macos") { RawKey::Meta } else { RawKey::Control };
-        let input = |down: bool| RawInput::Key { key: held, down, repeat: false, text: None, place: String::new() };
+        let input = |down: bool| RawInput::key(held, "", down);
         self.session.raw(&mut self.ui, &input(true));
         self.letter(letter);
         self.session.raw(&mut self.ui, &input(false));

@@ -792,10 +792,30 @@ impl<M: Clone> Host<M> {
         }
     }
 
+    fn tell_pads(&mut self) {
+        if let Some((on_pads, pads)) = self.on_pads.as_mut().zip(self.pads.as_ref()) {
+            let now = pads.connected();
+            if now != self.told_pads {
+                self.pads_kept = on_pads(&mut self.main.ui, &now);
+                self.told_pads = now;
+            }
+        }
+    }
+
     fn read_pads(&mut self, seconds: f32) {
         // An untouched axis can claim to be held hard over, so only changes are followed.
         let mut pressed = Vec::new();
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if !self.in_front()
+            && let Some(pads) = &mut self.pads
+        {
+            pads.let_go();
+        }
         while let Some(moved) = self.pads.as_mut().and_then(Pads::moved) {
+            if matches!(moved, Moved::Down(_) | Moved::Up(_)) {
+                // One pressed and let go of within a frame is told of both times.
+                self.tell_pads();
+            }
             match moved {
                 Moved::Down(button) => {
                     self.buttons.push(button);
@@ -811,13 +831,7 @@ impl<M: Clone> Host<M> {
                 }
             }
         }
-        if let Some((on_pads, pads)) = self.on_pads.as_mut().zip(self.pads.as_ref()) {
-            let now = pads.connected();
-            if now != self.told_pads {
-                self.pads_kept = on_pads(&mut self.main.ui, &now);
-                self.told_pads = now;
-            }
-        }
+        self.tell_pads();
         self.pads_going = false;
         if self.pads_kept {
             self.held = Held::default();

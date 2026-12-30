@@ -34,13 +34,16 @@ enum Place {
 /// words, on a desk and a phone there's [`own_folder`].
 pub struct Store(Place);
 
-/// Parts with `/` between them, none of which leads out of where it's all kept.
-fn check(name: &str) -> Result<()> {
+/// Parts with `/` between them, none of which leads out of the folder they're all in.
+pub(crate) fn check(name: &str) -> Result<()> {
     let good = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains(['\\', ':', '\0']);
     if name.split('/').all(good) {
         return Ok(());
     }
-    Err(Error::new(ErrorKind::InvalidInput, format!("{name:?} can't be the name of something kept")))
+    Err(Error::new(
+        ErrorKind::InvalidInput,
+        format!("{name:?} can't be a name here: use parts with / between them, none of which begins with a dot"),
+    ))
 }
 
 #[cfg(target_arch = "wasm32")]

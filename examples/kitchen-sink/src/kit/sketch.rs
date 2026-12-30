@@ -74,26 +74,10 @@ impl Sketch {
 
 #[cfg(test)]
 mod tests {
-    use guipui::event::{Modifiers, PointerButton, PointerId, PointerKind};
-    use guipui::geometry::Size;
-
     use super::*;
 
     fn event(phase: PointerPhase, x: f32, pressure: f32) -> PointerEvent {
-        let position = Point::new(x, 10.0);
-        PointerEvent {
-            phase,
-            cancelled: false,
-            pointer: PointerId::MOUSE,
-            kind: PointerKind::Pen,
-            button: PointerButton::Main,
-            clicks: 1,
-            pressure,
-            position,
-            local: position,
-            size: Size::new(100.0, 100.0),
-            modifiers: Modifiers::default(),
-        }
+        PointerEvent { pressure, ..PointerEvent::new(phase, Point::new(x, 10.0)) }
     }
 
     #[test]

@@ -3,8 +3,8 @@ use guipui::command::Command;
 use guipui::component::{Cx, component};
 use guipui::element::{Element, column, grid, input, list, row, scroll, stack, text, wrap};
 use guipui::event::{
-    Direction, Event, ItemOver, Key, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, ScrollEvent,
-    Shortcut,
+    CellEvent, Direction, Event, ItemOver, Key, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase,
+    ScrollEvent, Shortcut,
 };
 use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::canvas::Canvas;
@@ -278,6 +278,18 @@ fn a_drag_that_is_taken_away_says_so() {
     let button = PointerButton::Secondary;
     ui.handle(Event::Button { button, down: true, position, kind: PointerKind::Mouse });
     assert_eq!(ui.handle(Event::LetGo).messages, ["taken"], "the window lost the focus");
+}
+
+#[test]
+fn a_press_on_cells_that_is_taken_away_says_so() {
+    let ended = |event: &CellEvent| (event.phase, event.cancelled);
+    let rows = list(5, 20, |place| text(format!("{place}"))).fill().on_cells(ended);
+    let mut ui: Ui<(PointerPhase, bool)> = shown(rows);
+    let (position, pointer, kind) = (Point::new(10.0, 10.0), PointerId(3), PointerKind::Mouse);
+    ui.handle(Event::PointerDown { pointer, position, kind });
+    assert_eq!(ui.handle(Event::PointerCancel { pointer }).messages, [(PointerPhase::Up, true)]);
+    ui.handle(Event::PointerDown { pointer, position, kind });
+    assert_eq!(ui.handle(Event::PointerUp { pointer, position }).messages, [(PointerPhase::Up, false)]);
 }
 
 #[test]

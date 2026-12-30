@@ -9,9 +9,9 @@ use guipui::element::Element;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
 use guipui_widgets::theme::Theme;
-use guipui_window::app::{App, Handle, run_app};
 #[cfg(target_arch = "wasm32")]
-use guipui_window::web::INTER;
+use guipui_window::INTER;
+use guipui_window::app::{App, Handle, run_app};
 use guipui_window::{Request, RunError, Window};
 
 use crate::kit::backdrop::Flow;

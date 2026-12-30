@@ -158,7 +158,8 @@ pub(crate) struct Thin {
     pub casts: [Vec<Cast>; 2],
 }
 
-/// A model with the colours of its materials. Pictures on its surfaces aren't read from a file.
+/// A model with the colours of its materials. Pictures on its surfaces aren't read from a file, which the log says of one
+/// that has them.
 #[derive(Clone, Debug)]
 pub struct Model {
     pub(crate) id: u64,
@@ -190,6 +191,9 @@ impl Model {
         let mut file = gltf::Gltf::from_slice_without_validation(bytes).map_err(unreadable)?;
         check_places(file.document.as_json())?;
         file.document = gltf::Document::from_json(file.document.into_json()).map_err(unreadable)?;
+        if file.images().len() > 0 {
+            log::warn!("a model has pictures on its surfaces, which aren't read: it shows only their colours");
+        }
         let blob = file.blob.as_deref().unwrap_or_default();
         let data = |_: gltf::Buffer| Some(blob);
         let count = file.nodes().len();

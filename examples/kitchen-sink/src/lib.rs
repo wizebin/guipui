@@ -18,14 +18,12 @@ use guipui::platform::Preferences;
 use guipui::ui::Ui;
 use guipui_sound::{Clip, Manner, Sounds};
 use guipui_widgets::theme::Theme;
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+use guipui_window::INTER;
 use guipui_window::app::{Handle, run_app};
 use guipui_window::dialog::Dialog;
 use guipui_window::link::Link;
 use guipui_window::pad::Pad;
-#[cfg(any(target_os = "ios", target_os = "android"))]
-use guipui_window::phone::INTER;
-#[cfg(target_arch = "wasm32")]
-use guipui_window::web::INTER;
 use guipui_window::{Request, RunError, Showing, Viewport, Window};
 
 use crate::app::{App, Msg, SEARCH, Tube};

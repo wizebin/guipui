@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -16,6 +17,12 @@ impl Made {
     /// Ours, and not for the application to change.
     fn is_ours(&self) -> bool {
         self.path.rsplit('/').next().is_some_and(|name| name.starts_with("Guipui."))
+    }
+
+    /// What a phone's build goes by, which an application adds to but seldom takes from.
+    fn is_build(&self) -> bool {
+        let endings = [".sh", ".kts", ".properties", ".xcconfig", ".pbxproj"];
+        endings.iter().any(|ending| self.path.ends_with(ending))
     }
 
     fn place(&self, folder: &Path, named: &Named) -> PathBuf {
@@ -125,6 +132,22 @@ pub fn renew(folder: &Path, files: &[Made]) -> Result<Vec<String>, String> {
     Ok(changed)
 }
 
+/// What a new project's build has that this one's doesn't, by the file it's in. Some of it is what the application changed.
+pub fn lacking(folder: &Path, files: &[Made]) -> Vec<(&'static str, Vec<&'static str>)> {
+    let lacks = |made: &Made| {
+        let had = fs::read_to_string(folder.join(made.path)).ok()?;
+        let had: HashSet<&str> = had.lines().map(str::trim).collect();
+        let new = |line: &&str| {
+            let says = line.trim();
+            let told = says.is_empty() || says.starts_with('#') || says.starts_with("//") || says.contains("{{");
+            !told && !had.contains(says)
+        };
+        let lines: Vec<&str> = std::str::from_utf8(made.held).ok()?.lines().filter(new).collect();
+        (!lines.is_empty()).then_some((made.path, lines))
+    };
+    files.iter().filter(|made| made.is_build()).filter_map(lacks).collect()
+}
+
 #[cfg(unix)]
 fn let_run(place: &Path) -> std::io::Result<()> {
     fs::set_permissions(place, fs::Permissions::from_mode(0o755))
@@ -139,7 +162,7 @@ fn let_run(_place: &Path) -> std::io::Result<()> {
 mod tests {
     use std::{env, fs, process};
 
-    use super::{ANDROID, APP, IOS, filled, renew, write};
+    use super::{ANDROID, APP, IOS, filled, lacking, renew, write};
     use crate::named::Named;
 
     #[test]
@@ -168,6 +191,27 @@ mod tests {
             assert_eq!(renew(&folder, files).unwrap(), [ours]);
             assert_ne!(fs::read_to_string(folder.join(ours)).unwrap(), "changed");
             assert_eq!(fs::read_to_string(folder.join(theirs)).unwrap(), "changed");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_build_that_lacks_something_new_is_named() {
+        let folder = env::temp_dir().join(format!("guipui-lacking-{}", process::id()));
+        let named = Named::new("card-game", None).unwrap();
+        for (files, name) in [(IOS, "build-rust.sh"), (ANDROID, "app/build.gradle.kts")] {
+            write(&folder, files, &named).unwrap();
+            assert_eq!(lacking(&folder, files), []);
+            let place = folder.join(name);
+            let whole = fs::read_to_string(&place).unwrap();
+            fs::write(&place, format!("{whole}\nsomething of their own\n")).unwrap();
+            assert_eq!(lacking(&folder, files), [], "adding to it is what it's for");
+            let shipped = whole.lines().find(|line| line.contains("shipped") && !line.starts_with(['#', '/'])).unwrap();
+            fs::write(&place, whole.replace(shipped, "")).unwrap();
+            let found = lacking(&folder, files);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].0, name);
+            assert!(found[0].1.contains(&shipped));
         }
         fs::remove_dir_all(folder).unwrap();
     }

@@ -47,6 +47,12 @@ pub struct Lamp {
     pub reach: f32,
 }
 
+impl Default for Lamp {
+    fn default() -> Lamp {
+        Lamp { place: Vec3::ZERO, color: Color::WHITE, strength: 1.0, reach: 10.0 }
+    }
+}
+
 /// What's far fades into this.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fog {
@@ -57,7 +63,14 @@ pub struct Fog {
     pub end: f32,
 }
 
+impl Default for Fog {
+    fn default() -> Fog {
+        Fog { color: Color::srgb(0.75, 0.79, 0.84), start: 40.0, end: 120.0 }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Shadows {
     None,
     /// Only on level ground this high, which needn't be drawn. They're sharp, and cost the least.

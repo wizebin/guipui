@@ -113,7 +113,7 @@ impl Session {
                 self.behind = true;
                 false
             }
-            RawInput::Button { button: RawButton::Middle, down, position } => {
+            RawInput::Button { button: RawButton::Middle, down, position, .. } => {
                 let over_stage = ui.rect_of(STAGE).is_some_and(|stage| stage.contains(*position));
                 self.dragging = (*down && over_stage && self.app.dialog.is_none()).then_some(*position);
                 true

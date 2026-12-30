@@ -37,6 +37,9 @@ If `cargo tree -d` lists `skrifa` more than once, `cargo update -p skrifa@<the n
 | A desktop application | `guipui`, `guipui-window`, and `guipui-widgets` for ready-made controls |
 | An application with a Bevy scene in it | `guipui`, `guipui-bevy-window`, `guipui-widgets` |
 | The interface of a Bevy game | `guipui`, `guipui-bevy` |
+| A game, or anything with 3D scenes | `guipui`, `guipui-window`, `guipui-model` |
+| Something with sound | `guipui-sound` as well |
+| Something for phones or the web | the same, and [`cargo guipui`](mobile.md) to make, run and build it |
 | Something with its own wgpu renderer | `guipui`, `guipui-wgpu` |
 
 ## A whole application
@@ -741,14 +744,14 @@ player.play(model.find("idle").ok_or("it has no idle clip")?);
 player.advance(frame.seconds, &model);
 let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, frame.queue, VIEWPORT_FORMAT));
 let size = (frame.width, frame.height);
-stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&model), &View::default());
+stage.draw(frame.target, size, &model, &player.pose(&model), &View::default());
 ```
 
 - `play` loops a clip and `play_once` goes back to the last loop after it. Each eases into the next.
 - Parts moved as a whole and skins held by several bones both work, up to 240 bones, in a browser too.
 - `View` turns, tilts and zooms, and has the colour behind.
 - Materials give their colour, metal, roughness, glow and clear coat. A clip can morph a shape as well. Pictures on a file's surfaces
-  aren't read, only those given to a `Mesh`.
+  aren't read, which the log says, only those given to a `Mesh`. A `Mesh` has one picture.
 
 A game has many at once. `draw_scene` draws any number, each in a place and pose of its own, seen from wherever its `Camera` is:
 
@@ -762,7 +765,7 @@ for (goblin, pose) in goblins.iter().zip(&poses) {
     models.push(Placed::new(&model, pose).at(goblin.place).turned(goblin.angle).tinted(goblin.color));
 }
 let camera = Camera::new(Vec3::new(0.0, 12.0, 16.0), Vec3::ZERO);
-stage.draw_scene(frame.device, frame.queue, frame.target, size, &Scene::new(camera, &models));
+stage.draw_scene(frame.target, size, &Scene::new(camera, &models));
 ```
 
 - Places are `Vec3`s of `glam`, so depend on `glam = "0.30.10"`: another version's are other types.
@@ -785,17 +788,17 @@ stage.draw_scene(frame.device, frame.queue, frame.target, size, &Scene::new(came
 **Light.** A `Scene` is lit by its `sun`, its `sky` and any `lamps`, and what's far fades into its `fog`:
 
 ```rust
-let lamps = [Lamp { place: Vec3::new(4.0, 3.0, 0.0), color: Color::srgb(1.0, 0.8, 0.5), strength: 2.0, reach: 9.0 }];
+let lamps = [Lamp { place: Vec3::new(4.0, 3.0, 0.0), color: Color::srgb(1.0, 0.8, 0.5), ..Lamp::default() }];
 let scene = Scene {
     sun: Sun { toward: Vec3::new(0.4, 0.8, 0.3), strength: 0.3, ..Sun::default() },
-    fog: Some(Fog { color: sky, start: 40.0, end: 120.0 }),
+    fog: Some(Fog { color: sky, ..Fog::default() }),
     lamps: &lamps,
     shadows: Shadows::Everywhere(Reach::default()),
     ..Scene::new(camera, &models)
 };
 ```
 
-- Without a word the sun has a strength of 0.85 and the sky one of 1. Shadows are `Everywhere` and reach 56 from the camera.
+- Without a word the sun has a strength of 0.85, and the sky and a lamp one of 1. A lamp reaches 10, and fog goes from 40 away to 120. Shadows are `Everywhere` and reach 56 from the camera.
 - In a `Reach`, shadows are seen as far as `far` from the camera, and are finest as far as `near`. For something small seen from
   far off, such as a board, set `near` to a little past its far side.
 - `Shadows::Ground(height)` draws them on level ground only, which costs the least. Draw the ground itself a hair lower.
@@ -830,7 +833,7 @@ let land = Model::from(Mesh::default().triangles(&corners, &indices, surface).pi
   would be lost, such as bars, is kept whole.
 - A phone's GPU has more pixels to fill than a scene needs. Return `0.67` or so from `Viewport::sharpness` there: the scene takes less than
   half the pixels, and words and buttons stay as sharp as ever. It's the first thing to try if a phone gets hot.
-- Each way of drawing is made as it's first needed. `stage.make_ready(device)` makes them all, for a loading screen.
+- Each way of drawing is made as it's first needed. `stage.make_ready()` makes them all, for a loading screen.
 - `Stage::with_samples(.., 1)` leaves out the smoothing of edges, for a slow GPU.
 
 The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`. Its 3D worlds page has
@@ -1627,8 +1630,8 @@ strip = "debuginfo"
 
 - It draws in `<canvas id="guipui">` if the page has one, at the size the page gives it, or else fills the page. The canvas
   it makes itself stays as large as the screen when the window is made smaller, and only what's in sight is laid out and shown.
-- A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `guipui_window::web::INTER` is there to give
-  along with yours, first if it's what the interface is written in. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
+- A page can't use the system's fonts, so it gets Inter unless `Window::fonts` has others. `guipui_window::INTER` is there to give along
+  with yours, first if it's what the interface is written in. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
   give a font that has them, or they show as empty space.
 - `run` returns at once, and the application goes on running.
 - To find what's slow, `profile::start()` and `profile::report()` work there as well.

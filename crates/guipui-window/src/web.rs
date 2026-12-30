@@ -26,9 +26,6 @@ use crate::screen::{Graphics, Shared, draw_next, first};
 use crate::system::carry::{Carried, takes};
 use crate::{Showing, Wake};
 
-/// The latin, greek and cyrillic of Inter, which a page gets when `Window::fonts` is empty: it can't read the
-/// system's. Give it along with others to keep it as the usual font.
-pub const INTER: &[u8] = include_bytes!("../fonts/Inter.ttf");
 const CANVAS: &str = "guipui";
 const PAGE: &str = "guipui-page";
 const FILL: &str = "position: fixed; top: 0; left: 0; width: 100vw; height: 100dvh; overflow: hidden;";

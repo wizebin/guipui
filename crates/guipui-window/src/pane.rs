@@ -53,6 +53,7 @@ use crate::screen::{Frame, Graphics, Screen, Shared, draw_next, pixels_of, prese
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
 use crate::steps::Steps;
+use crate::store::check;
 use crate::system::carry::pointer_in;
 #[cfg(target_os = "macos")]
 use crate::system::macos;
@@ -454,7 +455,9 @@ impl<M: Clone> Pane<M> {
             }
             let path = path.clone();
             if let Some(folder) = &self.settings.assets {
-                let picture = Pixmap::load_png(folder.join(&*path)).map_err(|why| why.to_string());
+                let picture = check(&path)
+                    .map_err(|why| why.to_string())
+                    .and_then(|()| Pixmap::load_png(folder.join(&*path)).map_err(|why| why.to_string()));
                 found.push((path, tiled, picture));
             } else {
                 self.fetching += 1;

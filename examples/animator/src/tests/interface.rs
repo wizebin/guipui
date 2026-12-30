@@ -112,7 +112,7 @@ fn frames_are_picked_copied_pasted_held_and_deleted() {
     driver.handle(Event::Modifiers(Modifiers::NONE));
     assert_eq!(driver.app().selected(), 2..=4);
     driver.with_command('c');
-    driver.key(RawKey::Known(Key::End), None);
+    driver.key(RawKey::Known(Key::End));
     driver.with_command('v');
     let document = driver.app().document.clone();
     assert_eq!(document.frames.len(), 13);
@@ -133,7 +133,7 @@ fn the_frame_being_shown_is_scrolled_into_sight() {
     let last = document.frames[199].id;
     let mut driver = Driver::new(document);
     assert!(driver.ui.find(&format!("frame-{last}")).is_none(), "only frames near the view are built");
-    driver.key(RawKey::Known(Key::End), None);
+    driver.key(RawKey::Known(Key::End));
     driver.ui.point_on(&format!("frame-{last}"));
 }
 
@@ -174,13 +174,7 @@ fn the_view_zooms_about_the_pointer_and_pans() {
 #[test]
 fn holding_space_or_the_middle_button_moves_the_view_and_draws_nothing() {
     let mut driver = small();
-    let space = |down: bool| RawInput::Key {
-        key: RawKey::Known(Key::Space),
-        down,
-        repeat: false,
-        text: down.then(|| " ".to_owned()),
-        place: "Space".to_owned(),
-    };
+    let space = |down: bool| RawInput::key(RawKey::Known(Key::Space), "Space", down);
     let before = driver.on_screen(0.0, 0.0);
     driver.session.raw(&mut driver.ui, &space(true));
     driver.stroke(&[(100.0, 100.0), (120.0, 100.0)]);
@@ -188,7 +182,7 @@ fn holding_space_or_the_middle_button_moves_the_view_and_draws_nothing() {
     assert!(!driver.app().grabbing);
     assert!(driver.on_screen(0.0, 0.0).x > before.x + 10.0);
     let position = driver.on_screen(100.0, 100.0);
-    let middle = |down: bool| RawInput::Button { button: RawButton::Middle, down, position };
+    let middle = |down: bool| RawInput::button(RawButton::Middle, down, position);
     let before = driver.on_screen(0.0, 0.0);
     driver.session.raw(&mut driver.ui, &middle(true));
     driver.session.raw(&mut driver.ui, &RawInput::Pointer { position: Point::new(position.x, position.y + 25.0) });
@@ -202,7 +196,7 @@ fn holding_space_or_the_middle_button_moves_the_view_and_draws_nothing() {
 fn shortcuts_work_after_drawing_and_from_the_keyboard_on_the_canvas() {
     let mut driver = Driver::new(bounce());
     driver.stroke(&[(100.0, 100.0), (120.0, 100.0)]);
-    driver.key(RawKey::Known(Key::Right), None);
+    driver.key(RawKey::Known(Key::Right));
     driver.letter('f');
     assert_eq!(driver.app().frame, 1);
     driver.ui.focus_key(CANVAS);

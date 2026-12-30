@@ -7,8 +7,22 @@ Any version may break the last. This says what to change for each, then what's n
 - **Game controllers work on phones**, as they do elsewhere. For Android, run `cargo guipui update` in a project made earlier. Until
   then a stick can be taken for a finger.
 - **A drag that's taken away** says so: `PointerEvent` has `cancelled`, with the `Up` that ends it. Add it where you make one yourself.
+  `CellEvent` has it too, and a tab dragged in a `dock` stays where it was.
 - **`bench.draw(seconds)`** draws an application's viewports in a test, and `bench.picture` has them in it from then on.
-- **`Sounds::open`** opens the device ahead of the first sound, which stops a page for a tenth of a second.
+- **`Sounds::open`** opens the device ahead of the first sound, which is heard sooner for it. In a page that takes a tenth of a second.
+- **`App::pads`** hears of a button that's pressed and let go of within one frame.
+- **A `Stage` keeps the device and queue** it was made with. Leave them out of `draw`, `draw_scene`, `draw_among`, `prepare` and `make_ready`:
+  `stage.draw_scene(frame.target, size, &scene)`.
+- **More can be added without breaking you.** Match on `RawInput` with `..`, and make one in a test with `RawInput::key`, `button`, `wheel` or
+  `touch`. A `match` on `RawTouch`, `Clock`, `Buzz`, `Frames`, `Lens`, `Shadows` or `Among` needs a `_`. `Lamp`, `Fog` and
+  `Corner` have a `Default`, and `PointerEvent::new` is one to begin from in a test.
+- **`RawInput::Key`** names the Command and Windows keys `MetaLeft` and `MetaRight` in `place`, as browsers do. They were `SuperLeft` and
+  `SuperRight`.
+- **`guipui_window::INTER`** is the font on every system. It was `web::INTER` and `phone::INTER`.
+- **A path can't lead out of its folder**, in `handle.load` and for pictures. One that begins with `/`, or has a part that begins with a dot,
+  isn't read.
+- **`cargo guipui update`** says what a new project's build has that yours doesn't.
+- The log says when a model's file has pictures on its surfaces, which aren't read.
 - A page is laid out at the right size when a browser only pretends to have a sharper screen, as in tests with Playwright.
 
 ## 0.7.0

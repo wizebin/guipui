@@ -35,6 +35,7 @@ const LIGHT: Vec3 = Vec3::new(-0.45, 1.0, 0.55);
 
 /// Which of your own things `Stage::draw_among` has room for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Among {
     /// Over the background, with the models and their shadows still to come.
     Under,
@@ -219,6 +220,8 @@ fn kind_of(look: Look, faded: bool, cut: bool, sent: &Sent) -> Kind {
 
 /// Draws models with wgpu. What's sent of each is kept while it's in use, so keep the models and not copies read again.
 pub struct Stage {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
     maker: Maker,
     pipelines: HashMap<Kind, wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
@@ -293,6 +296,8 @@ impl Stage {
         });
         let kept = Kept::new(device, queue);
         let mut stage = Stage {
+            device: device.clone(),
+            queue: queue.clone(),
             maker: Maker::new(device, format, samples.max(1), [&layout, &kept.layout, &map_layout]),
             pipelines: HashMap::new(),
             bones: Bones::new(device, &layout, &seen, 1),
@@ -308,17 +313,17 @@ impl Stage {
             rows: Vec::new(),
         };
         let solid = |both_sides| Kind::Solid { both_sides, rich: false, holed: false };
-        stage.make(device, &[solid(false), solid(true)]);
+        stage.make(&[solid(false), solid(true)]);
         stage
     }
 
     /// Makes everything any scene could need. The rest is otherwise made as it's first drawn, which takes a phone a few
     /// frames, so this is for while something is loading.
-    pub fn make_ready(&mut self, device: &wgpu::Device) {
-        self.make(device, &Kind::all().collect::<Vec<_>>());
+    pub fn make_ready(&mut self) {
+        self.make(&Kind::all().collect::<Vec<_>>());
     }
 
-    fn make(&mut self, device: &wgpu::Device, kinds: &[Kind]) {
+    fn make(&mut self, kinds: &[Kind]) {
         let mut missing: Vec<Kind> = Vec::new();
         for kind in kinds {
             if !self.pipelines.contains_key(kind) && !missing.contains(kind) {
@@ -326,7 +331,7 @@ impl Stage {
             }
         }
         if !missing.is_empty() {
-            let made = self.maker.make(device, &missing);
+            let made = self.maker.make(&self.device, &missing);
             self.pipelines.extend(missing.into_iter().zip(made));
         }
     }
@@ -336,51 +341,27 @@ impl Stage {
     }
 
     /// One model by itself, as large as fits.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: &wgpu::TextureView,
-        size: (u32, u32),
-        model: &Model,
-        pose: &Pose,
-        view: &View,
-    ) {
+    pub fn draw(&mut self, target: &wgpu::TextureView, size: (u32, u32), model: &Model, pose: &Pose, view: &View) {
         let models = [Placed::new(model, pose)];
-        self.draw_scene(
-            device,
-            queue,
-            target,
-            size,
-            &alone(model, view, &models, size.0 as f32 / size.1.max(1) as f32),
-        );
+        self.draw_scene(target, size, &alone(model, view, &models, size.0 as f32 / size.1.max(1) as f32));
     }
 
     /// Every model of a scene, over its background.
-    pub fn draw_scene(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: &wgpu::TextureView,
-        (width, height): (u32, u32),
-        scene: &Scene,
-    ) {
-        self.draw_among(device, queue, target, (width, height), scene, |_, _| {});
+    pub fn draw_scene(&mut self, target: &wgpu::TextureView, (width, height): (u32, u32), scene: &Scene) {
+        self.draw_among(target, (width, height), scene, |_, _| {});
     }
 
     /// As `draw_scene`, with things of your own under the models and over them. `own` is called once for each, to draw into
     /// a pass that `paint` says more of.
     pub fn draw_among(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         target: &wgpu::TextureView,
         (width, height): (u32, u32),
         scene: &Scene,
         mut own: impl FnMut(&mut wgpu::RenderPass, Among),
     ) {
-        self.prepare(device, queue, (width, height), scene);
+        self.prepare((width, height), scene);
+        let device = &self.device;
         let format = self.maker.format;
         if self.layers.as_ref().is_none_or(|layers| layers.size != (width, height)) {
             self.layers = Some(Layers {
@@ -415,11 +396,12 @@ impl Stage {
         self.paint(&mut pass);
         own(&mut pass, Among::Over);
         drop(pass);
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
     }
 
     /// Sends what a scene needs, for `paint` to draw among things of your own.
-    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, (width, height): (u32, u32), scene: &Scene) {
+    pub fn prepare(&mut self, (width, height): (u32, u32), scene: &Scene) {
+        let limits = self.device.limits();
         self.kept.next_scene();
         let camera = &scene.camera;
         let aspect = width as f32 / height.max(1) as f32;
@@ -430,7 +412,7 @@ impl Stage {
             _ => None,
         };
         let pixels = match scene.shadows {
-            Shadows::Everywhere(reach) => reach.pixels.clamp(64, device.limits().max_texture_dimension_2d / 2),
+            Shadows::Everywhere(reach) => reach.pixels.clamp(64, limits.max_texture_dimension_2d / 2),
             _ => 1,
         };
         let mut beams = match scene.shadows {
@@ -443,7 +425,7 @@ impl Stage {
 
         let sides = sides(&project);
         let shown = |(middle, reach): (Vec3, f32)| sides.iter().all(|side| side.dot(middle.extend(1.0)) >= -reach);
-        let most = (device.limits().max_texture_dimension_2d * BONES_WIDE / TEXELS) as usize;
+        let most = (limits.max_texture_dimension_2d * BONES_WIDE / TEXELS) as usize;
         let mut rows = take(&mut self.rows);
         rows.clear();
         let mut items: Vec<Item> = Vec::with_capacity(scene.models.len());
@@ -466,7 +448,7 @@ impl Stage {
             if !(here || falls[0] || falls[1]) || !room || model.pieces.is_empty() {
                 continue;
             }
-            self.kept.send(device, queue, model);
+            self.kept.send(&self.device, &self.queue, model);
             let across = camera.pixels(ball.1, ball.0, height as f32);
             let far = across < FAR_PIXELS;
             // How many cells across it are as small as can be told apart.
@@ -499,10 +481,9 @@ impl Stage {
                 [0, 4, 8].map(|four| Vec4::new(share(four), share(four + 1), share(four + 2), share(four + 3)))
             }));
         }
-        self.send_bones(device, queue, &mut rows);
+        self.send_bones(&mut rows);
         self.rows = rows;
         self.send_seen(
-            queue,
             scene,
             project,
             sun,
@@ -516,24 +497,23 @@ impl Stage {
         if !ready.hidden.is_empty() {
             kinds.push(Kind::Furthest);
         }
-        self.make(device, &kinds);
+        self.make(&kinds);
         self.ready = ready;
         if self.instances.size() < size_of_val(&instances[..]) as u64 {
-            self.instances = instance_buffer(device, instances.len().next_power_of_two());
+            self.instances = instance_buffer(&self.device, instances.len().next_power_of_two());
         }
-        queue.write_buffer(&self.instances, 0, cast_slice(&instances));
+        self.queue.write_buffer(&self.instances, 0, cast_slice(&instances));
         if beams.is_some() {
             if self.sun_map.pixels != pixels {
-                self.sun_map = SunMap::new(device, &self.map_layout, &self.map_sampler, pixels);
+                self.sun_map = SunMap::new(&self.device, &self.map_layout, &self.map_sampler, pixels);
             }
-            self.draw_sun_map(device, queue);
+            self.draw_sun_map();
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn send_seen(
         &self,
-        queue: &wgpu::Queue,
         scene: &Scene,
         project: Mat4,
         sun: Vec3,
@@ -569,10 +549,10 @@ impl Stage {
         for (slot, lamp) in seen.lamps.iter_mut().zip(lamps) {
             *slot = [lamp.place.extend(lamp.reach), light(lamp.color, lamp.strength).extend(0.0)];
         }
-        queue.write_buffer(&self.seen[0], 0, bytes_of(&seen));
+        self.queue.write_buffer(&self.seen[0], 0, bytes_of(&seen));
         for (buffer, (matrix, _)) in self.seen[1..].iter().zip(beams.into_iter().flatten()) {
             seen.project = matrix;
-            queue.write_buffer(buffer, 0, bytes_of(&seen));
+            self.queue.write_buffer(buffer, 0, bytes_of(&seen));
         }
     }
 
@@ -667,8 +647,8 @@ impl Stage {
         (ready, instances)
     }
 
-    fn draw_sun_map(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    fn draw_sun_map(&self) {
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("guipui model shadows"),
             color_attachments: &[],
@@ -686,7 +666,7 @@ impl Stage {
             self.draw_each(&mut pass, draws);
         }
         drop(pass);
-        queue.submit([encoder.finish()]);
+        self.queue.submit([encoder.finish()]);
     }
 
     /// Draws what was prepared, into a pass with a target of the format this was made for, a depth of `DEPTH`, and as
@@ -734,17 +714,17 @@ impl Stage {
         }
     }
 
-    fn send_bones(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, rows: &mut Vec<[Vec4; 3]>) {
+    fn send_bones(&mut self, rows: &mut Vec<[Vec4; 3]>) {
         let tall = (rows.len() as u32 * TEXELS).div_ceil(BONES_WIDE);
         if tall == 0 {
             return;
         }
         if self.bones.texture.height() < tall {
-            let most = device.limits().max_texture_dimension_2d;
-            self.bones = Bones::new(device, &self.layout, &self.seen, tall.next_power_of_two().min(most));
+            let most = self.device.limits().max_texture_dimension_2d;
+            self.bones = Bones::new(&self.device, &self.layout, &self.seen, tall.next_power_of_two().min(most));
         }
         rows.resize((tall * BONES_WIDE / TEXELS) as usize, [Vec4::ZERO; 3]);
-        queue.write_texture(
+        self.queue.write_texture(
             self.bones.texture.as_image_copy(),
             cast_slice(rows),
             wgpu::TexelCopyBufferLayout {

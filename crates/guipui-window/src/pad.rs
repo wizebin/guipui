@@ -7,6 +7,8 @@ use guipui::geometry::Point;
 #[cfg_attr(all(feature = "controllers", any(target_os = "ios", target_os = "android")), path = "pad/phone.rs")]
 #[cfg_attr(not(feature = "controllers"), path = "pad/none.rs")]
 pub(crate) mod reader;
+#[cfg(any(test, all(feature = "controllers", any(target_os = "ios", target_os = "android"))))]
+pub(crate) mod told;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(not(feature = "controllers"), allow(dead_code))]

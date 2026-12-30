@@ -221,15 +221,15 @@ impl Viewport for Pen {
         let view = View { turn: keeping.turn, tilt: keeping.tilt, zoom: 1.2, background: keeping.background };
         let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, frame.queue, VIEWPORT_FORMAT));
         let size = (frame.width, frame.height);
-        stage.draw(frame.device, frame.queue, frame.target, size, &model, &keeping.player.pose(&model), &view);
+        stage.draw(frame.target, size, &model, &keeping.player.pose(&model), &view);
         moving
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use guipui::event::{Modifiers, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase};
-    use guipui::geometry::{Point, Size};
+    use guipui::event::{PointerEvent, PointerPhase};
+    use guipui::geometry::Point;
     use guipui::paint::Color;
     use guipui_model::model::Model;
 
@@ -255,20 +255,7 @@ mod tests {
         let creature = Creature::default();
         creature.show(0, "idle", false, Color::BLACK);
         let tell = |phase, across: f32| {
-            let position = Point::new(across, 0.0);
-            creature.follow(&PointerEvent {
-                phase,
-                cancelled: false,
-                pointer: PointerId::MOUSE,
-                kind: PointerKind::Mouse,
-                button: PointerButton::Main,
-                clicks: 1,
-                pressure: 1.0,
-                position,
-                local: position,
-                size: Size::new(300.0, 300.0),
-                modifiers: Modifiers::default(),
-            });
+            creature.follow(&PointerEvent::new(phase, Point::new(across, 0.0)));
         };
         tell(PointerPhase::Down, 0.0);
         for frame in 1..=10 {

@@ -13,6 +13,7 @@ use crate::pose::Pose;
 const FLATTEST: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Lens {
     /// What's further is smaller. How much it sees from top to bottom, in radians.
     Deep(f32),

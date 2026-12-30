@@ -13,7 +13,8 @@ use objc2_game_controller::{
     GCControllerDirectionPad, GCControllerElement, GCDevice, GCExtendedGamepad,
 };
 
-use crate::pad::reader::{Told, tell};
+use crate::pad::reader::tell;
+use crate::pad::told::Told;
 use crate::pad::{Pad, PadButton};
 
 /// The main one waits for a frame that takes long, and by then what was pressed may have been let go of.
@@ -73,13 +74,29 @@ fn came(controller: &GCController) {
         let Some(pad) = controller.extendedGamepad() else { return };
         let name = controller.vendorName().map_or_else(String::new, |name| name.to_string());
         let id = id_of(controller);
-        tell(Told::Here(pad_of(id, &name, &pad)));
+        // In turn with what's told as it's used, so that nothing comes after it has gone.
+        let now = pad_of(id, &name, &pad);
+        TELLING.exec_async(move || {
+            tell(Told::Here(now));
+        });
         let changed = RcBlock::new(move |pad: NonNull<GCExtendedGamepad>, _: NonNull<GCControllerElement>| {
             tell(Told::Here(pad_of(id, &name, pad.as_ref())));
         });
         controller.setHandlerQueue(&TELLING);
         pad.setValueChangedHandler(RcBlock::as_ptr(&changed));
     }
+}
+
+fn went(controller: &GCController) {
+    // SAFETY: as above.
+    if let Some(pad) = unsafe { controller.extendedGamepad() } {
+        // SAFETY: having nothing to call is allowed.
+        unsafe { pad.setValueChangedHandler(std::ptr::null_mut()) };
+    }
+    let id = id_of(controller);
+    TELLING.exec_async(move || {
+        tell(Told::Gone(id));
+    });
 }
 
 fn controller_of(notification: NonNull<NSNotification>) -> Option<Retained<GCController>> {
@@ -92,7 +109,7 @@ pub fn follow() {
         controller_of(notification).as_deref().map(came);
     });
     let left = RcBlock::new(|notification| {
-        controller_of(notification).map(|controller| tell(Told::Gone(id_of(&controller))));
+        controller_of(notification).as_deref().map(went);
     });
     let center = NSNotificationCenter::defaultCenter();
     // SAFETY: the names are the system's own, and what it's given is a controller. It goes on for as long as there's an

@@ -224,7 +224,7 @@ impl Drawn {
             let target = frame.picture(portrait(kind), PORTRAIT, PORTRAIT);
             let view = View { turn: PI - 0.5, background: Color::TRANSPARENT, ..View::default() };
             let size = (PORTRAIT, PORTRAIT);
-            self.stage.draw(frame.device, frame.queue, &target, size, model, model.rest(), &view);
+            self.stage.draw(&target, size, model, model.rest(), &view);
         }
     }
 }
@@ -331,7 +331,7 @@ impl Viewport for Pen {
             background,
             ..usual
         };
-        stage.draw_scene(frame.device, frame.queue, frame.target, (frame.width, frame.height), &scene);
+        stage.draw_scene(frame.target, (frame.width, frame.height), &scene);
         playing
     }
 }

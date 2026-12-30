@@ -75,6 +75,12 @@ pub struct Corner {
     pub spot: Vec2,
 }
 
+impl Default for Corner {
+    fn default() -> Corner {
+        Corner { place: Vec3::ZERO, normal: Vec3::Y, shade: Vec4::ONE, spot: Vec2::ZERO }
+    }
+}
+
 /// Shapes to make a model of, with `Model::from`. It can be made on any thread.
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
@@ -309,7 +315,7 @@ impl Mesh {
         self
     }
 
-    /// With the shapes of another.
+    /// With the shapes of another. There's one picture to a mesh: this one's if it has one, and otherwise the other's.
     pub fn with(mut self, other: Mesh) -> Mesh {
         let first = self.vertices.len() as u32;
         self.vertices.extend(other.vertices);

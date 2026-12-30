@@ -147,7 +147,7 @@ impl<Own: App> Bench<Own> {
     }
 
     /// Has the main window's viewports draw one frame, this many seconds after the last, and the application hear what
-    /// they send. As in a window, one that isn't shown isn't drawn. Returns whether any goes on moving, or none where
+    /// they send. A window never has more than a tenth of a second in one frame. As there, one that isn't shown isn't drawn. Returns whether any goes on moving, or none where
     /// there's no GPU, as on many servers that run tests.
     pub fn draw(&mut self, seconds: f32) -> Option<bool> {
         if self.renderer.is_none() {

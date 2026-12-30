@@ -8,9 +8,7 @@ use guipui::file::File;
 #[cfg(not(target_arch = "wasm32"))]
 use guipui_host::clipboard::SystemClipboard;
 use guipui_window::app::{Handle, run_app};
-#[cfg(target_arch = "wasm32")]
-use guipui_window::web::INTER;
-use guipui_window::{RunError, Window};
+use guipui_window::{INTER, RunError, Window};
 
 use crate::app::{App, Leaving, Msg};
 
@@ -33,8 +31,6 @@ mod source;
 mod store;
 mod view;
 
-#[cfg(not(target_arch = "wasm32"))]
-const INTER: &[u8] = include_bytes!("../../../crates/guipui-window/fonts/Inter.ttf");
 const MONO: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf");
 
 /// The first is used for everything that doesn't ask for another.

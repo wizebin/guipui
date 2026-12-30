@@ -23,9 +23,6 @@ use std::fmt::Display;
 
 use guipui::paint::Color;
 
-/// What the interface is written in without fonts of its own.
-pub const INTER: &[u8] = include_bytes!("../fonts/Inter.ttf");
-
 /// Whether black shows on it better than white.
 pub(crate) fn is_light(color: Color) -> bool {
     let [red, green, blue] = [color.red, color.green, color.blue].map(|part| part.powf(2.2));

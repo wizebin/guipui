@@ -57,6 +57,10 @@ impl Keeper {
         Keeper { mixer, device, _presses: presses }
     }
 
+    pub fn open(&self) {
+        self.wake();
+    }
+
     pub fn wake(&self) {
         let resting = lock(&self.mixer).resting;
         let mut device = self.device.borrow_mut();

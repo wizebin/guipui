@@ -121,10 +121,13 @@ impl Sounds {
         Sounds { mixer: Arc::new(Mutex::new(Mixer::new(false))), keeper: None }
     }
 
-    /// Opens the device before there's anything to play. In a page that takes about a tenth of a second, and the page stands
-    /// still meanwhile, so do it as the application opens rather than in the middle of a game.
+    /// Opens the device before there's anything to play, so that the first sound is heard sooner. In a page that takes about
+    /// a tenth of a second, and the page stands still meanwhile, so do it as the application opens rather than in the
+    /// middle of a game.
     pub fn open(&self) {
-        self.wake();
+        if let Some(keeper) = &self.keeper {
+            keeper.open();
+        }
     }
 
     /// The next so many moments of an `unheard` one, left and right.

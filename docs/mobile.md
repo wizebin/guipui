@@ -39,15 +39,15 @@ They're yours to change, and nothing writes over them later, but for the three f
 `MainActivity.kt` are built with the rest.
 
 `Guipui.swift`, `Guipui.h` and `Guipui.kt` are the only ones that are guipui's. They go with its version, so after changing that in
-`Cargo.toml`, install the same `cargo-guipui` and have it renew them. Nothing else is touched, and whatever was changed in them is lost:
+`Cargo.toml`, install the same `cargo-guipui` and have it renew them. Whatever was changed in them is lost. Nothing else is touched, but it says what a new project's build has that yours doesn't:
 
 ```sh
 cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
 cargo guipui update
 ```
 
-That installs the newest. For another, give its tag too, as `--tag v0.8.0` and the version. An application whose files are from another
-version than its guipui says so in the log as it starts.
+Give the tag that your `Cargo.toml` has. An application whose files are from another version than its guipui says so in the log as it
+starts.
 
 A phone starts the application from one line in `lib.rs`:
 

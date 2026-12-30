@@ -15,6 +15,7 @@ use wasm_bindgen_futures::spawn_local;
 use crate::app::Handle;
 #[cfg(target_os = "android")]
 use crate::phone::android::activity;
+use crate::store::check;
 #[cfg(target_arch = "wasm32")]
 use crate::web::fetched;
 
@@ -22,6 +23,7 @@ const FOLDER: &str = "shipped";
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn read(path: &str) -> Result<Vec<u8>, String> {
+    check(path).map_err(|why| why.to_string())?;
     let program = std::env::current_exe().ok();
     let beside = program.as_deref().and_then(Path::parent).into_iter();
     let places = beside.flat_map(|folder| [folder.join(FOLDER), folder.join("../Resources").join(FOLDER)]);
@@ -33,6 +35,7 @@ pub(crate) fn read(path: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(target_os = "android")]
 pub(crate) fn read(path: &str) -> Result<Vec<u8>, String> {
+    check(path).map_err(|why| why.to_string())?;
     let activity = activity().ok_or("nothing has started")?;
     let name = CString::new(format!("{FOLDER}/{path}")).map_err(|why| why.to_string())?;
     let mut file = activity.asset_manager().open(&name).ok_or_else(|| format!("{path}: there's no such file"))?;
@@ -45,6 +48,8 @@ impl<M: Send + 'static> Handle<M> {
     /// Gets one of the files that are `shipped`, without holding up the window, and sends the message `then` makes of it.
     /// That's also the place to do more that's slow with it, as reading a model is: it's on a thread of its own, except in a
     /// browser, which has none.
+    ///
+    /// A path has `/` between its parts on every system, and can't lead out of the folder.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(&self, path: &str, then: impl FnOnce(Result<Vec<u8>, String>) -> M + Send + 'static) {
         let path = path.to_owned();
@@ -55,8 +60,11 @@ impl<M: Send + 'static> Handle<M> {
     pub fn load(&self, path: &str, then: impl FnOnce(Result<Vec<u8>, String>) -> M + Send + 'static) {
         let (handle, path) = (self.clone(), path.to_owned());
         spawn_local(async move {
-            let got = fetched(&format!("{FOLDER}/{path}")).await;
-            handle.send(then(got.map_err(|why| format!("{path}: {why}"))));
+            let got = match check(&path) {
+                Ok(()) => fetched(&format!("{FOLDER}/{path}")).await.map_err(|why| format!("{path}: {why}")),
+                Err(why) => Err(why.to_string()),
+            };
+            handle.send(then(got));
         });
     }
 }
@@ -73,5 +81,15 @@ mod tests {
         handle.load("stone.glb", |got| got.map(|_| ()));
         let why = heard.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
         assert!(why.contains("stone.glb") || why.contains("shipped"), "{why}");
+    }
+
+    #[test]
+    fn nothing_outside_the_folder_is_read() {
+        let (handle, heard) = Handle::apart();
+        for path in ["../Cargo.toml", "/etc/hosts", "stones/../../Cargo.toml", ""] {
+            handle.load(path, |got| got.map(|_| ()));
+            let why = heard.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
+            assert!(why.contains("can't be a name here"), "{path}: {why}");
+        }
     }
 }

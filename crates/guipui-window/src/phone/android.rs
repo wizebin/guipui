@@ -23,7 +23,8 @@ use winit::window::Window;
 use crate::link::Link;
 use crate::native::{NativeError, answered, told};
 #[cfg(feature = "controllers")]
-use crate::pad::reader::{Told, tell as tell_pad};
+use crate::pad::reader::tell as tell_pad;
+use crate::pad::told::Told;
 #[cfg(feature = "controllers")]
 use crate::pad::{Pad, PadButton};
 use crate::phone::is_light;

@@ -80,7 +80,7 @@ fn drawn(model: &Model, player: &Player, view: &View) -> Option<Pixmap> {
     });
     let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut stage = Stage::new(&device, &queue, FORMAT);
-    stage.draw(&device, &queue, &target, (SIDE, SIDE), model, &player.pose(model), view);
+    stage.draw(&target, (SIDE, SIDE), model, &player.pose(model), view);
     let mut renderer = Renderer::new(device, queue, FORMAT);
     renderer.set_texture(ImageId(1), target);
     let root: Element<()> = viewport(ImageId(1));

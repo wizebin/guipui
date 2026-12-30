@@ -96,8 +96,6 @@ use crate::multi_window::Windows;
 #[cfg(feature = "testing")]
 use crate::native::{Called, Hears};
 use crate::pad::{Pad, PadButton, usual};
-#[cfg(any(target_os = "ios", target_os = "android"))]
-use crate::phone::INTER;
 #[cfg(target_os = "android")]
 use crate::phone::android::activity;
 #[cfg(target_os = "ios")]
@@ -112,7 +110,11 @@ use crate::system::links::Links;
 #[cfg(feature = "tray")]
 use crate::tray::{OnTray, Tray};
 #[cfg(target_arch = "wasm32")]
-use crate::web::{INTER, prepare};
+use crate::web::prepare;
+
+/// Inter, with its latin, greek and cyrillic letters. A phone and a page write the interface in it when `Window::fonts` is
+/// empty. Give it along with others to keep it as the usual font.
+pub const INTER: &[u8] = include_bytes!("../fonts/Inter.ttf");
 
 /// Whether the system shows `Window::menus` itself, which it does on macOS and Windows and nowhere else. What these pages say
 /// it is comes from the system they were made on.
@@ -120,6 +122,7 @@ pub const NATIVE_MENUS: bool = cfg!(any(target_os = "macos", windows));
 
 /// What a phone writes its clock in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Clock {
     /// Whichever of the two shows on `Window::background`.
     #[default]
@@ -131,6 +134,7 @@ pub enum Clock {
 /// What a phone lets a finger feel. Each is the system's own, so it's as strong as it is everywhere else on that phone,
 /// and nothing at all if its owner has turned that off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Buzz {
     /// Going past something, as on a wheel of numbers.
     Tick,
@@ -147,6 +151,7 @@ pub enum Buzz {
 
 /// When a window that's changing draws another frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Frames {
     /// Each time the screen can show one.
     #[default]
@@ -708,22 +713,26 @@ pub type OnPreferences<M> = Box<dyn FnMut(&Preferences) -> Option<M>>;
 /// Returns true to keep the controllers from moving the focus and pressing things, until next called.
 pub type OnPads<M> = Box<dyn FnMut(&mut Ui<M>, &[Pad]) -> bool>;
 
-/// What a person did, before the interface has made anything of it.
+/// What a person did, before the interface has made anything of it. Match with `..`, as more may be told of each. A test
+/// makes its own with `RawInput::key` and the others.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum RawInput {
     Pointer {
         position: Point,
     },
+    #[non_exhaustive]
     Button {
         button: RawButton,
         down: bool,
         position: Point,
     },
+    #[non_exhaustive]
     Wheel {
         delta: Point,
         position: Point,
     },
+    #[non_exhaustive]
     Key {
         key: RawKey,
         down: bool,
@@ -734,6 +743,7 @@ pub enum RawInput {
         place: String,
     },
     /// A finger on a touch screen. Each has a number while it's down.
+    #[non_exhaustive]
     Touch {
         finger: u64,
         phase: RawTouch,
@@ -749,6 +759,30 @@ pub enum RawInput {
     Focus(bool),
 }
 
+impl RawInput {
+    pub fn button(button: RawButton, down: bool, position: Point) -> RawInput {
+        RawInput::Button { button, down, position }
+    }
+
+    pub fn wheel(delta: Point, position: Point) -> RawInput {
+        RawInput::Wheel { delta, position }
+    }
+
+    /// Pressed once or let go of. If it's a letter or a space it types that.
+    pub fn key(key: RawKey, place: &str, down: bool) -> RawInput {
+        let text = match key {
+            RawKey::Known(Key::Character(letter)) => Some(letter.to_string()),
+            RawKey::Known(Key::Space) => Some(" ".to_owned()),
+            _ => None,
+        };
+        RawInput::Key { key, down, repeat: false, text: text.filter(|_| down), place: place.to_owned() }
+    }
+
+    pub fn touch(finger: u64, phase: RawTouch, position: Point) -> RawInput {
+        RawInput::Touch { finger, phase, position }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RawButton {
@@ -760,6 +794,7 @@ pub enum RawButton {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RawTouch {
     Down,
     Move,

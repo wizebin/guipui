@@ -651,7 +651,7 @@ impl<M: Clone> Ui<M> {
             }
         }
         let mut messages = Vec::new();
-        self.release_cells(&press, &mut messages);
+        self.release_cells(&press, false, &mut messages);
         let Some(target) = press.target else {
             self.press_off(None);
             return Response::ignored();
@@ -747,7 +747,7 @@ impl<M: Clone> Ui<M> {
         }
         let press = self.presses.remove(press_index);
         let mut messages = Vec::new();
-        self.release_cells(&press, &mut messages);
+        self.release_cells(&press, true, &mut messages);
         if press.captured
             && let Some(index) = press.target.and_then(|target| self.layout.index.get(&target).copied())
             && let Some(action) =

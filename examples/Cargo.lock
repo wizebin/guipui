@@ -2126,6 +2126,7 @@ dependencies = [
  "gltf",
  "guipui",
  "half",
+ "log",
  "wgpu",
 ]
 

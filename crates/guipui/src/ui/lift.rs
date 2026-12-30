@@ -111,7 +111,7 @@ impl<M: Clone> Ui<M> {
         }
         if let Some(place) = self.presses.iter().position(|press| press.pointer == pointer) {
             let press = self.presses.remove(place);
-            self.release_cells(&press, &mut messages);
+            self.release_cells(&press, true, &mut messages);
         }
         self.hover = None;
         messages.extend(self.move_lifted(at).messages);

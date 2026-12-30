@@ -370,6 +370,7 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
                     });
                     (Some(follow), None)
                 }
+                PointerPhase::Up if event.cancelled => (Some(hold.set(None)), None),
                 PointerPhase::Up => {
                     let dropped = held.as_ref().filter(|held| held.moving);
                     let target = dropped.and_then(|_| target(&layout, &places, strip, at));

@@ -64,12 +64,19 @@ impl<M: Clone> Ui<M> {
         })
     }
 
-    fn tell_cells(&mut self, celled: Celled, press: &Press, phase: PointerPhase, messages: &mut Vec<M>) -> bool {
+    fn tell_cells(
+        &mut self,
+        celled: Celled,
+        press: &Press,
+        (phase, cancelled): (PointerPhase, bool),
+        messages: &mut Vec<M>,
+    ) -> bool {
         let node = self.layout.get(celled.holder).filter(|node| !node.disabled);
         let Some(told) = node.and_then(|node| node.handlers.as_ref()?.cells.clone()) else { return false };
         let (row, column) = celled.cell;
         let action = told(&CellEvent {
             phase,
+            cancelled,
             row,
             column,
             inside: celled.inside,
@@ -102,7 +109,7 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn press_cells(&mut self, target: usize, press: &Press, messages: &mut Vec<M>) -> Option<Celled> {
         let celled = self.celled_at(target, press.last)?;
-        self.tell_cells(celled, press, PointerPhase::Down, messages).then_some(celled)
+        self.tell_cells(celled, press, (PointerPhase::Down, false), messages).then_some(celled)
     }
 
     pub(super) fn drag_cells(&mut self, press_index: usize, position: Point, messages: &mut Vec<M>) {
@@ -115,26 +122,26 @@ impl<M: Clone> Ui<M> {
         if cell != celled.cell {
             let celled = to;
             let press = self.presses[press_index];
-            self.tell_cells(celled, &press, PointerPhase::Move, messages);
+            self.tell_cells(celled, &press, (PointerPhase::Move, false), messages);
         }
     }
 
-    pub(super) fn release_cells(&mut self, press: &Press, messages: &mut Vec<M>) {
+    pub(super) fn release_cells(&mut self, press: &Press, cancelled: bool, messages: &mut Vec<M>) {
         let Some(celled) = press.celled else { return };
         let (row, column) = celled.cell;
         if self.tree.has_cell(celled.holder, (row + self.tree.headings(celled.holder), column)) {
-            self.tell_cells(celled, press, PointerPhase::Up, messages);
+            self.tell_cells(celled, press, (PointerPhase::Up, cancelled), messages);
             return;
         }
         let Some(holder) = self.layout.index.get(&celled.holder).copied() else { return };
         if let Some(Near { cell, .. }) = self.cell_near(holder, press.last, Some(celled.pinned)) {
-            self.tell_cells(Celled { cell, inside: false, ..celled }, press, PointerPhase::Up, messages);
+            self.tell_cells(Celled { cell, inside: false, ..celled }, press, (PointerPhase::Up, cancelled), messages);
         }
     }
 
     pub(super) fn tap_cells(&mut self, target: usize, press: &Press, messages: &mut Vec<M>) {
         if let Some(celled) = self.press_cells(target, press, messages) {
-            self.tell_cells(celled, press, PointerPhase::Up, messages);
+            self.tell_cells(celled, press, (PointerPhase::Up, false), messages);
         }
     }
 }

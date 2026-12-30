@@ -16,6 +16,9 @@ use std::process::ExitCode;
 use crate::named::Named;
 use crate::template::Made;
 
+/// How much of one file `update` shows.
+const MOST_LINES: usize = 12;
+
 const HELP: &str = "\
 Makes guipui applications, and runs and builds them for phones and the web.
 
@@ -141,6 +144,7 @@ fn add(place: &Path, phone: Phone, named: &Named) -> Result<(), String> {
 fn update(here: &Path) -> Result<(), String> {
     let phones = [Phone::Ios, Phone::Android].into_iter().filter(|phone| here.join(phone.folder()).exists());
     let mut any = false;
+    let mut any_lacking = false;
     for phone in phones {
         any = true;
         let changed = template::renew(&here.join(phone.folder()), phone.files())?;
@@ -148,11 +152,27 @@ fn update(here: &Path) -> Result<(), String> {
             println!("Renewed {}/{file}", phone.folder());
         }
         if changed.is_empty() {
-            println!("{} is up to date", phone.folder());
+            println!("guipui's own files in {} are up to date", phone.folder());
+        }
+        let lacking = template::lacking(&here.join(phone.folder()), phone.files());
+        any_lacking |= !lacking.is_empty();
+        for (file, lines) in lacking {
+            println!("\n{}/{file} doesn't have these lines of a new project's:", phone.folder());
+            for line in lines.iter().take(MOST_LINES) {
+                println!("    {line}");
+            }
+            if lines.len() > MOST_LINES {
+                println!("    and {} more", lines.len() - MOST_LINES);
+            }
         }
     }
     if !any {
         return Err("there's no ios or android here. `cargo guipui add` makes them".to_owned());
+    }
+    if any_lacking {
+        println!(
+            "\nThey may be what you changed, or newer than your project. For those, `cargo guipui new` makes one to copy from.\n"
+        );
     }
     println!("These are for guipui {}. Use the same in Cargo.toml.", env!("CARGO_PKG_VERSION"));
     Ok(())

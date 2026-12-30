@@ -61,6 +61,18 @@ fn a_tab_dragged_to_a_side_becomes_a_panel_and_keeps_its_state() {
 }
 
 #[test]
+fn a_tab_whose_drag_is_taken_away_stays_where_it_was() {
+    let mut ui = ui();
+    let (from, to) = (ui.rect("dock-tab-one").center(), Point::new(600.0, 390.0));
+    let (before, pointer, kind) = (ui.rect("dock-panel-one"), PointerId(4), PointerKind::Touch);
+    ui.handle(Event::PointerDown { pointer, position: from, kind });
+    ui.handle(Event::PointerMove { pointer, position: to, kind });
+    ui.display_list();
+    ui.handle(Event::PointerCancel { pointer });
+    assert_eq!(ui.rect("dock-panel-one"), before);
+}
+
+#[test]
 fn a_press_shows_a_tab_and_a_drop_outside_or_back_changes_nothing() {
     let mut ui = ui();
     ui.click_key("dock-tab-two");

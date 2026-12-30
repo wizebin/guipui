@@ -39,7 +39,7 @@ fn drawn_with(samples: u32, scenes: &[Scene]) -> Option<Pixmap> {
     let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let mut stage = Stage::with_samples(&device, &queue, FORMAT, samples);
     for scene in scenes {
-        stage.draw_scene(&device, &queue, &target, (SIDE, SIDE), scene);
+        stage.draw_scene(&target, (SIDE, SIDE), scene);
     }
     let mut renderer = Renderer::new(device, queue, FORMAT);
     renderer.set_texture(ImageId(1), target);

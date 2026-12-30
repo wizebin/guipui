@@ -22,3 +22,9 @@ mkdir -p "$BUILT_PRODUCTS_DIR"
 # What the Rust uses of the system, which `App.xcconfig` has linked too.
 cp "$needs" "$BUILT_PRODUCTS_DIR/guipui_app.links"
 cp "target/phone/$target/$folder/libnative_views.a" "$BUILT_PRODUCTS_DIR/libguipui_app.a"
+# Files that go along with it, which `guipui_window::shipped` finds.
+if [ -d shipped ]; then
+    into="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+    mkdir -p "$into"
+    rsync -aL --delete shipped "$into"
+fi

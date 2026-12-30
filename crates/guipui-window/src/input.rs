@@ -3,8 +3,7 @@ use guipui::geometry::Point;
 use guipui::platform::Cursor;
 use guipui_host::LINE_PIXELS;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
-use winit::keyboard::PhysicalKey;
-use winit::keyboard::{Key as WindowKey, NamedKey};
+use winit::keyboard::{Key as WindowKey, KeyCode, NamedKey, PhysicalKey};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::CursorIcon;
@@ -114,6 +113,16 @@ pub fn placed(key: PhysicalKey) -> Option<char> {
     letter.chars().next().map(|letter| letter.to_ascii_lowercase())
 }
 
+/// winit's names for keys are those of browsers, but for these.
+fn place_of(key: PhysicalKey) -> String {
+    match key {
+        PhysicalKey::Code(KeyCode::SuperLeft) => "MetaLeft".to_owned(),
+        PhysicalKey::Code(KeyCode::SuperRight) => "MetaRight".to_owned(),
+        PhysicalKey::Code(code) => format!("{code:?}"),
+        PhysicalKey::Unidentified(_) => String::new(),
+    }
+}
+
 fn raw_key(event: &KeyEvent) -> RawKey {
     let key = unmodified(event);
     match &key {
@@ -178,10 +187,7 @@ pub fn raw_input(event: &WindowEvent, position: Point, scale: f32) -> Option<Raw
                 down: event.state == ElementState::Pressed,
                 repeat: event.repeat,
                 text: text.map(ToString::to_string),
-                place: match event.physical_key {
-                    PhysicalKey::Code(code) => format!("{code:?}"),
-                    PhysicalKey::Unidentified(_) => String::new(),
-                },
+                place: place_of(event.physical_key),
             }
         }
         WindowEvent::Touch(touch) => RawInput::Touch {
@@ -197,4 +203,34 @@ pub fn raw_input(event: &WindowEvent, position: Point, scale: f32) -> Option<Raw
         WindowEvent::Focused(focused) => RawInput::Focus(*focused),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    use super::place_of;
+
+    #[test]
+    fn a_place_has_the_name_browsers_have_for_it() {
+        let named = [
+            (KeyCode::KeyW, "KeyW"),
+            (KeyCode::Digit1, "Digit1"),
+            (KeyCode::Numpad1, "Numpad1"),
+            (KeyCode::ArrowUp, "ArrowUp"),
+            (KeyCode::ShiftLeft, "ShiftLeft"),
+            (KeyCode::ControlRight, "ControlRight"),
+            (KeyCode::AltLeft, "AltLeft"),
+            (KeyCode::SuperLeft, "MetaLeft"),
+            (KeyCode::SuperRight, "MetaRight"),
+            (KeyCode::Backquote, "Backquote"),
+            (KeyCode::BracketLeft, "BracketLeft"),
+            (KeyCode::IntlBackslash, "IntlBackslash"),
+            (KeyCode::Space, "Space"),
+            (KeyCode::F12, "F12"),
+        ];
+        for (code, name) in named {
+            assert_eq!(place_of(PhysicalKey::Code(code)), name);
+        }
+    }
 }

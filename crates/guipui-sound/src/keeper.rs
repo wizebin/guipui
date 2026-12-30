@@ -13,7 +13,12 @@ const LINGERS: Duration = Duration::from_secs(3);
 /// How long until it's tried again after there was nothing to play on.
 const GIVES_UP: Duration = Duration::from_secs(5);
 
-pub struct Keeper(Sender<()>);
+enum Asked {
+    Look,
+    Open,
+}
+
+pub struct Keeper(Sender<Asked>);
 
 impl Keeper {
     pub fn new(mixer: Shared) -> Keeper {
@@ -26,13 +31,19 @@ impl Keeper {
     }
 
     pub fn wake(&self) {
-        self.0.send(()).ok();
+        self.0.send(Asked::Look).ok();
+    }
+
+    /// Has the device open before there's anything to play on it.
+    pub fn open(&self) {
+        self.0.send(Asked::Open).ok();
     }
 }
 
-fn keep(mixer: &Shared, woken: &Receiver<()>) {
+fn keep(mixer: &Shared, woken: &Receiver<Asked>) {
     let mut device: Option<Device> = None;
-    let mut heard = Instant::now();
+    let mut heard: Option<Instant> = None;
+    let mut ahead = false;
     let mut failed: Option<Instant> = None;
     loop {
         let (resting, silent) = {
@@ -40,11 +51,15 @@ fn keep(mixer: &Shared, woken: &Receiver<()>) {
             (mixer.resting, mixer.is_silent())
         };
         if !silent {
-            heard = Instant::now();
+            heard = Some(Instant::now());
         }
         device = device.filter(|device| !device.is_broken());
-        let wanted = !resting && (!silent || heard.elapsed() < LINGERS);
-        if !resting && !silent && device.is_none() && failed.is_none_or(|failed| failed.elapsed() > GIVES_UP) {
+        let wanted = !resting && (!silent || heard.is_some_and(|heard| heard.elapsed() < LINGERS));
+        if !resting
+            && (!silent || std::mem::take(&mut ahead))
+            && device.is_none()
+            && failed.is_none_or(|failed| failed.elapsed() > GIVES_UP)
+        {
             match Device::open(mixer) {
                 Ok(opened) => (device, failed) = (Some(opened), None),
                 Err(why) => {
@@ -59,8 +74,10 @@ fn keep(mixer: &Shared, woken: &Receiver<()>) {
         }
         let busy = device.as_ref().is_some_and(Device::is_playing) || (!resting && !silent);
         let told = if busy { woken.recv_timeout(LOOKS) } else { woken.recv().map_err(RecvTimeoutError::from) };
-        if told == Err(RecvTimeoutError::Disconnected) {
-            return;
+        match told {
+            Ok(Asked::Open) => ahead = true,
+            Err(RecvTimeoutError::Disconnected) => return,
+            Ok(Asked::Look) | Err(RecvTimeoutError::Timeout) => {}
         }
     }
 }

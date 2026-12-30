@@ -198,14 +198,35 @@ pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
     if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
 }
 
-/// A browser that pretends to have another screen, as in a test, still counts the pixels of the real one.
 #[cfg(target_arch = "wasm32")]
 pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
     let told = window.inner_size();
-    let Some(canvas) = window.canvas() else { return told };
-    let scale = window.scale_factor();
-    let [width, height] = [canvas.client_width(), canvas.client_height()].map(|side| f64::from(side) * scale);
-    let near = |told: u32, counted: f64| (f64::from(told) - counted).abs() <= 2.0_f64.max(scale);
+    match window.canvas().as_ref().and_then(room_of) {
+        Some(room) => page_pixels(told, room, window.scale_factor()),
+        None => told,
+    }
+}
+
+/// What a page gives a canvas to draw on, which leaves out its padding.
+#[cfg(target_arch = "wasm32")]
+fn room_of(canvas: &web_sys::HtmlCanvasElement) -> Option<[f64; 2]> {
+    let style = web_sys::window()?.get_computed_style(canvas).ok()??;
+    let padding = |side: &str| {
+        let given = style.get_property_value(&format!("padding-{side}")).unwrap_or_default();
+        given.trim_end_matches("px").parse::<f64>().unwrap_or(0.0)
+    };
+    Some([
+        f64::from(canvas.client_width()) - padding("left") - padding("right"),
+        f64::from(canvas.client_height()) - padding("top") - padding("bottom"),
+    ])
+}
+
+/// A browser that pretends to have another screen, as in a test, still counts the pixels of the real one. What it told is
+/// right to the pixel otherwise, so a rounding's worth of difference is let be.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn page_pixels(told: PhysicalSize<u32>, room: [f64; 2], scale: f64) -> PhysicalSize<u32> {
+    let [width, height] = room.map(|side| side.max(0.0) * scale);
+    let near = |told: u32, counted: f64| (f64::from(told) - counted).abs() <= scale.max(2.0);
     if near(told.width, width) && near(told.height, height) {
         return told;
     }
@@ -264,4 +285,19 @@ pub fn present(surface: &mut softbuffer::Surface<Shared, Shared>, picture: &Pixm
         *word = u32::from(*red) << 16 | u32::from(*green) << 8 | u32::from(*blue);
     }
     buffer.present().ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use winit::dpi::PhysicalSize;
+
+    use super::page_pixels;
+
+    #[test]
+    fn a_page_goes_by_the_screen_it_is_told_of() {
+        let told = PhysicalSize::new(1126, 1689);
+        assert_eq!(page_pixels(told, [751.0, 1126.0], 1.5), told, "its rounding is kept");
+        assert_eq!(page_pixels(PhysicalSize::new(390, 780), [390.0, 780.0], 2.0), PhysicalSize::new(780, 1560));
+        assert_eq!(page_pixels(PhysicalSize::new(780, 1560), [390.0, 780.0], 1.0), PhysicalSize::new(390, 780));
+    }
 }

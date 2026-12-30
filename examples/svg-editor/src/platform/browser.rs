@@ -2,10 +2,10 @@ use guipui::file::File;
 use guipui::keymap::Keymap;
 use guipui::platform::{MemoryClipboard, Platform};
 use guipui::ui::Ui;
+use guipui_window::INTER;
 use guipui_window::Waker;
 use guipui_window::app::Handle;
 use guipui_window::dialog::Dialog;
-use guipui_window::web::INTER;
 use resvg::usvg::fontdb::Database;
 
 use crate::app::Msg;

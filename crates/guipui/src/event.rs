@@ -171,6 +171,26 @@ pub struct PointerEvent {
     pub modifiers: Modifiers,
 }
 
+impl PointerEvent {
+    /// The main button of a mouse, pressed once, on an element at the window's corner with no size. It's for a test to say
+    /// what's different about its own: `PointerEvent { pressure: 0.4, ..PointerEvent::new(phase, position) }`.
+    pub fn new(phase: PointerPhase, position: Point) -> PointerEvent {
+        PointerEvent {
+            phase,
+            cancelled: false,
+            pointer: PointerId::MOUSE,
+            kind: PointerKind::Mouse,
+            button: PointerButton::Main,
+            clicks: 1,
+            pressure: 1.0,
+            position,
+            local: position,
+            size: Size::default(),
+            modifiers: Modifiers::NONE,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwipeWay {
     Left,
@@ -186,6 +206,8 @@ pub enum SwipeWay {
 pub struct CellEvent {
     /// `Move` only comes as it gets to another cell.
     pub phase: PointerPhase,
+    /// As in a `PointerEvent`.
+    pub cancelled: bool,
     pub row: usize,
     /// Always 0 in a list.
     pub column: usize,

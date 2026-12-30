@@ -12,6 +12,7 @@ use guipui::platform::MemoryClipboard;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 use guipui_widgets::theme::Theme;
+use guipui_window::INTER;
 use guipui_window::app::Handle;
 
 use crate::app::{App, Draft, Leaving, Msg, Over};
@@ -23,7 +24,6 @@ use crate::rows::{EDGE, LETTER, ROW, letters_to};
 use crate::scratch::Scratch;
 use crate::view;
 
-const INTER: &[u8] = include_bytes!("../../../../crates/guipui-window/fonts/Inter.ttf");
 const MONO: &[u8] = include_bytes!("../../fonts/JetBrainsMonoNL-Regular.ttf");
 const WAIT: Duration = Duration::from_secs(60);
 
