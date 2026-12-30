@@ -750,13 +750,18 @@ stage.draw_scene(frame.device, frame.queue, frame.target, size, &Scene::new(came
 
 - Keep the models. One that's read again, or made of a `Mesh` again, is sent to the GPU again.
 - All of the same model are drawn together, so hundreds cost little more than one.
-- A `Mesh` makes a model in code, of blocks, balls, pillars, cones and faces. A `Surface` in place of a colour can glow or be metal.
-- `Lens::Flat` sees everything the same size however far it is, as many games of building and tactics do.
+- A `Mesh` makes a model in code, of blocks, balls, pillars, cones, faces and anything `spun` from an outline. `smoothed` rounds off how
+  its edges look. A `Surface` in place of a colour can glow or be metal.
+- `Lens::Flat` sees everything the same size however far it is, as many games of building and tactics do. `Lens::Board` does too, and
+  keeps the squares of a board square when it's seen from a slant.
 - `camera.on_ground(..)` is where on the ground a point of the picture is, for placing things with the pointer.
   `camera.on_screen(..)` is where in the picture a place is, for a label over someone's head.
 - Shadows fall on level ground at the scene's `ground`, and not on other models. Draw the ground itself a hair lower.
-- A tint that's see-through fades a model.
-- To draw things of your own among them, call `prepare`, and then `paint` in a pass of your own.
+- A tint that's see-through fades a model. `.washed(..)` turns it towards a colour, as white for a moment when it's hit, and
+  `.glowing(..)` makes it give off more or less light.
+- `draw_among` is `draw_scene` with things of your own under the models and over them, as rings on the ground or sparks.
+  `camera.matrix(..)` puts them in the same places. For a pass of your own, call `prepare` and then `paint` in it.
+- Over a see-through `background`, what's behind the viewport shows.
 
 The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`.
 

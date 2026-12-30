@@ -152,3 +152,44 @@ fn shapes_face_outward_even_when_mirrored() {
     let (low, high) = model.bounds();
     assert_eq!((low.x, high.y, high.z), (-3.5, 1.0, 3.5));
 }
+
+#[test]
+fn one_is_washed_in_a_colour_or_glows_without_the_others_of_its_model() {
+    let dark = cube(Surface { glow: 0.5, ..Color::srgb(0.1, 0.1, 0.5).into() });
+    let place = |x: f32| Placed::new(&dark, dark.rest()).at(Vec3::X * x);
+    let models = [place(-3.0), place(0.0).washed(RED), place(3.0).glowing(6.0)];
+    let Some(picture) = drawn(&[Scene::new(above(), &models)]) else { return };
+    let [plain, washed, glowing] = [-3.0, 0.0, 3.0].map(|x| at(&picture, Vec3::new(x, 1.0, 0.0)));
+    assert!(!is_red(plain) && is_red(washed), "{plain:?} {washed:?}");
+    assert!(glowing[2] > plain[2] + 40, "{plain:?} {glowing:?}");
+}
+
+#[test]
+fn a_board_seen_from_a_slant_keeps_its_squares_square() {
+    let size = Vec2::new(300.0, 200.0);
+    let camera = Camera::new(Vec3::new(0.0, 10.0, 6.0), Vec3::ZERO).lens(Lens::Board(10.0));
+    let on = |place: Vec3| camera.on_screen(place, size).unwrap();
+    assert!(on(Vec3::ZERO).distance(Vec2::new(150.0, 100.0)) < 0.01);
+    assert!(on(Vec3::X).distance(Vec2::new(170.0, 100.0)) < 0.01);
+    assert!(on(Vec3::Z).distance(Vec2::new(150.0, 120.0)) < 0.01);
+    assert!(on(Vec3::Y).distance(Vec2::new(150.0, 88.0)) < 0.01, "what stands up still does");
+    assert!(camera.on_ground(Vec2::new(170.0, 120.0), size, 0.0).unwrap().distance(Vec3::new(1.0, 0.0, 1.0)) < 0.01);
+}
+
+#[test]
+fn a_pot_is_closed_and_smoothing_it_keeps_its_sharp_edges() {
+    let pot = Mesh::default().spun(Vec3::ZERO, &[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.5)], 16, RED);
+    let model = Model::from(pot.clone());
+    assert_eq!(model.bounds().1.y, 2.5);
+    let models = [Placed::new(&model, model.rest())];
+    let Some(sharp) = drawn(&[Scene::new(above(), &models)]) else { return };
+    let model = Model::from(pot.smoothed(0.5));
+    let models = [Placed::new(&model, model.rest())];
+    let smooth = drawn(&[Scene::new(above(), &models)]).unwrap();
+    let steps = |picture: &Pixmap| {
+        let round = |turn: f32| at(picture, Vec3::new(turn.sin() * 0.6, 0.0, turn.cos() * 0.6))[0];
+        (0..90).map(|step| round(step as f32 * 0.02).abs_diff(round(step as f32 * 0.02 + 0.02))).max().unwrap()
+    };
+    assert!(is_red(at(&smooth, Vec3::ZERO)));
+    assert!(steps(&smooth) < steps(&sharp), "{} {}", steps(&smooth), steps(&sharp));
+}

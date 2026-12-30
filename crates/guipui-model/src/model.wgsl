@@ -20,6 +20,8 @@ struct Corner {
     @location(6) finish: vec2<f32>,
     @location(7) first_bone: u32,
     @location(8) tint: vec4<f32>,
+    @location(9) wash: vec4<f32>,
+    @location(10) glowing: f32,
 }
 
 struct Shown {
@@ -57,7 +59,9 @@ fn model_corner(corner: Corner) -> Shown {
     let mirrored = select(1.0, -1.0, dot(across, pose[0].xyz) < 0.0);
     let normal = across * corner.normal.x + cross(pose[2].xyz, pose[0].xyz) * corner.normal.y
         + cross(pose[0].xyz, pose[1].xyz) * corner.normal.z;
-    return Shown(scene.project * place, place.xyz, normal * mirrored, corner.color * corner.tint, corner.glow * corner.tint.rgb, corner.finish);
+    let color = vec4(mix(corner.color.rgb * corner.tint.rgb, corner.wash.rgb, corner.wash.a), corner.color.a * corner.tint.a);
+    let glow = corner.glow * corner.tint.rgb * corner.glowing;
+    return Shown(scene.project * place, place.xyz, normal * mirrored, color, glow, corner.finish);
 }
 
 @fragment

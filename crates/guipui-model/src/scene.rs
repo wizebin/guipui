@@ -5,12 +5,18 @@ use guipui::paint::Color;
 
 use crate::model::{Joint, Model};
 
+/// Level ground can't be made square from beside it.
+const FLATTEST: f32 = 0.05;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lens {
     /// What's further is smaller. How much it sees from top to bottom, in radians.
     Deep(f32),
     /// Everything is the same size however far it is. How much of the scene it sees from top to bottom.
     Flat(f32),
+    /// As `Flat`, but level ground isn't squashed by looking at it from the side, so a square on it stays one, as on a
+    /// board. How much of the ground it sees from top to bottom.
+    Board(f32),
 }
 
 /// Where a scene is seen from.
@@ -36,13 +42,19 @@ impl Camera {
         Camera { lens, ..self }
     }
 
-    pub(crate) fn matrix(&self, aspect: f32) -> Mat4 {
+    /// From the scene to a picture this many times as wide as it's tall, for drawing things of your own into it.
+    pub fn matrix(&self, aspect: f32) -> Mat4 {
         let seen = Mat4::look_at_rh(self.eye, self.toward, self.up);
+        let flat = |tall: f32, squashed: f32| {
+            let (across, up) = (tall * aspect * 0.5, tall * squashed * 0.5);
+            Mat4::orthographic_rh(-across, across, -up, up, self.near, self.far)
+        };
         let shaped = match self.lens {
             Lens::Deep(field) => Mat4::perspective_rh(field, aspect, self.near, self.far),
-            Lens::Flat(tall) => {
-                let (across, up) = (tall * aspect * 0.5, tall * 0.5);
-                Mat4::orthographic_rh(-across, across, -up, up, self.near, self.far)
+            Lens::Flat(tall) => flat(tall, 1.0),
+            Lens::Board(tall) => {
+                let down = (self.toward - self.eye).normalize_or(Vec3::NEG_Y).y.abs();
+                flat(tall, down.max(FLATTEST))
             }
         };
         shaped * seen
@@ -81,6 +93,10 @@ pub struct Placed<'scene> {
     pub size: Vec3,
     /// Its colours are multiplied by this. One that's see-through fades all of it.
     pub tint: Color,
+    /// Its colours are turned to this one, by as much as it's solid: half white for a moment as something's hit.
+    pub wash: Color,
+    /// How many times as much light it gives off as its model does.
+    pub glow: f32,
     pub shadow: bool,
 }
 
@@ -88,7 +104,8 @@ impl<'scene> Placed<'scene> {
     /// `model.rest()` is a pose for one that doesn't move.
     pub fn new(model: &'scene Model, pose: &'scene [Joint]) -> Placed<'scene> {
         let (place, turn, size) = (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE);
-        Placed { model, pose, place, turn, size, tint: Color::WHITE, shadow: true }
+        let (tint, wash) = (Color::WHITE, Color::TRANSPARENT);
+        Placed { model, pose, place, turn, size, tint, wash, glow: 1.0, shadow: true }
     }
 
     pub fn at(self, place: Vec3) -> Placed<'scene> {
@@ -106,6 +123,14 @@ impl<'scene> Placed<'scene> {
 
     pub fn tinted(self, tint: Color) -> Placed<'scene> {
         Placed { tint, ..self }
+    }
+
+    pub fn washed(self, wash: Color) -> Placed<'scene> {
+        Placed { wash, ..self }
+    }
+
+    pub fn glowing(self, glow: f32) -> Placed<'scene> {
+        Placed { glow, ..self }
     }
 
     pub fn shadowless(self) -> Placed<'scene> {

@@ -40,7 +40,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
       - run: cargo check --locked -p guipui-window --features tray
       - run: cargo check --locked -p guipui-window --features tray --target wasm32-unknown-unknown
-      - run: cargo check --locked -p guipui-sound --target wasm32-unknown-unknown
+      - run: cargo check --locked -p guipui-sound -p guipui-model --target wasm32-unknown-unknown
 
   examples:
     runs-on: ubuntu-22.04

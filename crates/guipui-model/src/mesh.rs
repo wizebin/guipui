@@ -1,5 +1,6 @@
 //! Models put together in code from plain shapes.
 
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use glam::{Mat4, Vec3};
@@ -111,6 +112,37 @@ impl Mesh {
         if below > 0.0 { mesh.face(&bottom, surface) } else { mesh }
     }
 
+    /// Turned round its height on `foot`, as on a potter's wheel. `outline` goes up it, as how far out and how high.
+    pub fn spun(self, foot: Vec3, outline: &[(f32, f32)], sides: u32, surface: impl Into<Surface>) -> Mesh {
+        let surface = surface.into();
+        let sides = sides.max(3);
+        let at = |side: u32, (out, up): (f32, f32)| {
+            let angle = (side % sides) as f32 / sides as f32 * TAU;
+            foot + Vec3::new(angle.sin() * out, up, angle.cos() * out)
+        };
+        let mut mesh = self;
+        for (below, above) in outline.iter().zip(outline.iter().skip(1)) {
+            for side in 0..sides {
+                let (left, right) = (at(side, *below), at(side + 1, *below));
+                let (high_left, high_right) = (at(side, *above), at(side + 1, *above));
+                mesh = match (below.0 > 0.0, above.0 > 0.0) {
+                    (true, true) => mesh.face(&[left, right, high_right, high_left], surface),
+                    (true, false) => mesh.face(&[left, right, high_left], surface),
+                    (false, true) => mesh.face(&[left, high_right, high_left], surface),
+                    (false, false) => mesh,
+                };
+            }
+        }
+        let ring = |end: (f32, f32)| (0..sides).map(move |side| at(side, end));
+        if let Some(end) = outline.last().filter(|end| end.0 > 0.0) {
+            mesh = mesh.face(&ring(*end).collect::<Vec<_>>(), surface);
+        }
+        if let Some(end) = outline.first().filter(|end| end.0 > 0.0) {
+            mesh = mesh.face(&ring(*end).rev().collect::<Vec<_>>(), surface);
+        }
+        mesh
+    }
+
     pub fn ball(self, middle: Vec3, radius: f32, surface: impl Into<Surface>) -> Mesh {
         const ROUND: u32 = 24;
         const DOWN: u32 = 12;
@@ -130,6 +162,27 @@ impl Mesh {
             };
         }
         mesh
+    }
+
+    /// All of it so far, with the light going softly over every edge that bends by less than `angle`, in radians.
+    pub fn smoothed(mut self, angle: f32) -> Mesh {
+        const NEAR: f32 = 1e4;
+        let spot = |vertex: &Vertex| vertex.position.map(|along| (along * NEAR).round() as i32);
+        let mut meeting: HashMap<[i32; 3], Vec<Vec3>> = HashMap::new();
+        for vertex in &self.vertices {
+            let normals = meeting.entry(spot(vertex)).or_default();
+            let normal = Vec3::from(vertex.normal);
+            // A face counts once, though it can come to a point with several of its corners.
+            if normals.iter().all(|other| other.dot(normal) < 0.9999) {
+                normals.push(normal);
+            }
+        }
+        for vertex in &mut self.vertices {
+            let own = Vec3::from(vertex.normal);
+            let alike = meeting[&spot(vertex)].iter().filter(|other| own.angle_between(**other) < angle);
+            vertex.normal = alike.sum::<Vec3>().normalize_or(own).to_array();
+        }
+        self
     }
 
     /// All of it so far, moved, turned or stretched.

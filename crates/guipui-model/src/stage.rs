@@ -25,6 +25,15 @@ const FIELD: f32 = 0.5;
 const ROOM: f32 = 1.12;
 const LIGHT: Vec3 = Vec3::new(-0.45, 1.0, 0.55);
 
+/// Which of your own things `Stage::draw_among` has room for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Among {
+    /// Over the background, with the models and their shadows still to come.
+    Under,
+    /// Over everything that isn't nearer, or over all of it if you don't ask how far that is.
+    Over,
+}
+
 /// How a model is looked at. The light stays with the viewer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
@@ -54,7 +63,9 @@ struct Seen {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Instance {
     tint: [f32; 4],
+    wash: [f32; 4],
     first_bone: u32,
+    glow: f32,
 }
 
 struct Sent {
@@ -233,6 +244,20 @@ impl Stage {
         (width, height): (u32, u32),
         scene: &Scene,
     ) {
+        self.draw_among(device, queue, target, (width, height), scene, |_, _| {});
+    }
+
+    /// As `draw_scene`, with things of your own under the models and over them. `own` is called once for each, to draw into
+    /// a pass that `paint` says more of.
+    pub fn draw_among(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        (width, height): (u32, u32),
+        scene: &Scene,
+        mut own: impl FnMut(&mut wgpu::RenderPass, Among),
+    ) {
         self.prepare(device, queue, (width, height), scene);
         if self.layers.as_ref().is_none_or(|layers| layers.size != (width, height)) {
             self.layers = Some(Layers {
@@ -242,8 +267,8 @@ impl Stage {
             });
         }
         let Some(layers) = &self.layers else { return };
-        let behind = [scene.background.red, scene.background.green, scene.background.blue];
-        let [red, green, blue] = behind.map(|channel| f64::from(srgb_to_linear(channel)));
+        let Color { red, green, blue, alpha } = scene.background;
+        let [red, green, blue] = [red, green, blue].map(|channel| f64::from(srgb_to_linear(channel) * alpha));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("guipui model"),
@@ -252,7 +277,7 @@ impl Stage {
                 depth_slice: None,
                 resolve_target: Some(target),
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color { r: red, g: green, b: blue, a: 1.0 }),
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r: red, g: green, b: blue, a: f64::from(alpha) }),
                     store: wgpu::StoreOp::Discard,
                 },
             })],
@@ -263,7 +288,9 @@ impl Stage {
             }),
             ..Default::default()
         });
+        own(&mut pass, Among::Under);
         self.paint(&mut pass);
+        own(&mut pass, Among::Over);
         drop(pass);
         queue.submit([encoder.finish()]);
     }
@@ -275,7 +302,7 @@ impl Stage {
         let project = camera.matrix(width as f32 / height.max(1) as f32);
         let eye = match camera.lens {
             Lens::Deep(_) => camera.eye.extend(1.0),
-            Lens::Flat(_) => (camera.eye - camera.toward).normalize_or(Vec3::Y).extend(0.0),
+            Lens::Flat(_) | Lens::Board(_) => (camera.eye - camera.toward).normalize_or(Vec3::Y).extend(0.0),
         };
         let light = scene.light.normalize_or(Vec3::Y);
         let ground = scene.ground.filter(|_| light.y > 0.0);
@@ -311,11 +338,12 @@ impl Stage {
         let mut instances: Vec<Instance> = Vec::new();
         let mut ready = Ready::default();
         let mut add = |runs: &mut Vec<Run>, placed: &Placed, first_bone: u32| {
-            let Color { red, green, blue, alpha } = placed.tint;
-            let [red, green, blue] = [red, green, blue].map(srgb_to_linear);
+            let [tint, wash] = [placed.tint, placed.wash].map(|Color { red, green, blue, alpha }| {
+                [srgb_to_linear(red), srgb_to_linear(green), srgb_to_linear(blue), alpha]
+            });
             let place = instances.len() as u32;
-            instances.push(Instance { tint: [red, green, blue, alpha], first_bone });
-            let (model, faded) = (placed.model.id, alpha < 1.0);
+            instances.push(Instance { tint, wash, first_bone, glow: placed.glow });
+            let (model, faded) = (placed.model.id, placed.tint.alpha < 1.0);
             match runs.last_mut() {
                 Some(run) if run.model == model && run.faded == faded => run.instances.end = place + 1,
                 _ => runs.push(Run { model, instances: place..place + 1, faded }),
@@ -434,14 +462,12 @@ impl Stage {
     }
 }
 
-/// Each takes a phone several frames, and a page has only the one thread.
+/// Each takes a phone several frames.
+#[cfg(not(target_arch = "wasm32"))]
 fn side_by_side<const COUNT: usize>(
     kinds: [Kind; COUNT],
     make: impl Fn(Kind) -> wgpu::RenderPipeline + Sync,
 ) -> [wgpu::RenderPipeline; COUNT] {
-    #[cfg(target_arch = "wasm32")]
-    return kinds.map(make);
-    #[cfg(not(target_arch = "wasm32"))]
     thread::scope(|scope| {
         let making = kinds.map(|kind| {
             scope.spawn({
@@ -451,6 +477,15 @@ fn side_by_side<const COUNT: usize>(
         });
         making.map(|made| made.join().unwrap_or_else(|panic| resume_unwind(panic)))
     })
+}
+
+/// A page has only the one thread.
+#[cfg(target_arch = "wasm32")]
+fn side_by_side<const COUNT: usize>(
+    kinds: [Kind; COUNT],
+    make: impl Fn(Kind) -> wgpu::RenderPipeline,
+) -> [wgpu::RenderPipeline; COUNT] {
+    kinds.map(make)
 }
 
 fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
@@ -543,8 +578,8 @@ fn pipeline(
             operation: wgpu::BlendOperation::Add,
         },
         alpha: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::Zero,
-            dst_factor: wgpu::BlendFactor::One,
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
             operation: wgpu::BlendOperation::Add,
         },
     };
@@ -567,7 +602,7 @@ fn pipeline(
                 wgpu::VertexBufferLayout {
                     array_stride: size_of::<Instance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![8 => Float32x4, 7 => Uint32],
+                    attributes: &wgpu::vertex_attr_array![8 => Float32x4, 9 => Float32x4, 7 => Uint32, 10 => Float32],
                 },
             ],
         },

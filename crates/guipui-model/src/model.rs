@@ -302,6 +302,11 @@ impl Model {
         (self.low, self.high)
     }
 
+    /// As `bounds`, in a pose. Every corner is looked at, so not for each frame.
+    pub fn bounds_in(&self, pose: &[Joint]) -> (Vec3, Vec3) {
+        self.reach(&self.bones(pose))
+    }
+
     pub fn rest(&self) -> &[Joint] {
         &self.rest
     }
