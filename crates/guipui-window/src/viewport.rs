@@ -25,7 +25,10 @@ impl Shown {
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer, rect: &Rect, scale: f32, seconds: f32) -> bool {
+        let sharpness = self.viewport.sharpness().clamp(0.1, 1.0);
         let (_, _, width, height) = snap(rect, scale);
+        let [width, height] = [width, height].map(|side| (side as f32 * sharpness).round() as u32);
+        let scale = scale * sharpness;
         let limit = renderer.device().limits().max_texture_dimension_2d;
         let (width, height) = (width.min(limit), height.min(limit));
         if width == 0 || height == 0 {

@@ -963,6 +963,12 @@ impl<M: Clone> Host<M> {
             Request::Resize(size) => {
                 let _ = window.request_inner_size(LogicalSize::new(size.width, size.height));
             }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            Request::Fullscreen(full) => phone::fill_screen(window, full),
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            // A page that's asked to leave what it isn't in says it's an error.
+            Request::Fullscreen(false) if window.fullscreen().is_none() => {}
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
             Request::Fullscreen(full) => window.set_fullscreen(full.then_some(Fullscreen::Borderless(None))),
             #[cfg(target_os = "macos")]
             Request::Cover(cover) => {
@@ -993,6 +999,7 @@ impl<M: Clone> Host<M> {
             }
             Request::Visit(address) => visit(&address),
             Request::ShowFile(path) => show_file(&path),
+            Request::SavePicture(path) => self.pane(at).shot = Some(path),
             Request::Menus(_) | Request::Close => {}
             #[cfg(feature = "tray")]
             Request::Tray(_) | Request::PressTray => {}
@@ -1394,6 +1401,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         let blinks = panes.filter(|pane| pane.open.is_some()).filter_map(|pane| pane.ui.blink(since));
         let pads = self.pads.as_ref().map(|_| if connected { PAD_POLL } else { PAD_WATCH });
         let mut waits: Vec<Duration> = blinks.map(Duration::from_secs_f32).chain(pads).collect();
+        std::iter::once(&mut self.main).chain(&mut self.windows.panes).for_each(Pane::take_fetched);
         let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
         waits.extend(panes.filter_map(|pane| pane.due_in(now)));
         #[cfg(any(target_os = "ios", target_os = "android"))]

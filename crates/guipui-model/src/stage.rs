@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
+use std::mem::take;
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
@@ -10,9 +11,10 @@ use guipui::paint::{Color, srgb_to_linear};
 
 use crate::instance::{Instance, MOST_LAMPS, as_light, chosen, lamps_on};
 use crate::light::{Lamp, Shadows, Sun};
-use crate::model::{Blend, Look, Model};
+use crate::model::{Blend, Look, Model, SHADOW_CELLS};
 use crate::pipeline::{Kind, Maker, SUN_DEPTH, stencil_of};
 use crate::pose::Pose;
+use crate::quick::ByNumber;
 use crate::scene::{Camera, Lens, Placed, Scene};
 use crate::sent::{Kept, Sent};
 use crate::sunlight::beams;
@@ -25,6 +27,8 @@ const TEXELS: u32 = 3;
 /// How many pixels across something is when a simpler model does as well, and when its shadow does.
 const FAR_PIXELS: f32 = 60.0;
 const SHADOW_PIXELS: f32 = 300.0;
+/// How many pixels of the sun's a simpler model may be off by, or what casts it would be in its own shadow.
+const SHADOW_SLACK: f32 = 2.0;
 const FIELD: f32 = 0.5;
 const ROOM: f32 = 1.12;
 const LIGHT: Vec3 = Vec3::new(-0.45, 1.0, 0.55);
@@ -180,23 +184,27 @@ impl Ready {
 /// A model that's somewhere in what's being drawn.
 struct Item<'scene> {
     placed: &'scene Placed<'scene>,
+    middle: Vec3,
+    /// The same for those that can be drawn at once.
+    alike: u64,
+    /// Its tint and its wash, as light.
+    colors: [[f32; 4]; 2],
     first_bone: u32,
     here: bool,
     falls: [bool; 2],
     far: bool,
-    plain_shadow: bool,
+    /// Which of its shadows does, in each of the sun's pictures.
+    casts: [usize; 2],
     lamps: [u8; 16],
     away: f32,
     /// How far away the first of those alike is.
     nearest: f32,
 }
 
-impl Item<'_> {
-    /// Those that can be drawn at once have the same.
-    fn alike(&self) -> (u64, bool, bool, bool, bool) {
-        let placed = self.placed;
-        (placed.model.id, placed.tint.alpha < 1.0, placed.cut.is_some(), self.far, self.plain_shadow)
-    }
+fn alike(placed: &Placed, far: bool, [near_cast, far_cast]: [usize; 2]) -> u64 {
+    let ways = [placed.tint.alpha < 1.0, placed.cut.is_some(), far].map(u64::from);
+    let number = ways.into_iter().fold(placed.model.id, |number, way| number << 1 | way);
+    number << 4 | (near_cast as u64) << 2 | far_cast as u64
 }
 
 fn kind_of(look: Look, faded: bool, cut: bool, sent: &Sent) -> Kind {
@@ -223,6 +231,8 @@ pub struct Stage {
     kept: Kept,
     layers: Option<Layers>,
     ready: Ready,
+    /// Everyone's bones as they're sent, kept so as not to ask for the room again.
+    rows: Vec<[Vec4; 3]>,
 }
 
 impl Stage {
@@ -295,6 +305,7 @@ impl Stage {
             kept,
             layers: None,
             ready: Ready::default(),
+            rows: Vec::new(),
         };
         let solid = |both_sides| Kind::Solid { both_sides, rich: false, holed: false };
         stage.make(device, &[solid(false), solid(true)]);
@@ -433,10 +444,12 @@ impl Stage {
         let sides = sides(&project);
         let shown = |(middle, reach): (Vec3, f32)| sides.iter().all(|side| side.dot(middle.extend(1.0)) >= -reach);
         let most = (device.limits().max_texture_dimension_2d * BONES_WIDE / TEXELS) as usize;
-        let mut rows: Vec<[Vec4; 3]> = Vec::new();
+        let mut rows = take(&mut self.rows);
+        rows.clear();
         let mut items: Vec<Item> = Vec::with_capacity(scene.models.len());
         for placed in scene.models {
-            let ball = placed.ball();
+            let whole = placed.matrix();
+            let ball = placed.ball(&whole);
             let here = shown(ball);
             let falls = match (&mut beams, ground) {
                 _ if !placed.shadow => [false; 2],
@@ -455,20 +468,30 @@ impl Stage {
             }
             self.kept.send(device, queue, model);
             let across = camera.pixels(ball.1, ball.0, height as f32);
+            let far = across < FAR_PIXELS;
+            // How many cells across it are as small as can be told apart.
+            let enough = match &beams {
+                Some(beams) => beams.each_ref().map(|beam| ball.1 * 2.0 / (beam.texel * SHADOW_SLACK)),
+                None => [across / SHADOW_PIXELS * SHADOW_CELLS[0]; 2],
+            };
+            let casts =
+                enough.map(|enough| SHADOW_CELLS.iter().rposition(|cells| enough <= *cells).map_or(0, |at| at + 1));
             items.push(Item {
                 placed,
+                middle: ball.0,
+                alike: alike(placed, far, casts),
+                colors: [as_light(placed.tint), as_light(placed.wash)],
                 first_bone: rows.len() as u32,
                 here,
                 falls,
-                far: across < FAR_PIXELS,
-                plain_shadow: across < SHADOW_PIXELS,
-                lamps: if here { lamps_on(&lamps, ball) } else { [u8::MAX; 16] },
+                far,
+                casts,
+                lamps: if here { lamps_on(&lamps, ball.0, placed.half_box(&whole, ball)) } else { [u8::MAX; 16] },
                 away: (project * ball.0.extend(1.0)).w,
                 nearest: f32::INFINITY,
             });
-            let whole = placed.matrix();
-            rows.extend(model.bones(placed.pose).into_iter().map(|bone| {
-                let across = (whole * bone).transpose();
+            rows.extend(model.bones(placed.pose).iter().map(|bone| {
+                let across = (whole * *bone).transpose();
                 [across.x_axis, across.y_axis, across.z_axis]
             }));
             rows.extend((0..shares).map(|row| {
@@ -476,7 +499,8 @@ impl Stage {
                 [0, 4, 8].map(|four| Vec4::new(share(four), share(four + 1), share(four + 2), share(four + 3)))
             }));
         }
-        self.send_bones(device, queue, rows);
+        self.send_bones(device, queue, &mut rows);
+        self.rows = rows;
         self.send_seen(
             queue,
             scene,
@@ -555,15 +579,16 @@ impl Stage {
     /// In the order they're to be drawn.
     fn sorted(&self, mut items: Vec<Item>, project: &Mat4, casts: bool) -> (Ready, Vec<Instance>) {
         // The nearest first, as they hide the rest, but with those of a model together.
-        let mut nearest: HashMap<(u64, bool, bool, bool, bool), f32> = HashMap::new();
+        let mut nearest: ByNumber<f32> = ByNumber::default();
         for item in &items {
-            let near = nearest.entry(item.alike()).or_insert(f32::INFINITY);
+            let near = nearest.entry(item.alike).or_insert(f32::INFINITY);
             *near = near.min(item.away);
         }
         for item in &mut items {
-            item.nearest = nearest[&item.alike()];
+            item.nearest = nearest[&item.alike];
         }
-        items.sort_by(|one, two| one.nearest.total_cmp(&two.nearest).then_with(|| one.alike().cmp(&two.alike())));
+        let mut items: Vec<&Item> = items.iter().collect();
+        items.sort_by(|one, two| one.nearest.total_cmp(&two.nearest).then_with(|| one.alike.cmp(&two.alike)));
         let mut instances: Vec<Instance> = Vec::new();
         let mut ready = Ready::default();
         let solid = |item: &Item| {
@@ -579,26 +604,26 @@ impl Stage {
         };
         let mut add = |draws: &mut Vec<Draw>,
                        items: &[&Item],
-                       wash: fn(&Placed) -> Color,
+                       colors: fn(&Item) -> [[f32; 4]; 2],
                        what: &dyn Fn(&Item, &Sent) -> Drawn| {
-            for alike in items.chunk_by(|one, two| one.alike() == two.alike()) {
+            for alike in items.chunk_by(|one, two| one.alike == two.alike) {
                 let model = alike[0].placed.model.id;
                 let Some(sent) = self.kept.model(model) else { continue };
                 let start = instances.len() as u32;
                 instances.extend(
-                    alike.iter().map(|item| Instance::new(item.placed, item.first_bone, wash(item.placed), item.lamps)),
+                    alike.iter().map(|item| Instance::new(item.placed, item.first_bone, colors(item), item.lamps)),
                 );
                 let all = start..instances.len() as u32;
                 let whats = what(alike[0], sent).into_iter();
                 draws.extend(whats.map(|(kind, indices)| Draw { kind, model, instances: all.clone(), indices }));
             }
         };
-        let washed: fn(&Placed) -> Color = |placed| placed.wash;
-        let lined: fn(&Placed) -> Color = |placed| placed.outline.unwrap_or(Color::TRANSPARENT);
-        let body = |item: &Item, sent: &Sent| {
-            if item.plain_shadow { sent.thin_body.clone() } else { sent.body.clone() }
+        let washed: fn(&Item) -> [[f32; 4]; 2] = |item| item.colors;
+        let lined: fn(&Item) -> [[f32; 4]; 2] =
+            |item| [item.colors[0], as_light(item.placed.outline.unwrap_or(Color::TRANSPARENT))];
+        let picked = |wanted: &dyn Fn(&Item) -> bool| -> Vec<&Item> {
+            items.iter().copied().filter(|item| wanted(item)).collect()
         };
-        let picked = |wanted: &dyn Fn(&Item) -> bool| items.iter().filter(|item| wanted(item)).collect::<Vec<_>>();
 
         let plain = picked(&|item| solid(item) && !outlined(item));
         add(&mut ready.solid, &plain, washed, &|item, sent| pieces_of(item, sent, false));
@@ -617,12 +642,18 @@ impl Stage {
                 let falling = picked(&|item| item.falls[which]);
                 add(draws, &falling, washed, &|item, sent| {
                     let holed = sent.holed || item.placed.cut.is_some();
-                    vec![(Kind::Cast { holed }, body(item, sent))]
+                    let kind = |both_sides| Kind::Cast { both_sides, holed };
+                    sent.casts[item.casts[which]]
+                        .iter()
+                        .map(|cast| (kind(cast.both_sides), cast.indices.clone()))
+                        .collect()
                 });
             }
         } else {
             let falling = picked(&|item| item.falls[0]);
-            add(&mut ready.ground, &falling, washed, &|item, sent| vec![(Kind::Ground, body(item, sent))]);
+            add(&mut ready.ground, &falling, washed, &|item, sent| {
+                sent.casts[item.casts[0]].iter().map(|cast| (Kind::Ground, cast.indices.clone())).collect()
+            });
         }
         // Each shows what's behind it, which has to be there already.
         let clear = |item: &Item| {
@@ -630,7 +661,7 @@ impl Stage {
             item.here && (item.placed.tint.alpha < 1.0 || pieces.iter().any(|piece| piece.look.blend != Blend::Solid))
         };
         let mut clear = picked(&clear);
-        let flat = |item: &Item| (*project * item.placed.ball().0.extend(1.0)).z;
+        let flat = |item: &Item| (*project * item.middle.extend(1.0)).z;
         clear.sort_by(|one, two| two.away.total_cmp(&one.away).then_with(|| flat(two).total_cmp(&flat(one))));
         add(&mut ready.clear, &clear, washed, &|item, sent| pieces_of(item, sent, true));
         (ready, instances)
@@ -703,7 +734,7 @@ impl Stage {
         }
     }
 
-    fn send_bones(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mut rows: Vec<[Vec4; 3]>) {
+    fn send_bones(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, rows: &mut Vec<[Vec4; 3]>) {
         let tall = (rows.len() as u32 * TEXELS).div_ceil(BONES_WIDE);
         if tall == 0 {
             return;
@@ -715,7 +746,7 @@ impl Stage {
         rows.resize((tall * BONES_WIDE / TEXELS) as usize, [Vec4::ZERO; 3]);
         queue.write_texture(
             self.bones.texture.as_image_copy(),
-            cast_slice(&rows),
+            cast_slice(rows),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(BONES_WIDE * size_of::<Vec4>() as u32),

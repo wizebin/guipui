@@ -24,7 +24,7 @@ use objc2_ui_kit::{
     UIWindowScene, UIWindowSceneDelegate,
 };
 use winit::event_loop::EventLoopProxy;
-use winit::platform::ios::{StatusBarStyle, WindowExtIOS};
+use winit::platform::ios::{ScreenEdge, StatusBarStyle, WindowExtIOS};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -386,6 +386,13 @@ pub fn preferences(window: &Window) -> Preferences {
 pub fn show_clock_on(window: &Window, background: Color) {
     let style = if is_light(background) { StatusBarStyle::DarkContent } else { StatusBarStyle::LightContent };
     window.set_preferred_status_bar_style(style);
+}
+
+/// Hides the clock, and has a swipe from an edge be the application's own the first time, as a thumb at play makes many.
+pub fn fill_screen(window: &Window, full: bool) {
+    window.set_prefers_status_bar_hidden(full);
+    let edges = if full { ScreenEdge::ALL } else { ScreenEdge::NONE };
+    window.set_preferred_screen_edges_deferring_system_gestures(edges);
 }
 
 pub fn visit(address: &str) {

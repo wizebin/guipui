@@ -192,7 +192,8 @@ pub struct Window {
     /// The size it opens at, in logical pixels.
     pub width: u32,
     pub height: u32,
-    /// Where pictures given by a path are.
+    /// The folder that pictures given by a path are in. Without one they come from what's [`shipped`], which a phone and a
+    /// page have too.
     pub assets: Option<PathBuf>,
     /// The whole interface is written in the first, unless it asks for another by name. `families` then goes unused.
     pub fonts: Vec<Vec<u8>>,
@@ -217,7 +218,7 @@ pub struct Window {
     /// How many pixels there are to a logical one, in place of what the screen says.
     pub scale: Option<f32>,
     pub zoom: Zoom,
-    /// Opens filling the screen.
+    /// Opens filling the screen. A phone's clock and buttons hide until a swipe from an edge, as for a game.
     pub fullscreen: bool,
     /// Has the system's title bar and border.
     pub decorated: bool,
@@ -537,6 +538,8 @@ pub enum Request {
     Visit(String),
     /// Opens the file manager with this file picked out. Nothing happens in a browser.
     ShowFile(PathBuf),
+    /// Saves what the window shows in its next frame as a PNG, viewports and all. Nothing happens in a browser.
+    SavePicture(PathBuf),
     Menus(Vec<Menu>),
     #[cfg(feature = "tray")]
     Tray(Option<Tray>),
@@ -553,6 +556,12 @@ pub trait Viewport {
     /// The target keeps its picture, so draw only when something changed or `frame.fresh`. Returns true to draw
     /// again straight away.
     fn draw(&mut self, frame: &ViewportFrame) -> bool;
+
+    /// How many of the screen's pixels it's drawn with along each side, where 1 is all of them. A phone has more than a
+    /// scene needs, and a GPU with fewer to fill is quicker and cooler: at 0.67 there's less than half as much to do.
+    fn sharpness(&self) -> f32 {
+        1.0
+    }
 }
 
 pub struct ViewportFrame<'a> {

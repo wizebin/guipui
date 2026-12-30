@@ -258,6 +258,7 @@ fn model_color(in: Shown, @builtin(front_facing) front: bool) -> @location(0) ve
         normal = -normal;
     }
     base = vec4(mix(base.rgb, wash.rgb * wash.rgb, wash.a), base.a);
+    glow *= 1.0 - wash.a;
     var color = base.rgb;
     if inside {
         // As dark by day as by night, next to what's around it.

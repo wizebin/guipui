@@ -1,5 +1,7 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 #[cfg(not(target_arch = "wasm32"))]
 use accesskit_winit::Adapter;
@@ -36,12 +38,13 @@ use winit::platform::web::WindowAttributesExtWebSys;
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Fullscreen, WindowAttributes, WindowId, WindowLevel};
 
+use crate::app::Handle;
 use crate::input::cursor_icon;
 use crate::multi_window::{find, size_of};
 #[cfg(target_os = "android")]
-use crate::phone::android::{self, covered, keyboard, safe_area, show_clock_on};
+use crate::phone::android::{self, covered, fill_screen, keyboard, safe_area, show_clock_on};
 #[cfg(target_os = "ios")]
-use crate::phone::ios::{self, covered, keyboard, safe_area, show_clock_on};
+use crate::phone::ios::{self, covered, fill_screen, keyboard, safe_area, show_clock_on};
 #[cfg(target_os = "ios")]
 use crate::phone::reader;
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -60,7 +63,7 @@ use crate::web::reader::Adapter;
 use crate::web::typing;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
-use crate::{Clock, Frames, Request, Wake, Window};
+use crate::{Clock, Frames, Request, Wake, Waker, Wakes, Window};
 
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
@@ -115,6 +118,8 @@ pub struct Pane<M: Clone> {
     pub dropped: Vec<File>,
     cursor: Cursor,
     pub cursorless: bool,
+    /// Where to save what the next frame shows.
+    pub shot: Option<PathBuf>,
     pub resizing: bool,
     #[cfg(target_arch = "wasm32")]
     pub keep_typing_in_view: bool,
@@ -134,8 +139,14 @@ pub struct Pane<M: Clone> {
     /// Frames in a row the GPU gave nothing to draw into.
     pub misses: u32,
     sought: HashSet<Arc<str>>,
+    fetches: Option<(Handle<Fetched>, Receiver<Fetched>)>,
+    /// How many pictures are on their way.
+    fetching: usize,
     frames: u32,
 }
+
+/// A picture by its path, which may be tiled.
+type Fetched = (Arc<str>, bool, Result<Pixmap, String>);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn shown_size(width: f32, height: f32) -> Size {
@@ -215,6 +226,7 @@ impl<M: Clone> Pane<M> {
             dropped: Vec::new(),
             cursor: Cursor::Default,
             cursorless: false,
+            shot: None,
             resizing: false,
             #[cfg(target_arch = "wasm32")]
             keep_typing_in_view: false,
@@ -230,6 +242,8 @@ impl<M: Clone> Pane<M> {
             refused: false,
             misses: 0,
             sought: HashSet::new(),
+            fetches: None,
+            fetching: 0,
             frames: 0,
         }
     }
@@ -283,6 +297,7 @@ impl<M: Clone> Pane<M> {
         proxy: &EventLoopProxy<Wake>,
         #[cfg_attr(target_arch = "wasm32", expect(unused_variables))] graphics: &mut Option<Graphics>,
     ) -> Result<Shared, String> {
+        self.fetches = Some(Handle::new(Some(Waker(Wakes::Window(proxy.clone())))));
         let settings = &self.settings;
         let display = settings.display.and_then(|id| find(event_loop, id));
         let mut attributes = winit::window::Window::default_attributes()
@@ -335,6 +350,9 @@ impl<M: Clone> Pane<M> {
                 window.set_visible(settings.visible);
             }
             if fullscreen.is_some() {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                fill_screen(&window, true);
+                #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 window.set_fullscreen(fullscreen);
             }
             Access { adapter, bridge: Bridge::new(WINDOW_NODE), listening: false }
@@ -415,9 +433,15 @@ impl<M: Clone> Pane<M> {
         reader::ask_again_about(bridge.renamed());
     }
 
+    /// Pictures that are the first of their path come from `Window::assets` at once, or else with the next frames, from what's
+    /// shipped.
     fn supply_pictures(&mut self, commands: &[DrawCommand]) {
-        let Some(folder) = self.settings.assets.clone() else { return };
-        let Some(open) = &mut self.open else { return };
+        #[cfg(target_arch = "wasm32")]
+        if self.open.as_ref().is_none_or(|open| matches!(open.screen, Screen::Waiting(_))) {
+            return;
+        }
+        let Some((handle, _)) = &self.fetches else { return };
+        let mut found = Vec::new();
         for command in commands {
             let DrawCommand::Image { source, .. } = command else { continue };
             let (path, tiled) = match source {
@@ -428,30 +452,59 @@ impl<M: Clone> Pane<M> {
             if !self.sought.insert(path.clone()) {
                 continue;
             }
-            let picture = match Pixmap::load_png(folder.join(&**path)) {
-                Ok(picture) => picture,
-                Err(why) => {
-                    log::error!("the picture {path:?} can't be shown: {why}");
-                    continue;
+            let path = path.clone();
+            if let Some(folder) = &self.settings.assets {
+                let picture = Pixmap::load_png(folder.join(&*path)).map_err(|why| why.to_string());
+                found.push((path, tiled, picture));
+            } else {
+                self.fetching += 1;
+                handle.load(&path.clone(), move |got| {
+                    let picture = got.and_then(|bytes| Pixmap::decode_png(&bytes).map_err(|why| why.to_string()));
+                    (path, tiled, picture)
+                });
+            }
+        }
+        for (path, tiled, picture) in found {
+            self.supply(path, tiled, picture);
+        }
+    }
+
+    /// Has the pictures that came since it last asked drawn.
+    pub fn take_fetched(&mut self) {
+        while self.fetching > 0
+            && let Some((path, tiled, picture)) = self.fetches.as_ref().and_then(|(_, came)| came.try_recv().ok())
+        {
+            self.fetching -= 1;
+            self.supply(path, tiled, picture);
+            self.again = true;
+        }
+    }
+
+    fn supply(&mut self, path: Arc<str>, tiled: bool, picture: Result<Pixmap, String>) {
+        let Some(open) = &mut self.open else { return };
+        let picture = match picture {
+            Ok(picture) => picture,
+            Err(why) => {
+                log::error!("the picture {path:?} can't be shown: {why}");
+                return;
+            }
+        };
+        match &mut open.screen {
+            Screen::Gpu { renderer, .. } => {
+                if tiled {
+                    renderer.set_picture(Picture::Tiled(path), &picture);
+                } else if picture.width <= PACKED_LIMIT && picture.height <= PACKED_LIMIT {
+                    renderer.pack(path, picture);
+                } else {
+                    renderer.set_picture(Picture::Asset(path), &picture);
                 }
-            };
-            match &mut open.screen {
-                Screen::Gpu { renderer, .. } => {
-                    if !tiled && picture.width <= PACKED_LIMIT && picture.height <= PACKED_LIMIT {
-                        renderer.pack(path.clone(), picture);
-                    } else if tiled {
-                        renderer.set_picture(Picture::Tiled(path.clone()), &picture);
-                    } else {
-                        renderer.set_picture(Picture::Asset(path.clone()), &picture);
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                Screen::Waiting(_) => {}
-                #[cfg(not(target_arch = "wasm32"))]
-                Screen::Lost => {}
-                Screen::Cpu { textures, .. } => {
-                    textures.insert(ImageId::asset(path), picture);
-                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Screen::Waiting(_) => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            Screen::Lost => {}
+            Screen::Cpu { textures, .. } => {
+                textures.insert(ImageId::asset(&path), picture);
             }
         }
     }
@@ -589,7 +642,7 @@ impl<M: Clone> Pane<M> {
         self.frames += 1;
         let wanted_shot = std::env::var_os("GUIPUI_SHOT").filter(|_| self.name.is_empty() && self.frames <= SHOT_FRAME);
         let shooting = wanted_shot.is_some();
-        let shot = wanted_shot.filter(|_| self.frames == SHOT_FRAME);
+        let shot = wanted_shot.filter(|_| self.frames == SHOT_FRAME).map(PathBuf::from).or_else(|| self.shot.take());
         let mut moving = false;
         match &mut open.screen {
             Screen::Gpu { surface, config, renderer } => {

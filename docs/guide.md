@@ -202,7 +202,8 @@ fn a_task_is_added_and_ticked_off() {
 
 [`Ui`](https://guipui.com/docs/guipui/ui/struct.Ui.html) lists everything a test can do: what's marked `testing` needs that
 feature. To look at a screen, have a test save a picture of it, which
-needs no window either (`GUIPUI_SHOT=<png>` saves what a real window shows, once it has drawn for a moment). Add this to the tests and run `TODO_SHOT=shot.png cargo test it_draws`:
+needs no window either (`GUIPUI_SHOT=<png>` saves what a real window shows, once it has drawn for a moment, and
+`Request::SavePicture` whenever you ask). Add this to the tests and run `TODO_SHOT=shot.png cargo test it_draws`:
 
 ```rust
 use guipui::paint::image::Textures;
@@ -804,7 +805,10 @@ let land = Model::from(Mesh::default().triangles(&corners, &indices, surface).pi
 
 **Speed.**
 
-- Models of 400 triangles and more have a simpler shape made for them, which is used far away and for shadows.
+- Models of 60 triangles and more have simpler shapes made for them, which are used far away and for shadows. One with thin parts that
+  would be lost, such as bars, is kept whole.
+- A phone's GPU has more pixels to fill than a scene needs. Return `0.67` or so from `Viewport::sharpness` there: the scene takes less than
+  half the pixels, and words and buttons stay as sharp as ever. It's the first thing to try if a phone gets hot.
 - Each way of drawing is made as it's first needed. `stage.make_ready(device)` makes them all, for a loading screen.
 - `Stage::with_samples(.., 1)` leaves out the smoothing of edges, for a slow GPU.
 
@@ -867,7 +871,8 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
   ..Zoom::default() }`. `Request::Zoom` changes it, as when a player wants larger letters. All places are told in the interface's pixels.
 - Files that go along with the game, such as models, belong in a folder called `shipped` beside its `Cargo.toml`.
   `handle.load("creatures/crab.glb", Msg::Read)` gets one, on a phone, on a desk and from a page's host alike. A desk looks for the
-  folder beside the program, or in a Mac application's `Resources`: put it there as you pack it.
+  folder beside the program, or in a Mac application's `Resources`: put it there as you pack it. `asset("icons/coin.png", size)`
+  shows a picture from it.
 - `Window::frames` and `Request::Frames` say how many frames there are: as many as the screen shows, no more than `AtMost(60)`, or all
   there can be with `Free`, for measuring.
 - `App::tick` and `idle` are for looking at something now and then, not for moving things.

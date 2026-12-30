@@ -27,14 +27,17 @@ pub struct Instance {
 }
 
 pub fn as_light(Color { red, green, blue, alpha }: Color) -> [f32; 4] {
-    [srgb_to_linear(red), srgb_to_linear(green), srgb_to_linear(blue), alpha]
+    // White is what most things are tinted, and working it out takes a while.
+    let light = |channel: f32| if channel == 1.0 { 1.0 } else { srgb_to_linear(channel) };
+    [light(red), light(green), light(blue), alpha]
 }
 
 impl Instance {
-    pub fn new(placed: &Placed, first_bone: u32, wash: Color, lamps: [u8; LAMPS_EACH]) -> Instance {
+    /// Its colours come as light.
+    pub fn new(placed: &Placed, first_bone: u32, [tint, wash]: [[f32; 4]; 2], lamps: [u8; LAMPS_EACH]) -> Instance {
         Instance {
-            tint: as_light(placed.tint),
-            wash: as_light(wash),
+            tint,
+            wash,
             first_bone,
             fog: u32::from(placed.fog),
             glow: placed.glow,
@@ -55,19 +58,26 @@ pub fn chosen(lamps: &[Lamp], near: Vec3) -> Vec<Lamp> {
     chosen
 }
 
-/// Which of the chosen ones light something inside this ball, the closest if there are too many.
-pub fn lamps_on(lamps: &[Lamp], (middle, reach): (Vec3, f32)) -> [u8; LAMPS_EACH] {
-    let away = |lamp: &Lamp| lamp.place.distance(middle) - lamp.reach;
-    let mut near: Vec<(f32, u8)> = lamps
-        .iter()
-        .enumerate()
-        .map(|(place, lamp)| (away(lamp), place as u8))
-        .filter(|(away, _)| *away < reach)
-        .collect();
-    if near.len() > LAMPS_EACH {
-        near.sort_by(|one, two| one.0.total_cmp(&two.0));
+/// Which of the chosen ones light something inside a box, given by its middle and half its size: the closest if there
+/// are too many.
+pub fn lamps_on(lamps: &[Lamp], middle: Vec3, half: Vec3) -> [u8; LAMPS_EACH] {
+    let square = |lamp: &Lamp| ((lamp.place - middle).abs() - half).max(Vec3::ZERO).length_squared();
+    let mut near = [NO_LAMP; MOST_LAMPS];
+    let mut count = 0;
+    for (place, lamp) in lamps.iter().enumerate().take(MOST_LAMPS) {
+        if square(lamp) < lamp.reach * lamp.reach {
+            near[count] = place as u8;
+            count += 1;
+        }
+    }
+    if count > LAMPS_EACH {
+        let away = |place: u8| {
+            let lamp = &lamps[usize::from(place)];
+            square(lamp).sqrt() - lamp.reach
+        };
+        near[..count].sort_by(|one, two| away(*one).total_cmp(&away(*two)));
     }
     let mut which = [NO_LAMP; LAMPS_EACH];
-    which.iter_mut().zip(near).for_each(|(slot, (_, lamp))| *slot = lamp);
+    which.copy_from_slice(&near[..LAMPS_EACH]);
     which
 }

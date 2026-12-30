@@ -34,6 +34,10 @@ static MIRROR: LazyLock<Mutex<Mirror>> = LazyLock::new(Mutex::default);
 /// `APPEARANCE_LIGHT_STATUS_BARS` and `APPEARANCE_LIGHT_NAVIGATION_BARS`.
 const DARK_LETTERS: i32 = 8 | 16;
 
+/// `WindowInsets.Type.systemBars()`, and `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`.
+const SYSTEM_BARS: i32 = 1 | 2 | 4;
+const BARS_BACK_BY_SWIPE: i32 = 2;
+
 /// `IMPORTANT_FOR_ACCESSIBILITY_NO`.
 const NOT_FOR_READERS: i32 = 2;
 
@@ -134,6 +138,18 @@ pub fn show_clock_on(_window: &Window, background: Color) {
         let shown = if light { DARK_LETTERS } else { 0 };
         let given = [shown.into(), DARK_LETTERS.into()];
         env.call_method(&bars, jni_str!("setSystemBarsAppearance"), jni_sig!("(II)V"), &given)?.v()
+    });
+}
+
+/// Hides the system's clock and buttons, which a swipe from an edge has back for a moment.
+pub fn fill_screen(_window: &Window, full: bool) {
+    on_window("fill the screen", move |env, window| {
+        let signature = jni_sig!("()Landroid/view/WindowInsetsController;");
+        let bars = env.call_method(window, jni_str!("getInsetsController"), signature, &[])?.l()?;
+        let back_by_swipe = [BARS_BACK_BY_SWIPE.into()];
+        env.call_method(&bars, jni_str!("setSystemBarsBehavior"), jni_sig!("(I)V"), &back_by_swipe)?.v()?;
+        let done = if full { jni_str!("hide") } else { jni_str!("show") };
+        env.call_method(&bars, done, jni_sig!("(I)V"), &[SYSTEM_BARS.into()])?.v()
     });
 }
 

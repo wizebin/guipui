@@ -1,13 +1,13 @@
 //! What the GPU keeps of each model and picture.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use bytemuck::cast_slice;
 use wgpu::util::DeviceExt;
 
-use crate::model::{Blend, Model, Piece, SHAPES_WIDE};
+use crate::model::{Blend, Cast, Model, Piece, SHAPES_WIDE};
 use crate::picture::Picture;
+use crate::quick::ByNumber;
 
 /// How many scenes something can be missing from before it has to be sent again.
 const KEPT: u64 = 600;
@@ -18,9 +18,10 @@ pub struct Sent {
     pub pieces: Vec<Piece>,
     /// For when it's far away.
     pub far: Vec<Piece>,
-    /// All that can hide something, in full and simpler.
+    /// All that can hide something.
     pub body: Range<u32>,
-    pub thin_body: Range<u32>,
+    /// From the finest on.
+    pub casts: [Vec<Cast>; 3],
     pub pictured: bool,
     pub holed: bool,
     pub bound: wgpu::BindGroup,
@@ -43,8 +44,8 @@ pub struct Kept {
     shapeless: wgpu::TextureView,
     /// For a model with nothing of its own.
     bare: wgpu::BindGroup,
-    models: HashMap<u64, Sent>,
-    pictures: HashMap<u64, Shown>,
+    models: ByNumber<Sent>,
+    pictures: ByNumber<Shown>,
     scenes: u64,
 }
 
@@ -113,8 +114,8 @@ impl Kept {
             level,
             shapeless,
             bare,
-            models: HashMap::new(),
-            pictures: HashMap::new(),
+            models: ByNumber::default(),
+            pictures: ByNumber::default(),
             scenes: 0,
         }
     }
@@ -150,15 +151,17 @@ impl Kept {
         let body = 0..model.pieces.iter().filter(hides).map(|piece| piece.indices.end).max().unwrap_or(0);
         let start = model.indices.len() as u32;
         let along = |range: &Range<u32>| range.start + start..range.end + start;
-        let (indices, far, thin_body) = match model.thin.as_deref() {
+        let (indices, far, [finer, coarser]) = match model.thin.as_deref() {
             Some(thin) => {
+                let moved = |cast: &Cast| Cast { indices: along(&cast.indices), ..*cast };
+                let casts = thin.casts.each_ref().map(|casts| casts.iter().map(moved).collect());
                 let far = thin.far.iter().map(|piece| Piece { indices: along(&piece.indices), look: piece.look });
                 let all = [&model.indices[..], &thin.indices].concat();
-                (buffer(cast_slice(&all), wgpu::BufferUsages::INDEX), far.collect(), along(&thin.shadow))
+                (buffer(cast_slice(&all), wgpu::BufferUsages::INDEX), far.collect(), casts)
             }
             None => {
                 let whole = buffer(cast_slice(&model.indices), wgpu::BufferUsages::INDEX);
-                (whole, model.pieces.clone(), body.clone())
+                (whole, model.pieces.clone(), [model.casts(), model.casts()])
             }
         };
         let sent = Sent {
@@ -167,7 +170,7 @@ impl Kept {
             pieces: model.pieces.clone(),
             far,
             body,
-            thin_body,
+            casts: [model.casts(), finer, coarser],
             pictured: picture.is_some(),
             holed: picture.is_some_and(|picture| picture.holed),
             bound: self.bound(device, queue, model),

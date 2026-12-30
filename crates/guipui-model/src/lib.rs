@@ -9,6 +9,7 @@ pub mod picture;
 mod pipeline;
 pub mod player;
 pub mod pose;
+mod quick;
 pub mod scene;
 mod sent;
 mod sound;

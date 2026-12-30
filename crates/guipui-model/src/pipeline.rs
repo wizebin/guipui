@@ -28,6 +28,7 @@ pub enum Kind {
     Ground,
     /// What the sun sees.
     Cast {
+        both_sides: bool,
         holed: bool,
     },
     /// Finds where something outlined is hidden.
@@ -46,7 +47,7 @@ impl Kind {
             [(false, false), (true, false), (true, true)].map(|(rich, holed)| Kind::Solid { both_sides, rich, holed })
         });
         let clear = sides.into_iter().flat_map(|both_sides| [Kind::Through { both_sides }, Kind::Adds { both_sides }]);
-        let cast = sides.into_iter().map(|holed| Kind::Cast { holed });
+        let cast = sides.into_iter().flat_map(move |both_sides| sides.map(|holed| Kind::Cast { both_sides, holed }));
         let rest = [Kind::Ground, Kind::Hidden, Kind::Furthest, Kind::Nearest, Kind::Outline];
         solid.chain(clear).chain(cast).chain(rest)
     }
@@ -104,7 +105,7 @@ impl Maker {
         let (corner, color) = match kind {
             Kind::Solid { .. } | Kind::Through { .. } | Kind::Adds { .. } => ("model_corner", Some("model_color")),
             Kind::Ground => ("ground_corner", Some("ground_color")),
-            Kind::Cast { holed } => ("cast_corner", holed.then_some("cast_color")),
+            Kind::Cast { holed, .. } => ("cast_corner", holed.then_some("cast_color")),
             Kind::Hidden | Kind::Nearest | Kind::Outline => ("model_corner", Some("outline_color")),
             Kind::Furthest => ("furthest_corner", Some("ground_color")),
         };
@@ -124,6 +125,7 @@ impl Maker {
             Kind::Solid { both_sides: false, .. }
                 | Kind::Through { both_sides: false }
                 | Kind::Adds { both_sides: false }
+                | Kind::Cast { both_sides: false, .. }
         );
         let unseen = matches!(kind, Kind::Hidden | Kind::Furthest | Kind::Nearest);
         let target = wgpu::ColorTargetState {

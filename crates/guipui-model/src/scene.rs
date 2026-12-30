@@ -191,12 +191,21 @@ impl<'scene> Placed<'scene> {
         Mat4::from_scale_rotation_translation(self.size, self.turn, self.place)
     }
 
-    /// The middle of a ball it's inside, and how far that reaches. A pose can go further than the model does at rest.
-    pub(crate) fn ball(&self) -> (Vec3, f32) {
+    /// Half the size of a level box it's inside, which has the same middle as its ball.
+    pub(crate) fn half_box(&self, whole: &Mat4, (_, reach): (Vec3, f32)) -> Vec3 {
+        if !ptr::eq(self.pose, self.model.rest()) {
+            return Vec3::splat(reach);
+        }
+        let (low, high) = self.model.bounds();
+        Mat3::from_mat4(*whole).abs() * ((high - low) * 0.5)
+    }
+
+    /// The middle of a ball it's inside, by its matrix, and how far that reaches. A pose can go further than the model does at rest.
+    pub(crate) fn ball(&self, whole: &Mat4) -> (Vec3, f32) {
         let (low, high) = self.model.bounds();
         let half = if ptr::eq(self.pose, self.model.rest()) { 0.5 } else { 1.0 };
         let reach = (high - low).length() * half * self.size.abs().max_element();
-        (self.matrix().transform_point3((low + high) * 0.5), reach)
+        (whole.transform_point3((low + high) * 0.5), reach)
     }
 }
 

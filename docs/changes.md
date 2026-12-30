@@ -11,16 +11,23 @@ Any version may break the last. This says what to change for each, then what's n
   light up what's behind it, and shapes morph.
 - **`Stage::new`** takes the queue as well: `Stage::new(device, queue, format)`. A `Pose` replaces the `Vec<Joint>`, which is its `joints`,
   and `Joint` is in `guipui_model::pose`.
+- **Pictures given by a path** come from the folder `shipped` unless `Window::assets` names another, so they show on a phone and in a page.
 - **`handle.load(path, then)`** gets a file that goes along with an application, from the folder `shipped` beside its `Cargo.toml`: on a desk, a
   phone or a page. A phone's project made earlier needs `ios/build-rust.sh` and `android/app/build.gradle.kts` made again to have it.
 - **`Request::HoldPointer`** keeps the pointer where it is and has `App::raw` hear how far the mouse moves, as for looking round in a game.
 - **`Window::frames`** and `Request::Frames` cap how many frames there are, or let go of the screen's pace.
 - **`RawInput::Key`** has the key's `place` on the keyboard as well. Add `..` where you match on it. `RawInput` has `Moved` and `Held`, and
-  `Request` has `HoldPointer`, `Frames` and `Zoom`, for those who match on all of them.
+  `Request` has `HoldPointer`, `Frames`, `Zoom` and `SavePicture`, for those who match on all of them.
+- **`Window::fullscreen`** and `Request::Fullscreen` hide a phone's clock and buttons, as for a game.
 - **`Window::zoom`** and `Request::Zoom` make the whole interface larger or smaller, by as much as you say or to match the window it was
   designed for.
 - **`RawInput::Touch`** has `App::raw` hear fingers too.
+- **`Request::SavePicture`** saves what a window shows as a PNG, as for a script that checks how things look.
 - **`frame.picture(id, width, height)`** is a texture for a `Viewport` to draw into that `image(id)` shows in the interface.
+- **`Viewport::sharpness`** draws a scene with fewer pixels than the screen has, which keeps a phone quick and cool.
+- **`ui.safe_area()`** is how much of each edge is behind a phone's clock, camera or buttons, for what's worked out beside the interface.
+- A `Stage` works out a crowded scene quicker, and small models have simpler shadows and shapes far away too. A model's `wash` covers what
+  it gives off as well as its colours.
 - What a `Stage` draws over a see-through background is see-through there. It was black.
 
 ## 0.6.0

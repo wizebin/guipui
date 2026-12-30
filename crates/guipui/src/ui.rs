@@ -504,6 +504,11 @@ impl<M: Clone> Ui<M> {
         }
     }
 
+    /// How much of each edge the system draws over, for what isn't a component to stay clear of it.
+    pub fn safe_area(&self) -> Insets {
+        self.safe_area
+    }
+
     /// A host calls this with just where a phone's clock and camera are, if it knows. An interface that fills the edges can
     /// put things beside them, inside the safe area.
     pub fn set_covered(&mut self, covered: Vec<Rect>) {

@@ -1,10 +1,11 @@
 //! A model read from a `.glb` file.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
-use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::{fmt, ptr};
 
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::animation::Interpolation;
@@ -47,10 +48,12 @@ impl std::error::Error for Problem {}
 pub(crate) const SHAPES_WIDE: u32 = 1024;
 const MOST_SHAPES: usize = SHAPES_WIDE as usize * 2048;
 /// Below this many triangles, a model is as simple as it needs to be.
-const PLAIN: usize = 400;
-/// How many cells there are across a model that's far away, and one that's only a shadow.
+const PLAIN: usize = 60;
+/// How much of its surface a thinned one must keep. What loses more has thin parts, such as bars, that would be gone.
+const KEPT: f32 = 0.95;
+/// How many cells there are across a model that's far away, and one that's only a shadow, by how fine that is.
 const FAR_CELLS: f32 = 22.0;
-const SHADOW_CELLS: f32 = 36.0;
+pub(crate) const SHADOW_CELLS: [f32; 2] = [36.0, 12.0];
 
 #[derive(Clone, Copy, Debug)]
 struct Bone {
@@ -140,12 +143,19 @@ struct Paint {
     base: Vec4,
 }
 
+/// Triangles that shade others, and whether both of their sides do.
+#[derive(Clone, Debug)]
+pub(crate) struct Cast {
+    pub indices: Range<u32>,
+    pub both_sides: bool,
+}
+
 /// Which triangles to draw for a model that isn't seen well.
 #[derive(Debug)]
 pub(crate) struct Thin {
     pub indices: Vec<u32>,
     pub far: Vec<Piece>,
-    pub shadow: Range<u32>,
+    pub casts: [Vec<Cast>; 2],
 }
 
 /// A model with the colours of its materials. Pictures on its surfaces aren't read from a file.
@@ -163,6 +173,8 @@ pub struct Model {
     paints: Vec<Paint>,
     names: Vec<String>,
     rest: Pose,
+    /// Its bones as it rests, which is how most of what's in a scene is.
+    resting: OnceLock<Vec<Mat4>>,
     parents: Vec<Option<usize>>,
     order: Vec<usize>,
     bones: Vec<Bone>,
@@ -327,6 +339,7 @@ impl Model {
             paints,
             names,
             rest,
+            resting: OnceLock::new(),
             parents,
             order,
             bones,
@@ -414,6 +427,7 @@ impl Model {
     /// As it stands, to be changed for good: a joint's `size` of 0 hides it, for one hat out of several. Clips keep it
     /// wherever they leave that joint alone.
     pub fn rest_mut(&mut self) -> &mut Pose {
+        self.resting = OnceLock::new();
         &mut self.rest
     }
 
@@ -477,9 +491,35 @@ impl Model {
         pose
     }
 
-    pub(crate) fn bones(&self, pose: &Pose) -> Vec<Mat4> {
-        let globals = globals(&pose.joints, &self.parents, &self.order);
-        self.bones.iter().map(|bone| globals.get(bone.node).copied().unwrap_or(Mat4::IDENTITY) * bone.inverse).collect()
+    pub(crate) fn bones(&self, pose: &Pose) -> Cow<'_, [Mat4]> {
+        let made = |pose: &Pose| -> Vec<Mat4> {
+            let globals = globals(&pose.joints, &self.parents, &self.order);
+            let place = |bone: &Bone| globals.get(bone.node).copied().unwrap_or(Mat4::IDENTITY);
+            self.bones.iter().map(|bone| place(bone) * bone.inverse).collect()
+        };
+        if ptr::eq(pose, &self.rest) {
+            return Cow::Borrowed(self.resting.get_or_init(|| made(pose)));
+        }
+        Cow::Owned(made(pose))
+    }
+
+    fn fewer(&self, places: &[Vec3], corners: &[u32], across: f32, only_shape: bool) -> Vec<u32> {
+        let few = thinned(&self.vertices, places, corners, across, only_shape);
+        if surface(places, &few) < surface(places, corners) * KEPT { corners.to_vec() } else { few }
+    }
+
+    /// What only adds light has no shadow.
+    pub(crate) fn casts(&self) -> Vec<Cast> {
+        let mut casts: Vec<Cast> = Vec::new();
+        for Piece { indices, look } in self.pieces.iter().filter(|piece| piece.look.blend != Blend::Adds) {
+            match casts.last_mut() {
+                Some(last) if last.both_sides == look.both_sides && last.indices.end == indices.start => {
+                    last.indices.end = indices.end;
+                }
+                _ => casts.push(Cast { indices: indices.clone(), both_sides: look.both_sides }),
+            }
+        }
+        casts
     }
 
     fn thinned(&self) -> Thin {
@@ -488,18 +528,31 @@ impl Model {
         for piece in &self.pieces {
             let corners = &self.indices[piece.indices.start as usize..piece.indices.end as usize];
             let start = indices.len() as u32;
-            indices.extend(thinned(&self.vertices, &places, corners, FAR_CELLS, false));
+            indices.extend(self.fewer(&places, corners, FAR_CELLS, false));
             far.push(Piece { indices: start..indices.len() as u32, look: piece.look });
         }
-        let start = indices.len() as u32;
-        indices.extend(thinned(&self.vertices, &places, &self.indices, SHADOW_CELLS, true));
-        let shadow = start..indices.len() as u32;
-        Thin { indices, far, shadow }
+        let whole = self.casts();
+        let casts = SHADOW_CELLS.map(|cells| {
+            let mut thin = |Cast { indices: whole, both_sides }: &Cast| {
+                let corners = &self.indices[whole.start as usize..whole.end as usize];
+                let start = indices.len() as u32;
+                indices.extend(self.fewer(&places, corners, cells, true));
+                Cast { indices: start..indices.len() as u32, both_sides: *both_sides }
+            };
+            whole.iter().map(&mut thin).collect()
+        });
+        Thin { indices, far, casts }
     }
 }
 
 fn around(places: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     places.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), place| (low.min(place), high.max(place)))
+}
+
+/// How large all the triangles are together.
+fn surface(places: &[Vec3], corners: &[u32]) -> f32 {
+    let sides = corners.as_chunks::<3>().0.iter().map(|corners| corners.map(|corner| places[corner as usize]));
+    sides.map(|[one, two, three]| (two - one).cross(three - one).length() * 0.5).sum()
 }
 
 fn joined(looks: BTreeMap<Look, Vec<u32>>) -> (Vec<u32>, Vec<Piece>) {
@@ -531,6 +584,7 @@ impl From<Mesh> for Model {
             paints: Vec::new(),
             names: vec![String::new()],
             rest: Pose { joints: vec![Joint::STILL], shapes: Vec::new() },
+            resting: OnceLock::new(),
             parents: vec![None],
             order: vec![0],
             bones: vec![Bone { node: 0, inverse: Mat4::IDENTITY }],
