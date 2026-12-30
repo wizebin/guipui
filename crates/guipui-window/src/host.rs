@@ -1,11 +1,13 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
-#[cfg(target_os = "linux")]
-use std::sync::Arc;
-#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+use std::io;
+use std::rc::Rc;
+#[cfg(target_arch = "wasm32")]
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use accesskit_winit::WindowEvent as AccessAsked;
 use guipui::element::Element;
 #[cfg(target_arch = "wasm32")]
 use guipui::event::Shortcut;
@@ -28,24 +30,33 @@ use guipui_host::{Held, STICK_SCROLL, STICK_SLACK, leaning};
 use objc2::rc::Retained;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
+#[cfg(not(target_arch = "wasm32"))]
+use winit::data_transfer::TypedData;
+use winit::data_transfer::{DataTransferId, TypeHint};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{
-    DeviceEvent, DeviceId, ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+    DeviceEvent, DeviceId, ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, PointerKind as Kind, TouchPhase,
+    WindowEvent,
 };
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, DndAction};
 use winit::keyboard::{Key as WindowKey, NamedKey};
+use winit::monitor::Fullscreen;
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 #[cfg(target_os = "linux")]
 use winit::window::UserAttentionType;
-use winit::window::{CursorGrabMode, Fullscreen, WindowId};
+#[cfg(target_os = "linux")]
+use winit::window::Window as WinitWindow;
+use winit::window::{CursorGrabMode, WindowId};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::OnStarted;
 #[cfg(target_os = "android")]
 use crate::address::back;
 use crate::buzz::buzz as buzz_it;
-use crate::input::{held_key, named_key, other_button, placed, raw_input, unmodified, wheel};
+use crate::input::{
+    By, held_key, moved_by, named_key, other_button, placed, pressed_by, raw_input, taken, unmodified, wheel,
+};
 use crate::link::Link;
 #[cfg(any(target_os = "macos", windows))]
 use crate::menus::bar::Bar;
@@ -63,10 +74,14 @@ use crate::phone::android as phone;
 use crate::phone::ios as phone;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::views::{Said, Saying};
+use crate::proxy::Proxy;
+use crate::reader::Asked as AccessAsked;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::Screen;
 use crate::screen::{Graphics, draw_next, pixels_of};
-#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+use crate::system::carry::path_of;
+#[cfg(target_arch = "wasm32")]
 use crate::system::carry::{Carried, TAKES};
 use crate::system::carry_out::carry_out;
 #[cfg(target_os = "macos")]
@@ -93,12 +108,11 @@ use crate::web::typing::{follow, typed};
 use crate::web::{name_page, page_showing};
 use crate::{
     Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
-    OnResized, OnShowing, OnWindows, Raw, RawInput, Request, RunError, Showing, Tick, Wake, Window,
+    OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick, Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
 const PAD_POLL: Duration = Duration::from_millis(16);
-const CARRY_POLL: Duration = Duration::from_millis(30);
 const SOONEST: Duration = Duration::from_millis(1);
 const PAD_WATCH: Duration = Duration::from_millis(500);
 const MAIN: usize = 0;
@@ -109,6 +123,9 @@ const FROM_VIEW: PointerId = PointerId(u64::MAX);
 const MOST_MISSES: u32 = 20;
 #[cfg(not(target_arch = "wasm32"))]
 const MOST_LOSSES: u32 = 5;
+
+/// Why it never opened, for who ran it, as the event loop keeps the host to itself.
+pub type Failed = Rc<RefCell<Option<RunError>>>;
 
 pub struct Host<M: Clone> {
     main: Pane<M>,
@@ -129,7 +146,8 @@ pub struct Host<M: Clone> {
     ticked: Instant,
     incoming: Option<Incoming<M>>,
     on_windows: Option<OnWindows<M>>,
-    proxy: EventLoopProxy<Wake>,
+    proxy: Proxy,
+    hears: Receiver<Wake>,
     close_requested: Option<CloseRequested<M>>,
     closing: Option<Between<M>>,
     dropped: Option<Dropped<M>>,
@@ -172,7 +190,7 @@ pub struct Host<M: Clone> {
     leans: HashMap<Lean, f32>,
     started: Instant,
     last_pads: Instant,
-    pub failed: Option<RunError>,
+    failed: Failed,
     #[cfg(not(target_arch = "wasm32"))]
     losses: u32,
 }
@@ -184,7 +202,8 @@ impl<M: Clone> Host<M> {
         fonts: Fonts,
         on_message: OnMessage<M>,
         hooks: Hooks<M>,
-        proxy: EventLoopProxy<Wake>,
+        (proxy, hears): (Proxy, Receiver<Wake>),
+        failed: Failed,
     ) -> Host<M> {
         let pads = settings.controllers.then(Pads::open).flatten();
         #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -215,6 +234,7 @@ impl<M: Clone> Host<M> {
             incoming: hooks.incoming,
             on_windows: hooks.windows,
             proxy,
+            hears,
             close_requested: hooks.close_requested,
             closing: hooks.closing,
             dropped: hooks.dropped,
@@ -254,7 +274,7 @@ impl<M: Clone> Host<M> {
             leans: HashMap::new(),
             started: Instant::now(),
             last_pads: Instant::now(),
-            failed: None,
+            failed,
             #[cfg(not(target_arch = "wasm32"))]
             losses: 0,
         }
@@ -310,7 +330,7 @@ impl<M: Clone> Host<M> {
         if let Some(files) = pane.ui.take_carried_out()
             && let Some(open) = &pane.open
         {
-            carry_out(&open.window, files);
+            carry_out(&*open.window, files);
         }
         self.deliver(response.messages);
         response.consumed
@@ -374,6 +394,30 @@ impl<M: Clone> Host<M> {
         );
     }
 
+    fn finger(&mut self, at: usize, finger: u64, phase: TouchPhase, position: Point, pressure: Option<f32>) {
+        let (pointer, pane) = (PointerId(finger + 1), self.pane(at));
+        pane.cursorless = true;
+        match phase {
+            TouchPhase::Started => {
+                pane.fingers.insert(finger);
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                pane.fingers.remove(&finger);
+            }
+            TouchPhase::Moved => {}
+        }
+        self.pressed_by(at, pointer, pressure);
+        self.touched(at, pointer, phase, position);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if phase == TouchPhase::Ended && self.main.ui.typing().is_some_and(|field| field.area.contains(position)) {
+            phone::show_keyboard();
+        }
+        #[cfg(target_arch = "wasm32")]
+        if phase == TouchPhase::Ended && self.pane(at).ui.typing().is_some_and(|field| field.area.contains(position)) {
+            follow(self.pane(at).typing_in_page(), true);
+        }
+    }
+
     #[cfg(any(target_os = "ios", target_os = "android"))]
     fn view_says(&mut self, saying: Saying) {
         let Some(id) = self.main.views.id_of(saying.view) else { return };
@@ -428,9 +472,9 @@ impl<M: Clone> Host<M> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     fn look_at_phone(&mut self) {
         let Some(open) = &self.main.open else { return };
-        let window = &open.window;
+        let window = &*open.window;
         let edges = (phone::safe_area(window), phone::covered(window), phone::keyboard(window));
-        let dark = phone::is_dark(&open.window);
+        let dark = phone::is_dark(&*open.window);
         if self.edges != edges {
             self.edges = edges;
             self.main.redraw();
@@ -445,13 +489,34 @@ impl<M: Clone> Host<M> {
         self.typed_on_screen();
     }
 
-    fn carried_to(&mut self, at: usize, position: Option<Point>) {
+    /// Whether anything would take them there.
+    fn carried_to(&mut self, at: usize, position: Option<Point>) -> bool {
         self.pane(at).carrying = Some(position);
-        let taken = self.handle(at, Event::FilesOver { position }) || self.dropped.is_some();
-        #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-        TAKES.store(taken, Ordering::Relaxed);
-        #[cfg(not(any(target_os = "linux", target_arch = "wasm32")))]
-        let _ = taken;
+        self.handle(at, Event::FilesOver { position }) || self.dropped.is_some()
+    }
+
+    fn files_over(&mut self, event_loop: &dyn ActiveEventLoop, at: usize, id: DataTransferId, position: Option<Point>) {
+        let taken = self.carried_to(at, position);
+        // Their sender may only let them be moved, and what's done with them here is the same.
+        let actions: &[DndAction] = if taken { &[DndAction::Copy, DndAction::Move] } else { &[] };
+        event_loop.set_valid_dnd_actions(id, actions).ok();
+    }
+
+    /// Which files they are can take a while to be told.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn files_told(&mut self, at: usize, told: &dyn TypedData) {
+        let files = match told.try_as_uris() {
+            Err(why) if why.kind() == io::ErrorKind::WouldBlock => return,
+            told => {
+                told.unwrap_or_default().iter().filter_map(|address| path_of(address)).map(File::at).collect::<Vec<_>>()
+            }
+        };
+        self.pane(at).dropping = None;
+        if files.is_empty() {
+            self.carried_away(at);
+        } else {
+            self.drop_in(at, files);
+        }
     }
 
     fn carried_away(&mut self, at: usize) {
@@ -469,69 +534,31 @@ impl<M: Clone> Host<M> {
         }
     }
 
-    fn follow_files(&mut self) {
-        for at in 0..=self.windows.panes.len() {
-            let pane = self.pane(at);
-            let files = std::mem::take(&mut pane.dropped);
-            if !files.is_empty() {
-                self.drop_in(at, files);
-            } else if pane.carrying.is_some() {
-                let position = pane.pointed_at();
-                if position.is_some() && pane.carrying != Some(position) {
-                    self.carried_to(at, position);
-                }
-            }
-        }
-    }
-
-    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-    fn carry(&mut self, carried: Carried) {
-        let held = (0..=self.windows.panes.len()).find(|at| self.pane(*at).carrying.is_some());
-        match carried {
-            Carried::Over { surface, position } => {
-                let over = self.on_surface(surface);
-                if let Some(left) = held.filter(|left| *left != over) {
-                    self.carried_away(left);
-                }
-                self.carried_to(over, Some(position));
-            }
-            Carried::Left => held.into_iter().for_each(|at| self.carried_away(at)),
-            Carried::Dropped(files) => self.drop_in(held.unwrap_or(MAIN), files),
-        }
-    }
-
     #[cfg(target_arch = "wasm32")]
-    #[expect(clippy::unused_self)]
-    fn on_surface(&self, _surface: usize) -> usize {
-        MAIN
+    fn carry(&mut self, carried: Carried) {
+        match carried {
+            Carried::Over { position } => {
+                let taken = self.carried_to(MAIN, Some(position));
+                TAKES.store(taken, Ordering::Relaxed);
+            }
+            Carried::Left => self.carried_away(MAIN),
+            Carried::Dropped(files) => self.drop_in(MAIN, files),
+        }
     }
 
     #[cfg(target_os = "linux")]
-    fn on_surface(&self, surface: usize) -> usize {
-        let is_it = |pane: &Pane<M>| {
-            let handle = pane.open.as_ref().and_then(|open| open.window.window_handle().ok().map(|own| own.as_raw()));
-            matches!(handle, Some(RawWindowHandle::Wayland(own)) if own.surface.as_ptr() as usize == surface)
-        };
-        self.windows.panes.iter().position(is_it).map_or(MAIN, |place| place + 1)
-    }
-
-    #[cfg(target_os = "linux")]
-    fn listen_on_wayland(&mut self, window: &winit::window::Window) {
+    fn listen_on_wayland(&mut self, window: &dyn WinitWindow) {
         let Ok(RawDisplayHandle::Wayland(handle)) = window.display_handle().map(|handle| handle.as_raw()) else {
             return;
         };
-        let proxy = self.proxy.clone();
-        let on_carry = move |carried| {
-            proxy.send_event(Wake::Carried(carried)).ok();
-        };
-        // It's dropped in `exiting`, while the connection is still open.
-        if let Some((wayland, clipboard)) = unsafe { Wayland::listen(handle.display.as_ptr(), Arc::new(on_carry)) } {
+        // It's dropped with the host, while the connection is still open.
+        if let Some((wayland, clipboard)) = unsafe { Wayland::listen(handle.display.as_ptr()) } {
             provide_clipboard(Some(clipboard));
             self.wayland = Some(wayland);
         }
     }
 
-    fn close(&mut self, event_loop: &ActiveEventLoop, why: Closing) {
+    fn close(&mut self, event_loop: &dyn ActiveEventLoop, why: Closing) {
         if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui, why)) {
             event_loop.exit();
         } else {
@@ -539,7 +566,7 @@ impl<M: Clone> Host<M> {
         }
     }
 
-    fn close_asked(&mut self, event_loop: &ActiveEventLoop, at: usize) {
+    fn close_asked(&mut self, event_loop: &dyn ActiveEventLoop, at: usize) {
         if at == MAIN {
             return self.close(event_loop, Closing::Window);
         }
@@ -557,15 +584,15 @@ impl<M: Clone> Host<M> {
         let Some(open) = &pane.open else { return };
         open.window.set_visible(false);
         #[cfg(target_os = "macos")]
-        self.covers.cover(&open.window, false);
+        self.covers.cover(&*open.window, false);
     }
 
     #[cfg(target_arch = "wasm32")]
     #[expect(clippy::unused_self)]
-    fn arrange(&mut self, _event_loop: &ActiveEventLoop) {}
+    fn arrange(&mut self, _event_loop: &dyn ActiveEventLoop) {}
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn arrange(&mut self, event_loop: &ActiveEventLoop) {
+    fn arrange(&mut self, event_loop: &dyn ActiveEventLoop) {
         let Some(on_windows) = &mut self.on_windows else { return };
         self.windows.displays = displays(event_loop);
         on_windows(&mut self.windows);
@@ -582,12 +609,12 @@ impl<M: Clone> Host<M> {
         }
     }
 
-    fn open(&mut self, event_loop: &ActiveEventLoop, at: usize) {
+    fn open(&mut self, event_loop: &dyn ActiveEventLoop, at: usize) {
         let pane = if at == MAIN { &mut self.main } else { &mut self.windows.panes[at - 1] };
         let window = match pane.show(event_loop, &self.proxy, &mut self.graphics) {
             Ok(window) => window,
             Err(why) if at == MAIN => {
-                self.failed = Some(RunError::CannotStart(why));
+                self.failed.replace(Some(RunError::CannotStart(why)));
                 return event_loop.exit();
             }
             Err(why) => {
@@ -597,16 +624,16 @@ impl<M: Clone> Host<M> {
         };
         if pane.settings.cover {
             #[cfg(target_os = "macos")]
-            self.covers.cover(&window, true);
+            self.covers.cover(&*window, true);
             window.set_visible(pane.settings.visible);
         }
-        draw_next(&window);
+        draw_next(&*window);
         self.see_preferences(at);
     }
 
     fn see_preferences(&mut self, at: usize) {
         let Some(open) = &self.pane(at).open else { return };
-        let now = preferences(&open.window);
+        let now = preferences(&*open.window);
         for pane in std::iter::once(&mut self.main).chain(&mut self.windows.panes) {
             if pane.ui.preferences() != now {
                 pane.ui.set_preferences(now);
@@ -620,7 +647,7 @@ impl<M: Clone> Host<M> {
     }
 
     #[cfg(any(target_os = "macos", windows, feature = "tray"))]
-    fn chosen(&mut self, event_loop: &ActiveEventLoop, chosen: Chosen) {
+    fn chosen(&mut self, event_loop: &dyn ActiveEventLoop, chosen: Chosen) {
         let name = match chosen {
             Chosen::Quit => return self.close(event_loop, Closing::Quit),
             Chosen::Apart(name) => {
@@ -663,7 +690,7 @@ impl<M: Clone> Host<M> {
         }
         let proxy = self.proxy.clone();
         listen(move |chosen| {
-            proxy.send_event(Wake::Chosen(chosen)).ok();
+            proxy.send(Wake::Chosen(chosen)).ok();
         });
     }
 
@@ -679,7 +706,7 @@ impl<M: Clone> Host<M> {
         self.hear_menus();
         let proxy = self.proxy.clone();
         system::listen(move |place| {
-            proxy.send_event(Wake::TrayPressed(place)).ok();
+            proxy.send(Wake::TrayPressed(place)).ok();
         });
         match ShownTray::show(look, &mut self.main.ui) {
             Ok(tray) => self.tray = Some(tray),
@@ -700,17 +727,17 @@ impl<M: Clone> Host<M> {
         let pane = self.pane(at);
         let Some(Open { window, access: Some(access), .. }) = &mut pane.open else { return };
         match asked {
-            AccessAsked::InitialTreeRequested => {
+            AccessAsked::Tree => {
                 access.listening = true;
                 access.bridge.forget();
                 pane.announce();
                 #[cfg(target_os = "android")]
                 phone::show_reader_box();
             }
-            AccessAsked::AccessibilityDeactivated => access.listening = false,
-            AccessAsked::ActionRequested(request) => {
+            AccessAsked::Stopped => access.listening = false,
+            AccessAsked::Action(request) => {
                 let Some((id, action)) = access.bridge.requested(&request) else { return };
-                draw_next(window);
+                draw_next(&**window);
                 if let Ok(response) = pane.ui.perform(id, &action) {
                     self.deliver(response.messages);
                 }
@@ -745,7 +772,7 @@ impl<M: Clone> Host<M> {
         if !held {
             return false;
         }
-        if event.logical_key == WindowKey::Named(NamedKey::Space) {
+        if letter(&event.logical_key) == Some(' ') {
             return self.handle(at, Event::Key(Key::Space));
         }
         let marked = letter(&unmodified(event));
@@ -893,7 +920,7 @@ impl<M: Clone> Host<M> {
         }
     }
 
-    fn frame(&mut self, event_loop: &ActiveEventLoop, at: usize) {
+    fn frame(&mut self, event_loop: &dyn ActiveEventLoop, at: usize) {
         #[cfg(target_arch = "wasm32")]
         self.typed_in_page();
         let now = Instant::now();
@@ -981,12 +1008,12 @@ impl<M: Clone> Host<M> {
             }
             Request::Minimize => window.set_minimized(true),
             Request::Maximize(maximized) => window.set_maximized(maximized),
-            Request::Move(corner) => window.set_outer_position(LogicalPosition::new(corner.x, corner.y)),
+            Request::Move(corner) => window.set_outer_position(LogicalPosition::new(corner.x, corner.y).into()),
             Request::Resize(size) => {
-                let _ = window.request_inner_size(LogicalSize::new(size.width, size.height));
+                let _ = window.request_surface_size(LogicalSize::new(size.width, size.height).into());
             }
             #[cfg(any(target_os = "ios", target_os = "android"))]
-            Request::Fullscreen(full) => phone::fill_screen(window, full),
+            Request::Fullscreen(full) => phone::fill_screen(&**window, full),
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             // A page that's asked to leave what it isn't in says it's an error.
             Request::Fullscreen(false) if window.fullscreen().is_none() => {}
@@ -994,7 +1021,7 @@ impl<M: Clone> Host<M> {
             Request::Fullscreen(full) => window.set_fullscreen(full.then_some(Fullscreen::Borderless(None))),
             #[cfg(target_os = "macos")]
             Request::Cover(cover) => {
-                self.covers.cover(window, cover);
+                self.covers.cover(&**window, cover);
             }
             #[cfg(not(target_os = "macos"))]
             Request::Cover(cover) => window.set_fullscreen(cover.then_some(Fullscreen::Borderless(None))),
@@ -1026,7 +1053,7 @@ impl<M: Clone> Host<M> {
             #[cfg(feature = "tray")]
             Request::Tray(_) | Request::PressTray => {}
         }
-        draw_next(window);
+        draw_next(&**window);
     }
 }
 
@@ -1061,82 +1088,10 @@ impl<M: Clone> Host<M> {
     }
 }
 
-impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.main.open.is_some() {
-            #[cfg(target_os = "android")]
-            {
-                self.main.draw_again_on(&mut self.graphics);
-                self.main.covered = false;
-                self.seeing = true;
-            }
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            self.see_preferences(MAIN);
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        portal::listen(self.proxy.clone());
-        self.open(event_loop, MAIN);
-        #[cfg(target_os = "ios")]
-        if let Some(open) = &self.main.open {
-            phone::opened(&open.window);
-        }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        self.main.set_background(self.main.settings.background);
-        if std::env::var_os(PROFILE).is_some() {
-            profile::start();
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(window) = self.main.open.as_ref().map(|open| open.window.clone()) {
-            self.listen_on_wayland(&window);
-        }
-        #[cfg(any(target_os = "macos", windows))]
-        if !self.main.settings.menus.is_empty() || cfg!(target_os = "macos") {
-            self.hear_menus();
-            let menus = std::mem::take(&mut self.main.settings.menus);
-            self.bar =
-                self.main.open.as_ref().map(|open| Bar::show(&menus, &self.main.settings.menu_words, &open.window));
-        }
-        self.started = Instant::now();
-        #[cfg(target_os = "macos")]
-        {
-            self.reopened = Reopened::hear(self.proxy.clone());
-        }
-        #[cfg(feature = "tray")]
-        {
-            let look = self.main.settings.tray.take();
-            self.set_tray(look);
-        }
-    }
-
-    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: DeviceId, event: DeviceEvent) {
-        let (DeviceEvent::MouseMotion { delta: (across, down) }, Some(held)) = (event, self.grabbed) else { return };
-        // A browser's are made to be like the screen's, and a mouse's own are taken for logical ones.
-        let scale = if cfg!(target_arch = "wasm32") { self.main.scale() / self.main.enlarged() } else { 1.0 };
-        let by = Point::new(across as f32 / scale, down as f32 / scale);
-        if let Some(raw) = &mut self.raw {
-            raw(&mut self.main.ui, &RawInput::Moved { by });
-        }
-        // X11 can't keep it still, only inside.
-        if held == CursorGrabMode::Confined
-            && let Some(open) = &self.main.open
-        {
-            let place = LogicalPosition::new(self.main.pointer.x, self.main.pointer.y);
-            open.window.set_cursor_position(place).ok();
-        }
-    }
-
-    /// The surface is taken away as the application is left, which nothing else tells of on Android.
-    #[cfg(target_os = "android")]
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.main.let_go_of_gpu();
-        self.main.covered = true;
-        self.seeing = true;
-    }
-
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, wake: Wake) {
+impl<M: Clone> Host<M> {
+    fn told(&mut self, event_loop: &dyn ActiveEventLoop, wake: Wake) {
         match wake {
-            Wake::Access(event) => self.asked(event.window_id, event.window_event),
+            Wake::Access(event) => self.asked(event.window, event.asked),
             Wake::Look => {}
             #[cfg(any(target_os = "ios", target_os = "android"))]
             Wake::View(saying) => self.view_says(saying),
@@ -1193,7 +1148,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             Wake::Do(Request::PressTray) => self.pressing = true,
             #[cfg(any(target_os = "macos", windows, feature = "tray"))]
             Wake::Chosen(chosen) => self.chosen(event_loop, chosen),
-            #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+            #[cfg(target_arch = "wasm32")]
             Wake::Carried(carried) => self.carry(carried),
             Wake::Link(link) => self.follow_link(&link),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1216,30 +1171,144 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 self.hear_menus();
                 let Some(open) = &self.main.open else { return };
                 if let Some(bar) = self.bar.take() {
-                    bar.hide(&open.window);
+                    bar.hide(&*open.window);
                 }
-                self.bar = Some(Bar::show(&menus, &self.main.settings.menu_words, &open.window));
+                self.bar = Some(Bar::show(&menus, &self.main.settings.menu_words, &*open.window));
             }
             Wake::Do(request) => self.change(MAIN, request),
         }
     }
+}
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+impl<M: Clone> Drop for Host<M> {
+    /// The event loop has stopped, and its connection to the system is still open.
+    fn drop(&mut self) {
+        if let Some(mut closing) = self.closing.take() {
+            closing(&mut self.main.ui);
+        }
+        // `GUIPUI_PROFILE=<file>` saves where the time of the last few seconds went.
+        if let Some((path, report)) = std::env::var_os(PROFILE).zip(profile::report()) {
+            std::fs::write(path, report.text()).ok();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        leave_clipboard();
+        #[cfg(feature = "tray")]
+        self.tray.take();
+        #[cfg(target_os = "linux")]
+        self.wayland.take();
+        self.windows.panes.clear();
+        self.main.viewports.clear();
+        self.main.open = None;
+        self.graphics = None;
+    }
+}
+
+impl<M: Clone> ApplicationHandler for Host<M> {
+    fn resumed(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.see_preferences(MAIN);
+    }
+
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if self.main.open.is_some() {
+            #[cfg(target_os = "android")]
+            {
+                self.main.draw_again_on(&mut self.graphics);
+                self.main.covered = false;
+                self.seeing = true;
+            }
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        portal::listen(self.proxy.clone());
+        self.open(event_loop, MAIN);
+        #[cfg(target_os = "ios")]
+        if let Some(open) = &self.main.open {
+            phone::opened(&open.window);
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.main.set_background(self.main.settings.background);
+        if std::env::var_os(PROFILE).is_some() {
+            profile::start();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(window) = self.main.open.as_ref().map(|open| open.window.clone()) {
+            self.listen_on_wayland(&*window);
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if !self.main.settings.menus.is_empty() || cfg!(target_os = "macos") {
+            self.hear_menus();
+            let menus = std::mem::take(&mut self.main.settings.menus);
+            self.bar =
+                self.main.open.as_ref().map(|open| Bar::show(&menus, &self.main.settings.menu_words, &*open.window));
+        }
+        self.started = Instant::now();
+        #[cfg(target_os = "macos")]
+        {
+            self.reopened = Reopened::hear(self.proxy.clone());
+        }
+        #[cfg(feature = "tray")]
+        {
+            let look = self.main.settings.tray.take();
+            self.set_tray(look);
+        }
+    }
+
+    fn device_event(&mut self, _event_loop: &dyn ActiveEventLoop, _device: Option<DeviceId>, event: DeviceEvent) {
+        let (DeviceEvent::PointerMotion { delta: (across, down) }, Some(held)) = (event, self.grabbed) else { return };
+        // A browser's are made to be like the screen's, and a mouse's own are taken for logical ones.
+        let scale = if cfg!(target_arch = "wasm32") { self.main.scale() / self.main.enlarged() } else { 1.0 };
+        let by = Point::new(across as f32 / scale, down as f32 / scale);
+        if let Some(raw) = &mut self.raw {
+            raw(&mut self.main.ui, &RawInput::Moved { by });
+        }
+        // X11 can't keep it still, only inside.
+        if held == CursorGrabMode::Confined
+            && let Some(open) = &self.main.open
+        {
+            let place = LogicalPosition::new(self.main.pointer.x, self.main.pointer.y);
+            open.window.set_cursor_position(place.into()).ok();
+        }
+    }
+
+    /// The surface is taken away as the application is left, which nothing else tells of on Android.
+    #[cfg(target_os = "android")]
+    fn destroy_surfaces(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        self.main.let_go_of_gpu();
+        self.main.covered = true;
+        self.seeing = true;
+    }
+
+    fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
+        while let Ok(wake) = self.hears.try_recv() {
+            self.told(event_loop, wake);
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(at) = self.find(id) else { return };
-        self.seeing |= matches!(event, WindowEvent::Focused(_) | WindowEvent::Occluded(_) | WindowEvent::Resized(_));
+        self.seeing |=
+            matches!(event, WindowEvent::Focused(_) | WindowEvent::Occluded(_) | WindowEvent::SurfaceResized(_));
         let pane = self.pane(at);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(Open { window, access: Some(access), .. }) = &mut pane.open {
-            access.adapter.process_event(window, &event);
+            access.adapter.follow(&**window, &event);
         }
         let scale = pane.scale();
         if at == MAIN
-            && let Some(input) = raw_input(&event, self.main.pointer, scale)
+            && let Some(input) = raw_input(&event, self.main.pointer, &self.main.fingers, scale)
             && let Some(raw) = &mut self.raw
             && raw(&mut self.main.ui, &input)
         {
-            if let RawInput::Pointer { position } = input {
-                self.main.pointer = position;
+            match input {
+                RawInput::Pointer { position } => self.main.pointer = position,
+                RawInput::Touch { finger, phase: RawTouch::Down, .. } => {
+                    self.main.fingers.insert(finger);
+                }
+                RawInput::Touch { finger, phase: RawTouch::Up | RawTouch::Cancel, .. } => {
+                    self.main.fingers.remove(&finger);
+                }
+                _ => {}
             }
             return;
         }
@@ -1247,19 +1316,40 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         let pane = self.pane(at);
         let pointer = pane.pointer;
         let pen = pen_pressure();
-        let mouse = (PointerId::MOUSE, if pen.is_some() { PointerKind::Pen } else { PointerKind::Mouse });
+        let mouse = |by: By| match by {
+            By::Pen { pressure, .. } => (PointerKind::Pen, pressure),
+            _ => (if pen.is_some() { PointerKind::Pen } else { PointerKind::Mouse }, pen),
+        };
         match event {
             WindowEvent::CloseRequested => self.close_asked(event_loop, at),
-            WindowEvent::HoveredFile(_) if pane.carrying.is_none() => {
-                let position = pane.pointed_at();
-                self.carried_to(at, position);
-            }
-            WindowEvent::HoveredFileCancelled => self.carried_away(at),
-            WindowEvent::DroppedFile(path) => {
-                if pane.dropped.is_empty() {
-                    pane.carrying = Some(pane.pointed_at());
+            WindowEvent::DragEntered { id, position } => {
+                let position = position.map(|position| pane.within(position));
+                if event_loop.data_transfer(id).is_ok_and(|carried| carried.has_type(&TypeHint::UriList)) {
+                    self.files_over(event_loop, at, id, position);
+                } else {
+                    event_loop.set_valid_dnd_actions(id, &[]).ok();
                 }
-                pane.dropped.push(File::at(path));
+            }
+            WindowEvent::DragPosition { id, position, .. } => {
+                let position = Some(pane.within(position));
+                // It's told of again and again while they're held still.
+                if pane.carrying.is_some_and(|before| before != position) {
+                    self.files_over(event_loop, at, id, position);
+                }
+            }
+            WindowEvent::DragLeft { .. } if pane.dropping.is_none() => self.carried_away(at),
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::DragDropped { id, .. } if pane.carrying.is_some() => {
+                pane.dropping = Some(id);
+                if let Err(why) = event_loop.fetch_data_transfer(id, &TypeHint::UriList) {
+                    log::error!("what was dropped can't be read: {why}");
+                    pane.dropping = None;
+                    self.carried_away(at);
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::DataTransferReceived { id, value, .. } if pane.dropping == Some(id) => {
+                self.files_told(at, &*value);
             }
             WindowEvent::Occluded(covered) => pane.covered = covered,
             WindowEvent::ThemeChanged(_) => self.see_preferences(at),
@@ -1276,12 +1366,12 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             }
             // Changing a canvas's size clears it, so it's drawn again before the page next shows it.
             #[cfg(target_arch = "wasm32")]
-            WindowEvent::Resized(_) => {
+            WindowEvent::SurfaceResized(_) => {
                 pane.resizing = true;
                 self.frame(event_loop, at);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            WindowEvent::Resized(size) => {
+            WindowEvent::SurfaceResized(size) => {
                 if let Some(open) = &mut pane.open {
                     if let Screen::Gpu { surface, config, renderer } = &mut open.screen
                         && size.width > 0
@@ -1291,40 +1381,73 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                         (config.width, config.height) = (size.width.min(longest), size.height.min(longest));
                         surface.configure(renderer.device(), config);
                     }
-                    draw_next(&open.window);
+                    draw_next(&*open.window);
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => pane.redraw(),
             WindowEvent::RedrawRequested => self.frame(event_loop, at),
             // It's brought back to where it was held, and only what the mouse itself says counts.
-            WindowEvent::CursorMoved { .. } if held_still => {}
-            WindowEvent::CursorMoved { position, .. } => {
-                let position = Point::new(position.x as f32 / scale, position.y as f32 / scale);
+            WindowEvent::PointerMoved { source, .. }
+                if held_still && !matches!(moved_by(&source), By::Finger { .. }) => {}
+            WindowEvent::PointerEntered { position, kind, .. } if !matches!(kind, Kind::Touch(_)) && !held_still => {
+                let position = pane.within(position);
                 (pane.pointer, pane.cursorless) = (position, false);
-                self.pressed_by(at, mouse.0, pen);
-                self.handle(at, Event::PointerMove { pointer: mouse.0, position, kind: mouse.1 });
+                let kind = if matches!(kind, Kind::TabletTool(_)) { PointerKind::Pen } else { PointerKind::Mouse };
+                self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind });
             }
-            WindowEvent::CursorLeft { .. } => {
-                self.handle(at, Event::PointerLeave);
+            WindowEvent::PointerMoved { position, source, .. } => {
+                let position = pane.within(position);
+                match moved_by(&source) {
+                    By::Finger { finger, pressure } => {
+                        self.finger(at, finger, TouchPhase::Moved, position, pressure);
+                    }
+                    by => {
+                        let (kind, pressure) = mouse(by);
+                        (pane.pointer, pane.cursorless) = (position, false);
+                        self.pressed_by(at, PointerId::MOUSE, pressure);
+                        self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind });
+                    }
+                }
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                self.pressed_by(at, mouse.0, pen);
-                self.handle(
-                    at,
-                    match state {
-                        ElementState::Pressed => {
-                            Event::PointerDown { pointer: mouse.0, position: pointer, kind: mouse.1 }
+            WindowEvent::PointerLeft { position, kind, .. } => match taken(&kind, &pane.fingers) {
+                Some(finger) => {
+                    let position = position.map_or(pointer, |position| pane.within(position));
+                    self.finger(at, finger, TouchPhase::Cancelled, position, None);
+                }
+                None if matches!(kind, Kind::Touch(_)) => {}
+                None => {
+                    self.handle(at, Event::PointerLeave);
+                }
+            },
+            WindowEvent::PointerButton { state, button, position, .. } => {
+                let (position, down) = (pane.within(position), state == ElementState::Pressed);
+                let by = pressed_by(&button);
+                let (kind, pressure) = mouse(by);
+                match by {
+                    By::Finger { finger, pressure } => {
+                        let phase = if down { TouchPhase::Started } else { TouchPhase::Ended };
+                        self.finger(at, finger, phase, position, pressure);
+                    }
+                    By::Mouse(MouseButton::Left) | By::Pen { button: MouseButton::Left, .. } => {
+                        // A held pointer is reported where it was held.
+                        let position = if held_still { pointer } else { position };
+                        self.pressed_by(at, PointerId::MOUSE, pressure);
+                        self.handle(
+                            at,
+                            if down {
+                                Event::PointerDown { pointer: PointerId::MOUSE, position, kind }
+                            } else {
+                                Event::PointerUp { pointer: PointerId::MOUSE, position }
+                            },
+                        );
+                    }
+                    By::Mouse(button) | By::Pen { button, .. } => {
+                        let button = other_button(button);
+                        self.handle(at, Event::Button { button, down, position: pointer, kind });
+                        if down && button == PointerButton::Secondary {
+                            self.handle(at, Event::Secondary { position: pointer });
                         }
-                        ElementState::Released => Event::PointerUp { pointer: mouse.0, position: pointer },
-                    },
-                );
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let down = state == ElementState::Pressed;
-                let button = other_button(button);
-                self.handle(at, Event::Button { button, down, position: pointer, kind: mouse.1 });
-                if down && button == PointerButton::Secondary {
-                    self.handle(at, Event::Secondary { position: pointer });
+                    }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1336,32 +1459,13 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             WindowEvent::PinchGesture { delta, .. } => {
                 self.handle(at, Event::Pinch { position: pointer, by: 1.0 + delta as f32 });
             }
-            WindowEvent::Touch(touch) => {
-                let pointer = PointerId(touch.id + 1);
-                let position = Point::new(touch.location.x as f32 / scale, touch.location.y as f32 / scale);
-                pane.cursorless = true;
-                self.pressed_by(at, pointer, touch.force.map(|force| force.normalized() as f32));
-                self.touched(at, pointer, touch.phase, position);
-                #[cfg(any(target_os = "ios", target_os = "android"))]
-                if touch.phase == TouchPhase::Ended
-                    && self.main.ui.typing().is_some_and(|field| field.area.contains(position))
-                {
-                    phone::show_keyboard();
-                }
-                #[cfg(target_arch = "wasm32")]
-                if touch.phase == TouchPhase::Ended
-                    && self.pane(at).ui.typing().is_some_and(|field| field.area.contains(position))
-                {
-                    follow(self.pane(at).typing_in_page(), true);
-                }
-            }
             WindowEvent::ModifiersChanged(held) => {
                 let state = held.state();
                 pane.modifiers = Modifiers {
                     shift: state.shift_key(),
                     control: state.control_key(),
                     alt: state.alt_key(),
-                    meta: state.super_key(),
+                    meta: state.meta_key(),
                 };
                 let modifiers = pane.modifiers;
                 self.handle(at, Event::Modifiers(modifiers));
@@ -1392,27 +1496,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         }
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(mut closing) = self.closing.take() {
-            closing(&mut self.main.ui);
-        }
-        // `GUIPUI_PROFILE=<file>` saves where the time of the last few seconds went.
-        if let Some((path, report)) = std::env::var_os(PROFILE).zip(profile::report()) {
-            std::fs::write(path, report.text()).ok();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        leave_clipboard();
-        #[cfg(feature = "tray")]
-        self.tray.take();
-        #[cfg(target_os = "linux")]
-        self.wayland.take();
-        self.windows.panes.clear();
-        self.main.viewports.clear();
-        self.main.open = None;
-        self.graphics = None;
-    }
-
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         // A controller doesn't wake the window, so it wakes itself to look, less often when none is connected. On a phone it
         // does, and what's held is all there is to look after.
         let now = Instant::now();
@@ -1433,10 +1517,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         waits.extend(panes.filter_map(|pane| pane.due_in(now)));
         #[cfg(any(target_os = "ios", target_os = "android"))]
         self.look_at_phone();
-        self.follow_files();
         self.tell_showing();
-        let carrying = (0..=self.windows.panes.len()).any(|at| self.pane(at).carrying.is_some());
-        waits.extend(carrying.then_some(CARRY_POLL));
         if let Some(idle) = &mut self.idle {
             idle(&mut self.main.ui);
         }
@@ -1477,11 +1558,11 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             let draws = pane.draws_in(now).is_some_and(|wait| wait.is_zero());
             let Some(open) = &pane.open else { continue };
             // Windows can resize a window without asking for a redraw, as when its display changes.
-            let size = pixels_of(&open.window);
+            let size = pixels_of(&*open.window);
             let shown = size.width > 0 && size.height > 0;
             let resized = shown && pane.inner != (size.width, size.height);
             if resized || due || draws {
-                draw_next(&open.window);
+                draw_next(&*open.window);
                 pane.asked_at.get_or_insert(now);
             }
         }

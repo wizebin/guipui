@@ -33,7 +33,7 @@ fn layer(view: &UIView) -> Option<MetalLayer> {
 
 impl Drawable {
     /// To be drawn on next. `config` is what the surface was last configured with.
-    pub fn next(window: &Window, config: &wgpu::SurfaceConfiguration, device: &wgpu::Device) -> Option<Drawable> {
+    pub fn next(window: &dyn Window, config: &wgpu::SurfaceConfiguration, device: &wgpu::Device) -> Option<Drawable> {
         let layer = layer(&*view(window)?)?;
         // Configuring the surface puts it back.
         layer.set_presents_with_transaction(true);

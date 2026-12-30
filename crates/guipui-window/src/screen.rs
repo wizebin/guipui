@@ -10,7 +10,8 @@ use softbuffer::SoftBufferError;
 use wgpu::util::new_instance_with_webgpu_detection;
 use winit::dpi::PhysicalSize;
 #[cfg(target_arch = "wasm32")]
-use winit::platform::web::WindowExtWebSys;
+use winit::platform::web::WindowExtWeb;
+use winit::window::Window;
 
 use crate::Frames;
 #[cfg(target_os = "android")]
@@ -26,9 +27,9 @@ use crate::phone::views::Tell;
 #[cfg(target_arch = "wasm32")]
 use crate::web::Making;
 
-pub type Shared = Arc<winit::window::Window>;
+pub type Shared = Arc<dyn Window>;
 
-pub fn draw_next(#[cfg_attr(target_os = "ios", expect(unused_variables))] window: &winit::window::Window) {
+pub fn draw_next(#[cfg_attr(target_os = "ios", expect(unused_variables))] window: &dyn Window) {
     #[cfg(target_os = "ios")]
     clock::draw_next();
     #[cfg(not(target_os = "ios"))]
@@ -64,7 +65,7 @@ impl Frame {
     pub fn next(
         surface: &wgpu::Surface,
         #[cfg_attr(not(target_os = "ios"), expect(unused_variables))] (window, config, device): (
-            &winit::window::Window,
+            &dyn Window,
             &wgpu::SurfaceConfiguration,
             &wgpu::Device,
         ),
@@ -161,7 +162,7 @@ pub fn gpu_screen(shared: &mut Option<Graphics>, window: &Shared, transparent: b
 
 fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, transparent: bool) -> Option<Screen> {
     let Graphics { adapter, device, queue, .. } = graphics;
-    let physical = pixels_of(window);
+    let physical = pixels_of(&**window);
     let mut config = surface.get_default_config(adapter, physical.width.max(1), physical.height.max(1))?;
     config.present_mode = wgpu::PresentMode::AutoVsync;
     // sRGB, so blending happens in linear light.
@@ -194,14 +195,14 @@ fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, 
 
 /// iOS counts only what's inside the safe area as the window's inside, and draws on all of it.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
-    if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
+pub fn pixels_of(window: &dyn Window) -> PhysicalSize<u32> {
+    if cfg!(target_os = "ios") { window.outer_size() } else { window.surface_size() }
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
-    let told = window.inner_size();
-    match window.canvas().as_ref().and_then(room_of) {
+pub fn pixels_of(window: &dyn Window) -> PhysicalSize<u32> {
+    let told = window.surface_size();
+    match window.canvas().and_then(|canvas| room_of(&canvas)) {
         Some(room) => page_pixels(told, room, window.scale_factor()),
         None => told,
     }

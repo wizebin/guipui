@@ -2,16 +2,16 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
-use winit::event_loop::EventLoopProxy;
 
 use crate::Wake;
 use crate::link::Link;
+use crate::proxy::Proxy;
 
 const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
 const DIRECT: u32 = u32::from_be_bytes(*b"----");
 
 pub struct Kept {
-    proxy: EventLoopProxy<Wake>,
+    proxy: Proxy,
 }
 
 define_class!(
@@ -31,7 +31,7 @@ define_class!(
             let address: Option<Retained<NSAppleEventDescriptor>> =
                 unsafe { msg_send![event, paramDescriptorForKeyword: DIRECT] };
             if let Some(address) = address.and_then(|address| address.stringValue()) {
-                let _ = self.ivars().proxy.send_event(Wake::Link(Link::parse(&address.to_string())));
+                let _ = self.ivars().proxy.send(Wake::Link(Link::parse(&address.to_string())));
             }
         }
     }
@@ -39,7 +39,7 @@ define_class!(
 
 impl Links {
     /// Hears of links for as long as it's kept.
-    pub fn hear(proxy: EventLoopProxy<Wake>) -> Option<Retained<Links>> {
+    pub fn hear(proxy: Proxy) -> Option<Retained<Links>> {
         let made = Links::alloc(MainThreadMarker::new()?).set_ivars(Kept { proxy });
         // SAFETY: NSObject's own `init`.
         let links: Retained<Links> = unsafe { msg_send![super(made), init] };

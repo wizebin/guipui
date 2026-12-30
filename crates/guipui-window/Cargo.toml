@@ -20,14 +20,15 @@ dialogs = ["dep:rfd"]
 testing = ["guipui/testing"]
 
 [dependencies]
-accesskit_winit = "0.34.3"
+accesskit = "0.25.2"
 guipui = { path = "../guipui" }
 guipui-accesskit = { path = "../guipui-accesskit" }
 guipui-gpu = { path = "../guipui-gpu" }
 guipui-host = { path = "../guipui-host" }
 guipui-wgpu = { path = "../guipui-wgpu" }
 wgpu = "27"
-winit = "0.30"
+# For panels on a Mac, which 0.30 has none of. A beta can change under us, so it's held to one.
+winit = "=0.31.0-beta.5"
 log = "0.4"
 pollster = "0.4"
 web-time = "1.1"
@@ -41,7 +42,6 @@ rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], o
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-accesskit = "0.25.2"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 wgpu = { version = "27", features = ["webgl"] }
@@ -54,6 +54,7 @@ version = "0.3"
 features = ["Blob", "Clipboard", "ClipboardEvent", "DataTransfer", "DragEvent", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "MouseEvent", "PointerEvent", "Url", "CompositionEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "History", "HtmlCanvasElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "Navigator", "Screen", "Storage", "VisualViewport", "Window", "Node", "Performance", "Response", "Text", "console"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+accesskit_unix = "0.24.2"
 rustix = { version = "1", features = ["event"] }
 zbus = "5"
 muda = { version = "0.22.3", default-features = false, optional = true }
@@ -63,10 +64,12 @@ smithay-client-toolkit = { version = "0.19.2", default-features = false }
 muda = { version = "0.22.3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+accesskit_windows = "0.35.3"
 drag = "2.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+accesskit_macos = "0.27.3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSAccessibility", "NSView", "NSWindow", "NSWorkspace", "objc2-quartz-core"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
@@ -74,6 +77,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-graphics"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+accesskit_ios = "0.3"
 metal = "0.32"
 block2 = { version = "0.6", optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
@@ -85,12 +89,12 @@ objc2-game-controller = { version = "0.3", default-features = false, features = 
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIAccessibility", "UIAccessibilityConstants", "UIApplication", "UIFeedbackGenerator", "UIGeometry", "UIImpactFeedbackGenerator", "UIInterface", "UINotificationFeedbackGenerator", "UIOpenURLContext", "UIResponder", "UIScene", "UISceneOptions", "UISceneSession", "UIScrollView", "UISelectionFeedbackGenerator", "UITextField", "UITextInput", "UITextInputTraits", "UITextView", "UITraitCollection", "UIView", "UIWindow", "UIWindowScene", "block2", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-accesskit_winit = { version = "0.34.3", features = ["accesskit_android"] }
+accesskit_android = { version = "0.10", features = ["embedded-dex"] }
 # What winit starts with. It says how much of the edges the system keeps from this one on.
 android-activity = "0.6.2"
 android_system_properties = "0.1"
 jni = "0.22"
-winit = { version = "0.30", features = ["android-game-activity"] }
+winit = { version = "=0.31.0-beta.5", features = ["android-game-activity"] }
 
 [dev-dependencies]
 guipui = { path = "../guipui", features = ["testing"] }

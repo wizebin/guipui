@@ -2,35 +2,36 @@
 
 use guipui::platform::Preferences;
 #[cfg(any(target_os = "macos", windows))]
-use winit::window::{Theme, Window};
+use winit::window::Theme;
+use winit::window::Window;
 
 #[cfg(target_os = "macos")]
-pub fn preferences(window: &Window) -> Preferences {
+pub fn preferences(window: &dyn Window) -> Preferences {
     crate::system::macos::preferences(window.theme().map(|theme| theme == Theme::Dark))
 }
 
 #[cfg(windows)]
-pub fn preferences(window: &Window) -> Preferences {
+pub fn preferences(window: &dyn Window) -> Preferences {
     windows::preferences(window.theme().map(|theme| theme == Theme::Dark))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn preferences(_window: &winit::window::Window) -> Preferences {
+pub fn preferences(_window: &dyn Window) -> Preferences {
     crate::web::preferences()
 }
 
 #[cfg(target_os = "linux")]
-pub fn preferences(_window: &winit::window::Window) -> Preferences {
+pub fn preferences(_window: &dyn Window) -> Preferences {
     crate::system::portal::preferences()
 }
 
 #[cfg(target_os = "ios")]
-pub fn preferences(window: &winit::window::Window) -> Preferences {
+pub fn preferences(window: &dyn Window) -> Preferences {
     crate::phone::ios::preferences(window)
 }
 
 #[cfg(target_os = "android")]
-pub fn preferences(window: &winit::window::Window) -> Preferences {
+pub fn preferences(window: &dyn Window) -> Preferences {
     crate::phone::android::preferences(window)
 }
 

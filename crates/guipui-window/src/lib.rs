@@ -30,6 +30,8 @@ pub mod pad;
 mod pane;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub mod phone;
+mod proxy;
+mod reader;
 mod screen;
 pub mod shipped;
 pub mod started;
@@ -52,7 +54,6 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use accesskit_winit::Event as AccessEvent;
 use guipui::element::Element;
 use guipui::event::{Event, Key};
 use guipui::file::File;
@@ -70,13 +71,11 @@ use guipui::ui::{Options, Ui};
 use guipui_host::{LINE_PIXELS, default_families};
 #[cfg(target_os = "ios")]
 use winit::event::TouchPhase;
-use winit::event_loop::{EventLoop, EventLoopProxy};
+use winit::event_loop::EventLoop;
 #[cfg(target_os = "android")]
 use winit::platform::android::EventLoopBuilderExtAndroid;
 #[cfg(target_os = "macos")]
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-#[cfg(target_arch = "wasm32")]
-use winit::platform::web::EventLoopExtWebSys;
 
 #[cfg(all(feature = "testing", feature = "dialogs", not(target_arch = "wasm32")))]
 use crate::dialog::DialogAsked;
@@ -84,7 +83,7 @@ use crate::dialog::DialogAsked;
 use crate::handover::first;
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
 use crate::handover::{hand_over, listen};
-use crate::host::Host;
+use crate::host::{Failed, Host};
 use crate::link::Link;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::link::address_among;
@@ -102,8 +101,10 @@ use crate::phone::android::activity;
 use crate::phone::ios;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::views::{self, Saying};
+use crate::proxy::Proxy;
+use crate::reader::Event as AccessEvent;
 use crate::started::Started;
-#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 use crate::system::carry::Carried;
 #[cfg(target_os = "macos")]
 use crate::system::links::Links;
@@ -440,7 +441,7 @@ enum Asked {
 
 #[derive(Clone)]
 enum Wakes {
-    Window(EventLoopProxy<Wake>),
+    Window(Proxy),
     #[cfg(feature = "testing")]
     Bench(Sender<Asked>),
 }
@@ -448,7 +449,7 @@ enum Wakes {
 impl Waker {
     pub fn wake(&self) {
         match &self.0 {
-            Wakes::Window(window) => drop(window.send_event(Wake::Look)),
+            Wakes::Window(window) => drop(window.send(Wake::Look)),
             #[cfg(feature = "testing")]
             Wakes::Bench(_) => {}
         }
@@ -456,7 +457,7 @@ impl Waker {
 
     pub fn request(&self, request: Request) {
         match &self.0 {
-            Wakes::Window(window) => drop(window.send_event(Wake::Do(request))),
+            Wakes::Window(window) => drop(window.send(Wake::Do(request))),
             #[cfg(feature = "testing")]
             Wakes::Bench(asked) => drop(asked.send(Asked::Window(request))),
         }
@@ -491,7 +492,7 @@ enum Wake {
     Chosen(Chosen),
     #[cfg(feature = "tray")]
     TrayPressed(Option<Rect>),
-    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    #[cfg(target_arch = "wasm32")]
     Carried(Carried),
     #[cfg(any(target_os = "ios", target_os = "android"))]
     View(Saying),
@@ -502,12 +503,6 @@ enum Wake {
     Slid(Option<Point>),
     #[cfg(target_os = "macos")]
     Reopened,
-}
-
-impl From<AccessEvent> for Wake {
-    fn from(event: AccessEvent) -> Wake {
-        Wake::Access(event)
-    }
 }
 
 /// What an application can ask of its window while it's open, through a `Handle`.
@@ -899,7 +894,7 @@ fn start<M: Clone + 'static>(
     {
         return Ok(());
     }
-    let mut builder = EventLoop::with_user_event();
+    let mut builder = EventLoop::builder();
     #[cfg(target_os = "ios")]
     ios::prepare();
     #[cfg(target_os = "android")]
@@ -918,57 +913,61 @@ fn start<M: Clone + 'static>(
     // Kept until everything below has been dropped: on Wayland, freeing what's on the GPU after the connection has closed
     // crashes, and the event loop closes it as it returns.
     let _connection = event_loop.owned_display_handle();
+    let (proxy, hears) = Proxy::new(event_loop.create_proxy());
     #[cfg(target_arch = "wasm32")]
-    prepare(event_loop.create_proxy(), window.hash_links);
+    prepare(proxy.clone(), window.hash_links);
     #[cfg(target_os = "ios")]
-    ios::hear(event_loop.create_proxy());
+    ios::hear(proxy.clone());
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    views::hear(event_loop.create_proxy());
+    views::hear(proxy.clone());
     #[cfg(target_os = "macos")]
-    let links = window.scheme.as_ref().and_then(|_| Links::hear(event_loop.create_proxy()));
+    let links = window.scheme.as_ref().and_then(|_| Links::hear(proxy.clone()));
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     {
         if let Some(address) = &followed {
-            let _ = event_loop.create_proxy().send_event(Wake::Link(Link::parse(address)));
+            let _ = proxy.clone().send(Wake::Link(Link::parse(address)));
         }
         if let Some(scheme) = &reused {
-            let proxy = event_loop.create_proxy();
+            let proxy = proxy.clone();
             listen(scheme, move |address| {
                 let shown = [Wake::Do(Request::Visible(true)), Wake::Do(Request::Focus)];
                 for wake in [Wake::Link(Link::parse(address))].into_iter().chain(shown) {
-                    let _ = proxy.send_event(wake);
+                    let _ = proxy.send(wake);
                 }
             });
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(first) = first {
-        let (proxy, scheme) = (event_loop.create_proxy(), own_scheme(&window));
+        let (proxy, scheme) = (proxy.clone(), own_scheme(&window));
         first.listen(move |said| {
             let Some(started) = Started::read(said) else { return };
             let link = scheme.as_ref().and_then(|scheme| address_among(scheme, started.arguments.iter().cloned()));
             let told = link.map_or(Wake::Started(started), |address| Wake::Link(Link::parse(&address)));
             for wake in [told, Wake::Do(Request::Visible(true)), Wake::Do(Request::Focus)] {
-                let _ = proxy.send_event(wake);
+                let _ = proxy.send(wake);
             }
         });
     }
-    let waker = Waker(Wakes::Window(event_loop.create_proxy()));
+    let waker = Waker(Wakes::Window(proxy.clone()));
     let Parts { root, on_message, hooks } = parts(waker, &mut window);
     let fonts = window.load_fonts();
-    #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
-    let mut host = Host::new(window, root, fonts, on_message, hooks, event_loop.create_proxy());
+    let failed = Failed::default();
+    let host = Box::new(Host::new(window, root, fonts, on_message, hooks, (proxy, hears), failed.clone()));
     #[cfg(target_arch = "wasm32")]
-    event_loop.spawn_app(host);
+    match event_loop.into_register() {
+        Ok(page) => page.register_app(host),
+        Err(_) => return Err(RunError::CannotStart("the page has no event loop".to_owned())),
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let ran = event_loop.run_app(&mut host);
+        let ran = event_loop.run_app(host);
         #[cfg(target_os = "macos")]
         if links.is_some() {
             Links::stop();
         }
         ran.map_err(|why| RunError::Stopped(why.to_string()))?;
-        if let Some(why) = host.failed.take() {
+        if let Some(why) = failed.take() {
             return Err(why);
         }
     }

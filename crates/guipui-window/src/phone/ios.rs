@@ -23,7 +23,6 @@ use objc2_ui_kit::{
     UITextSpellCheckingType, UITextView, UITextViewDelegate, UITraitEnvironment, UIUserInterfaceStyle, UIView,
     UIWindowScene, UIWindowSceneDelegate,
 };
-use winit::event_loop::EventLoopProxy;
 use winit::platform::ios::{ScreenEdge, StatusBarStyle, WindowExtIOS};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -33,10 +32,11 @@ use crate::link::Link;
 use crate::phone::mirror::{Held, Mirror};
 use crate::phone::native;
 use crate::phone::{clock, is_light};
+use crate::proxy::Proxy;
 use crate::screen::Shared;
 use crate::typed::Typed;
 
-static PROXY: OnceLock<EventLoopProxy<Wake>> = OnceLock::new();
+static PROXY: OnceLock<Proxy> = OnceLock::new();
 
 /// Neither the system's notifications nor its fields keep what they tell.
 static HEARER: OnceLock<MainThreadBound<Retained<Keyboard>>> = OnceLock::new();
@@ -46,7 +46,7 @@ static KEYBOARD: AtomicU32 = AtomicU32::new(f32::MAX.to_bits());
 
 fn wake(wake: Wake) {
     if let Some(proxy) = PROXY.get() {
-        let _ = proxy.send_event(wake);
+        let _ = proxy.send(wake);
     }
 }
 
@@ -173,7 +173,7 @@ struct Writer {
 }
 
 impl Writer {
-    fn made(window: &Window, main: MainThreadMarker) -> Option<Writer> {
+    fn made(window: &dyn Window, main: MainThreadMarker) -> Option<Writer> {
         let area = Area::alloc(main).set_ivars(Cell::new(None));
         // SAFETY: the `init` it has from what it's made from.
         let area: Retained<Area> = unsafe { msg_send![super(area), init] };
@@ -228,7 +228,7 @@ impl Writer {
 
 /// Gives the keyboard what's in the field that has the focus, and shows or hides it as that changes.
 #[expect(deprecated, reason = "what replaces it is only in the newest iOS")]
-pub fn follow(window: &Window, typing: Option<Typing>) {
+pub fn follow(window: &dyn Window, typing: Option<Typing>) {
     let Some(main) = MainThreadMarker::new() else { return };
     // Its delegate is told of each change as it's made, and only wakes the application.
     WRITER.with_borrow_mut(|kept| {
@@ -292,7 +292,7 @@ pub fn prepare() {
     let _ = Scene::class();
 }
 
-pub fn hear(proxy: EventLoopProxy<Wake>) {
+pub fn hear(proxy: Proxy) {
     let _ = PROXY.set(proxy);
     let Some(main) = MainThreadMarker::new() else { return };
     // SAFETY: NSObject's own `init`, and a method that takes the notification it's given.
@@ -309,7 +309,7 @@ pub fn hear(proxy: EventLoopProxy<Wake>) {
     }
 }
 
-pub fn view(window: &Window) -> Option<Retained<UIView>> {
+pub fn view(window: &dyn Window) -> Option<Retained<UIView>> {
     let RawWindowHandle::UiKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
     // SAFETY: winit's own view, which is there for as long as its window.
     unsafe { Retained::retain(handle.ui_view.as_ptr().cast()) }
@@ -317,7 +317,7 @@ pub fn view(window: &Window) -> Option<Retained<UIView>> {
 
 /// winit makes windows that are in no scene, and those aren't shown.
 pub fn opened(window: &Shared) {
-    let (Some(main), Some(shown)) = (MainThreadMarker::new(), view(window).and_then(|view| view.window())) else {
+    let (Some(main), Some(shown)) = (MainThreadMarker::new(), view(&**window).and_then(|view| view.window())) else {
         return;
     };
     let scenes = UIApplication::sharedApplication(main).connectedScenes();
@@ -328,7 +328,7 @@ pub fn opened(window: &Shared) {
 }
 
 /// In pixels.
-pub fn safe_area(window: &Window) -> Insets {
+pub fn safe_area(window: &dyn Window) -> Insets {
     let Some(shown) = view(window).and_then(|view| view.window()) else { return Insets::ZERO };
     let (safe, scale) = (shown.safeAreaInsets(), window.scale_factor() as f32);
     Insets {
@@ -340,7 +340,7 @@ pub fn safe_area(window: &Window) -> Insets {
 }
 
 /// Just where the clock and the camera are, in pixels. Only iOS 27.1 and later say.
-pub fn covered(window: &Window) -> Vec<Rect> {
+pub fn covered(window: &dyn Window) -> Vec<Rect> {
     let asked = sel!(reservedRegionsOfKind:);
     let (Some(view), Some(kinds)) = (view(window), AnyClass::get(c"UIViewReservedRegionKind")) else {
         return Vec::new();
@@ -363,18 +363,18 @@ pub fn covered(window: &Window) -> Vec<Rect> {
 }
 
 /// How much of the window it covers, in pixels.
-pub fn keyboard(window: &Window) -> f32 {
+pub fn keyboard(window: &dyn Window) -> f32 {
     let height = view(window).map_or(0.0, |view| view.bounds().size.height as f32);
     (height - f32::from_bits(KEYBOARD.load(Ordering::Relaxed))).max(0.0) * window.scale_factor() as f32
 }
 
-pub fn is_dark(window: &Window) -> Option<bool> {
+pub fn is_dark(window: &dyn Window) -> Option<bool> {
     // SAFETY: it only asks.
     let style = view(window).map(|view| unsafe { view.traitCollection().userInterfaceStyle() });
     style.filter(|style| *style != UIUserInterfaceStyle::Unspecified).map(|style| style == UIUserInterfaceStyle::Dark)
 }
 
-pub fn preferences(window: &Window) -> Preferences {
+pub fn preferences(window: &dyn Window) -> Preferences {
     Preferences {
         dark: is_dark(window),
         less_motion: UIAccessibilityIsReduceMotionEnabled(),
@@ -383,13 +383,13 @@ pub fn preferences(window: &Window) -> Preferences {
     }
 }
 
-pub fn show_clock_on(window: &Window, background: Color) {
+pub fn show_clock_on(window: &dyn Window, background: Color) {
     let style = if is_light(background) { StatusBarStyle::DarkContent } else { StatusBarStyle::LightContent };
     window.set_preferred_status_bar_style(style);
 }
 
 /// Hides the clock, and has a swipe from an edge be the application's own the first time, as a thumb at play makes many.
-pub fn fill_screen(window: &Window, full: bool) {
+pub fn fill_screen(window: &dyn Window, full: bool) {
     window.set_prefers_status_bar_hidden(full);
     let edges = if full { ScreenEdge::ALL } else { ScreenEdge::NONE };
     window.set_preferred_screen_edges_deferring_system_gestures(edges);

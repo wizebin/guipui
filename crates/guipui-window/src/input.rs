@@ -1,12 +1,16 @@
+use std::collections::HashSet;
+
 use guipui::event::{Key, PointerButton};
 use guipui::geometry::Point;
 use guipui::platform::Cursor;
 use guipui_host::LINE_PIXELS;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::cursor::CursorIcon;
+use winit::dpi::PhysicalPosition;
+use winit::event::{
+    ButtonSource, ElementState, Force, KeyEvent, MouseButton, MouseScrollDelta, PointerKind as WindowPointer,
+    PointerSource, WindowEvent,
+};
 use winit::keyboard::{Key as WindowKey, KeyCode, NamedKey, PhysicalKey};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-use winit::window::CursorIcon;
 
 use crate::{RawButton, RawInput, RawKey, RawTouch};
 
@@ -69,7 +73,7 @@ pub fn other_button(button: MouseButton) -> PointerButton {
         MouseButton::Middle => PointerButton::Middle,
         MouseButton::Back => PointerButton::Back,
         MouseButton::Forward => PointerButton::Forward,
-        MouseButton::Other(which) => PointerButton::Other(which),
+        other => PointerButton::Other(other as u16),
     }
 }
 
@@ -78,6 +82,7 @@ pub fn wheel(delta: &MouseScrollDelta, scale: f32, step: f32) -> Point {
     match delta {
         MouseScrollDelta::LineDelta(across, down) => Point::new(-across * step, -down * step),
         MouseScrollDelta::PixelDelta(by) => Point::new(-by.x as f32 / scale, -by.y as f32 / scale),
+        _ => Point::ZERO,
     }
 }
 
@@ -88,7 +93,7 @@ pub fn unmodified(event: &KeyEvent) -> WindowKey {
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn unmodified(event: &KeyEvent) -> WindowKey {
-    event.key_without_modifiers()
+    event.key_without_modifiers.clone()
 }
 
 /// A browser says only what the key made. Where that isn't a plain letter or digit, as with Option on a Mac, the key's
@@ -116,8 +121,8 @@ pub fn placed(key: PhysicalKey) -> Option<char> {
 /// winit's names for keys are those of browsers, but for these.
 fn place_of(key: PhysicalKey) -> String {
     match key {
-        PhysicalKey::Code(KeyCode::SuperLeft) => "MetaLeft".to_owned(),
-        PhysicalKey::Code(KeyCode::SuperRight) => "MetaRight".to_owned(),
+        PhysicalKey::Code(KeyCode::MetaLeft) => "MetaLeft".to_owned(),
+        PhysicalKey::Code(KeyCode::MetaRight) => "MetaRight".to_owned(),
         PhysicalKey::Code(code) => format!("{code:?}"),
         PhysicalKey::Unidentified(_) => String::new(),
     }
@@ -130,12 +135,12 @@ fn raw_key(event: &KeyEvent) -> RawKey {
         WindowKey::Named(NamedKey::Shift) => RawKey::Shift,
         WindowKey::Named(NamedKey::Control) => RawKey::Control,
         WindowKey::Named(NamedKey::Alt) => RawKey::Alt,
-        WindowKey::Named(NamedKey::Super) => RawKey::Meta,
+        WindowKey::Named(NamedKey::Meta) => RawKey::Meta,
+        WindowKey::Character(typed) if typed == " " => RawKey::Known(Key::Space),
         WindowKey::Character(typed) => {
             let letter = typed.chars().flat_map(char::to_lowercase).next();
             letter.map_or(RawKey::Other, |letter| RawKey::Known(Key::Character(letter)))
         }
-        WindowKey::Named(NamedKey::Space) => RawKey::Known(Key::Space),
         _ => named_key(&key).map_or(RawKey::Other, RawKey::Known),
     }
 }
@@ -163,23 +168,81 @@ pub fn cursor_icon(cursor: Cursor) -> CursorIcon {
     }
 }
 
-pub fn raw_input(event: &WindowEvent, position: Point, scale: f32) -> Option<RawInput> {
-    Some(match event {
-        WindowEvent::CursorMoved { position, .. } => {
-            RawInput::Pointer { position: Point::new(position.x as f32 / scale, position.y as f32 / scale) }
+/// What moved or pressed. A pen moves the same pointer as a mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum By {
+    Mouse(MouseButton),
+    Pen { pressure: Option<f32>, button: MouseButton },
+    Finger { finger: u64, pressure: Option<f32> },
+}
+
+fn pressed(force: Option<&Force>) -> Option<f32> {
+    force.map(|force| force.normalized(None) as f32)
+}
+
+pub fn moved_by(source: &PointerSource) -> By {
+    match source {
+        PointerSource::Touch { finger_id, force } => {
+            By::Finger { finger: finger_id.into_raw() as u64, pressure: pressed(force.as_ref()) }
         }
-        WindowEvent::MouseInput { state, button, .. } => {
+        PointerSource::TabletTool { data, .. } => {
+            By::Pen { pressure: pressed(data.force.as_ref()), button: MouseButton::Left }
+        }
+        _ => By::Mouse(MouseButton::Left),
+    }
+}
+
+pub fn pressed_by(source: &ButtonSource) -> By {
+    let button = source.clone().mouse_button().unwrap_or(MouseButton::Left);
+    match source {
+        ButtonSource::Touch { finger_id, force } => {
+            By::Finger { finger: finger_id.into_raw() as u64, pressure: pressed(force.as_ref()) }
+        }
+        ButtonSource::TabletTool { data, .. } => By::Pen { pressure: pressed(data.force.as_ref()), button },
+        _ => By::Mouse(button),
+    }
+}
+
+/// The finger that left, if it's one of those that are `down`: the system took it, or it would have been let go of first.
+pub fn taken(kind: &WindowPointer, down: &HashSet<u64>) -> Option<u64> {
+    let WindowPointer::Touch(finger) = kind else { return None };
+    Some(finger.into_raw() as u64).filter(|finger| down.contains(finger))
+}
+
+pub fn raw_input(event: &WindowEvent, pointer: Point, down: &HashSet<u64>, scale: f32) -> Option<RawInput> {
+    let place = |position: &PhysicalPosition<f64>| Point::new(position.x as f32 / scale, position.y as f32 / scale);
+    Some(match event {
+        WindowEvent::PointerMoved { position, source, .. } => match moved_by(source) {
+            By::Finger { finger, .. } => RawInput::Touch { finger, phase: RawTouch::Move, position: place(position) },
+            _ => RawInput::Pointer { position: place(position) },
+        },
+        WindowEvent::PointerButton { state, button, position, .. } => {
+            let is_down = *state == ElementState::Pressed;
+            let button = match pressed_by(button) {
+                By::Finger { finger, .. } => {
+                    let phase = if is_down { RawTouch::Down } else { RawTouch::Up };
+                    return Some(RawInput::Touch { finger, phase, position: place(position) });
+                }
+                By::Mouse(button) | By::Pen { button, .. } => button,
+            };
             let button = match button {
                 MouseButton::Left => RawButton::Left,
                 MouseButton::Right => RawButton::Right,
                 MouseButton::Middle => RawButton::Middle,
                 MouseButton::Back => RawButton::Back,
                 MouseButton::Forward => RawButton::Forward,
-                MouseButton::Other(_) => return None,
+                _ => return None,
             };
-            RawInput::Button { button, down: *state == ElementState::Pressed, position }
+            RawInput::Button { button, down: is_down, position: place(position) }
         }
-        WindowEvent::MouseWheel { delta, .. } => RawInput::Wheel { delta: wheel(delta, scale, LINE_PIXELS), position },
+        WindowEvent::PointerLeft { kind, position, .. } => RawInput::Touch {
+            finger: taken(kind, down)?,
+            phase: RawTouch::Cancel,
+            position: position.as_ref().map_or(pointer, place),
+        },
+        WindowEvent::MouseWheel { delta, .. } => {
+            RawInput::Wheel { delta: wheel(delta, scale, LINE_PIXELS), position: pointer }
+        }
         WindowEvent::KeyboardInput { event, .. } => {
             let text = event.text.as_ref().filter(|text| !text.chars().any(char::is_control));
             RawInput::Key {
@@ -190,16 +253,6 @@ pub fn raw_input(event: &WindowEvent, position: Point, scale: f32) -> Option<Raw
                 place: place_of(event.physical_key),
             }
         }
-        WindowEvent::Touch(touch) => RawInput::Touch {
-            finger: touch.id,
-            phase: match touch.phase {
-                TouchPhase::Started => RawTouch::Down,
-                TouchPhase::Moved => RawTouch::Move,
-                TouchPhase::Ended => RawTouch::Up,
-                TouchPhase::Cancelled => RawTouch::Cancel,
-            },
-            position: Point::new(touch.location.x as f32 / scale, touch.location.y as f32 / scale),
-        },
         WindowEvent::Focused(focused) => RawInput::Focus(*focused),
         _ => return None,
     })
@@ -221,8 +274,8 @@ mod tests {
             (KeyCode::ShiftLeft, "ShiftLeft"),
             (KeyCode::ControlRight, "ControlRight"),
             (KeyCode::AltLeft, "AltLeft"),
-            (KeyCode::SuperLeft, "MetaLeft"),
-            (KeyCode::SuperRight, "MetaRight"),
+            (KeyCode::MetaLeft, "MetaLeft"),
+            (KeyCode::MetaRight, "MetaRight"),
             (KeyCode::Backquote, "Backquote"),
             (KeyCode::BracketLeft, "BracketLeft"),
             (KeyCode::IntlBackslash, "IntlBackslash"),

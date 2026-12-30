@@ -6,7 +6,7 @@ pub use system::carry_out;
 use winit::window::Window;
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn carry_out(_window: &Window, _files: Vec<File>) {}
+pub fn carry_out(_window: &dyn Window, _files: Vec<File>) {}
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -98,11 +98,11 @@ mod system {
     }
 
     #[cfg(windows)]
-    fn carry(window: &Window, paths: Vec<PathBuf>, picture: Vec<u8>) -> Result<(), drag::Error> {
-        start_drag(window, DragItem::Files(paths), Image::Raw(picture), |_, _| {}, Options::default())
+    fn carry(window: &dyn Window, paths: Vec<PathBuf>, picture: Vec<u8>) -> Result<(), drag::Error> {
+        start_drag(&window, DragItem::Files(paths), Image::Raw(picture), |_, _| {}, Options::default())
     }
 
-    pub fn carry_out(window: &Window, files: Vec<File>) {
+    pub fn carry_out(window: &dyn Window, files: Vec<File>) {
         let drag = DRAGS.fetch_add(1, Ordering::Relaxed);
         let temporary = std::env::temp_dir();
         if drag == 0 {

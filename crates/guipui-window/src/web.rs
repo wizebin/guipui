@@ -20,8 +20,8 @@ use web_sys::{
     ClipboardEvent, Document, DragEvent, Element, Event, EventTarget, FileList, HtmlCanvasElement, KeyboardEvent,
     MediaQueryList, PointerEvent, Response,
 };
-use winit::event_loop::EventLoopProxy;
 
+use crate::proxy::Proxy;
 use crate::screen::{Graphics, Shared, draw_next, first};
 use crate::system::carry::{Carried, takes};
 use crate::{Showing, Wake};
@@ -181,7 +181,7 @@ pub(crate) fn hear_files(canvas: &HtmlCanvasElement) {
             let corner = shown.get_bounding_client_rect();
             let position =
                 Point::new(event.client_x() as f32 - corner.x() as f32, event.client_y() as f32 - corner.y() as f32);
-            wake(Wake::Carried(Carried::Over { surface: 0, position }));
+            wake(Wake::Carried(Carried::Over { position }));
         });
     }
     hear(Some(canvas.clone()), "dragleave", false, |_: DragEvent| wake(Wake::Carried(Carried::Left)));
@@ -243,14 +243,14 @@ fn hear_pens() {
     }
 }
 
-pub(crate) fn make_graphics(window: Shared, proxy: EventLoopProxy<Wake>) -> Making {
+pub(crate) fn make_graphics(window: Shared, proxy: Proxy) -> Making {
     let making = Making::default();
     let made = making.clone();
     spawn_local(async move {
         let graphics = first(&window).await;
         *made.borrow_mut() = Some(graphics);
-        proxy.send_event(Wake::Look).ok();
-        draw_next(&window);
+        proxy.send(Wake::Look).ok();
+        draw_next(&*window);
     });
     making
 }
@@ -308,14 +308,14 @@ fn pasted(event: &ClipboardEvent) -> Option<()> {
 }
 
 thread_local! {
-    static PROXY: RefCell<Option<EventLoopProxy<Wake>>> = const { RefCell::new(None) };
+    static PROXY: RefCell<Option<Proxy>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn wake(wake: Wake) {
-    PROXY.with_borrow(|proxy| proxy.as_ref().map(|proxy| proxy.send_event(wake).ok()));
+    PROXY.with_borrow(|proxy| proxy.as_ref().map(|proxy| proxy.send(wake).ok()));
 }
 
-pub(crate) fn prepare(proxy: EventLoopProxy<Wake>, hash_links: bool) {
+pub(crate) fn prepare(proxy: Proxy, hash_links: bool) {
     address::hear_links(hash_links);
     // A page shows nothing of a panic otherwise.
     panic::set_hook(Box::new(|about| {

@@ -6,15 +6,15 @@ use std::sync::{Arc, OnceLock};
 use guipui::geometry::Rect;
 use guipui::id::NodeId;
 use guipui::native::{Data, Native, NativeView, Ways};
-use winit::event_loop::EventLoopProxy;
 
 use crate::Wake;
 #[cfg(target_os = "android")]
 use crate::phone::android::{has_views, place, tell};
 #[cfg(target_os = "ios")]
 use crate::phone::native::{has_views, place, tell};
+use crate::proxy::Proxy;
 
-static PROXY: OnceLock<EventLoopProxy<Wake>> = OnceLock::new();
+static PROXY: OnceLock<Proxy> = OnceLock::new();
 
 /// What a view is told. The numbers are in `Guipui.swift` and `Guipui.kt` too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,13 +62,13 @@ pub struct Views {
     focused: Option<NodeId>,
 }
 
-pub fn hear(proxy: EventLoopProxy<Wake>) {
+pub fn hear(proxy: Proxy) {
     let _ = PROXY.set(proxy);
 }
 
 pub fn wake(wake: Wake) {
     if let Some(proxy) = PROXY.get() {
-        let _ = proxy.send_event(wake);
+        let _ = proxy.send(wake);
     }
 }
 

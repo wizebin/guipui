@@ -68,7 +68,7 @@ impl Bar {
     pub fn show(
         menus: &[Menu],
         #[cfg_attr(windows, expect(unused_variables))] words: &MenuWords,
-        window: &Window,
+        window: &dyn Window,
     ) -> Bar {
         let bar = muda::Menu::new();
         let mut items = Items::default();
@@ -99,7 +99,7 @@ impl Bar {
         Bar { menu: bar, items }
     }
 
-    pub fn hide(&self, window: &Window) {
+    pub fn hide(&self, window: &dyn Window) {
         #[cfg(target_os = "macos")]
         {
             let _ = window;
@@ -114,7 +114,7 @@ impl Bar {
 }
 
 #[cfg(windows)]
-fn handle(window: &Window) -> Option<isize> {
+fn handle(window: &dyn Window) -> Option<isize> {
     match window.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         _ => None,

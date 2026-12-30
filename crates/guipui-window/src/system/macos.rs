@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use guipui::geometry::Point;
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use objc2::MainThreadMarker;
@@ -14,7 +13,7 @@ use winit::platform::macos::WindowExtMacOS;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
-pub fn keep_frames_unstretched(window: &Window, background: Color) {
+pub fn keep_frames_unstretched(window: &dyn Window, background: Color) {
     let Ok(handle) = window.window_handle() else { return };
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
     // SAFETY: winit hands out a live `NSView`, on the main thread, and the window outlives this call.
@@ -28,16 +27,6 @@ pub fn keep_frames_unstretched(window: &Window, background: Color) {
         layer.setContentsGravity(unsafe { kCAGravityBottomLeft });
         layer.setBackgroundColor(Some(&color));
     }
-}
-
-pub fn pointer_in(window: &Window) -> Option<Point> {
-    let handle = window.window_handle().ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return None };
-    // SAFETY: as above.
-    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-    let at = view.convertPoint_fromView(view.window()?.mouseLocationOutsideOfEventStream(), None);
-    let scale = window.scale_factor();
-    Some(Point::new((at.x * scale) as f32, (at.y * scale) as f32))
 }
 
 pub fn preferences(dark: Option<bool>) -> Preferences {
@@ -70,7 +59,7 @@ pub struct Covers {
 }
 
 impl Covers {
-    pub fn cover(&mut self, window: &Window, cover: bool) {
+    pub fn cover(&mut self, window: &dyn Window, cover: bool) {
         let Some(app) = MainThreadMarker::new().map(NSApplication::sharedApplication) else { return };
         if cover && self.windows.is_empty() {
             self.before = Some(app.presentationOptions());

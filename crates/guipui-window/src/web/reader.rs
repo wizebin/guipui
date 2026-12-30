@@ -5,13 +5,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use accesskit::{Action, ActionData, ActionRequest, Live, Node, NodeId, Role, Toggled, TreeId, TreeUpdate};
-use accesskit_winit::{Event as Asked, WindowEvent as Asks};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{Element, Event, HtmlCanvasElement, HtmlInputElement, KeyboardEvent, MouseEvent};
 use winit::window::WindowId;
 
 use crate::Wake;
+use crate::reader::{Asked as Asks, Event as Asked};
 use crate::web::typing::{self, focus, keep_focus, pass_on};
 use crate::web::{canvas, document, hear, wake};
 
@@ -192,9 +192,9 @@ fn id_of(element: &Element) -> Option<NodeId> {
 }
 
 fn ask(action: Action, id: NodeId, data: Option<ActionData>) {
-    let Some(window_id) = with(|page| page.window) else { return };
+    let Some(window) = with(|page| page.window) else { return };
     let request = ActionRequest { action, target_tree: TreeId::ROOT, target_node: id, data };
-    wake(Wake::Access(Asked { window_id, window_event: Asks::ActionRequested(request) }));
+    wake(Wake::Access(Asked { window, asked: Asks::Action(request) }));
 }
 
 fn target(event: &Event) -> Option<(NodeId, Element)> {
@@ -471,7 +471,7 @@ impl Adapter {
     /// A page isn't told whether anything reads it, so it's always there to be read.
     pub fn new(window: WindowId) -> Adapter {
         PAGE.set(canvas().and_then(|canvas| Page::new(window, canvas)));
-        wake(Wake::Access(Asked { window_id: window, window_event: Asks::InitialTreeRequested }));
+        wake(Wake::Access(Asked { window, asked: Asks::Tree }));
         Adapter { last: f64::MIN, waits: false }
     }
 

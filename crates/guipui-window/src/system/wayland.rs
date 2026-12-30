@@ -1,18 +1,16 @@
-//! Copying, pasting and dropped files on Wayland, which winit leaves out. They need the window's own connection, because
+//! Copying and pasting on Wayland. They need the window's own connection, because
 //! the system answers only the client whose window is in front.
 
-use std::ffi::{OsString, c_void};
+use std::ffi::c_void;
 use std::fs::File as OpenFile;
 use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
 use std::os::fd::OwnedFd;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{JoinHandle, spawn};
 use std::time::{Duration, Instant};
 
-use guipui::file::File;
-use guipui::geometry::Point;
 use guipui::platform::Platform;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -33,7 +31,7 @@ use smithay_client_toolkit::reexports::client::protocol::wl_seat::{self, Capabil
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 
-use crate::system::carry::{Carried, takes};
+use crate::system::carry::path_of;
 
 const FILES: &str = "text/uri-list";
 const COPIED: &str = "x-special/gnome-copied-files";
@@ -43,8 +41,6 @@ const PATIENCE: Timespec = Timespec { tv_sec: 1, tv_nsec: 0 };
 /// Everything waits while another application hands something over, and it may never end.
 const LONGEST: Duration = Duration::from_secs(10);
 const MOST_BYTES: usize = 1 << 28;
-
-type OnCarry = Arc<dyn Fn(Carried) + Send + Sync>;
 
 struct Seat {
     seat: WlSeat,
@@ -64,44 +60,14 @@ struct Shared {
 
 struct State {
     shared: Arc<Mutex<Shared>>,
-    on_carry: OnCarry,
-    carrying: Option<(usize, bool)>,
-    dropping: Option<JoinHandle<()>>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn hex(digit: u8) -> Option<u8> {
-    char::from(digit).to_digit(16).map(|value| value as u8)
-}
-
-fn decoded(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    let mut made = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        let pair = bytes.get(at + 1).copied().and_then(hex).zip(bytes.get(at + 2).copied().and_then(hex));
-        match (bytes[at], pair) {
-            (b'%', Some((high, low))) => {
-                made.push(high * 16 + low);
-                at += 3;
-            }
-            (plain, _) => {
-                made.push(plain);
-                at += 1;
-            }
-        }
-    }
-    made
-}
-
 fn paths(list: &[u8]) -> Vec<PathBuf> {
-    let list = String::from_utf8_lossy(list);
-    let files = list.lines().filter_map(|line| line.trim_end().strip_prefix("file://"));
-    let after_computer = files.filter_map(|rest| rest.find('/').map(|start| &rest[start..]));
-    after_computer.map(|path| PathBuf::from(OsString::from_vec(decoded(path)))).collect()
+    String::from_utf8_lossy(list).lines().filter_map(path_of).collect()
 }
 
 pub fn address_of(file: &Path) -> String {
@@ -139,88 +105,32 @@ fn read_all(pipe: ReadPipe) -> Option<Vec<u8>> {
     None
 }
 
-fn accept(offer: &DragOffer, wanted: bool) {
-    offer.accept_mime_type(offer.serial, wanted.then(|| FILES.to_owned()));
-    let action = if wanted { DndAction::Copy } else { DndAction::None };
-    offer.set_actions(action, action);
-}
-
 impl State {
-    fn finish_dropping(&mut self) {
-        if let Some(dropping) = self.dropping.take() {
-            dropping.join().ok();
-        }
-    }
-
     fn latest(&self, seat: &WlSeat, serial: u32) {
         lock(&self.shared).latest = Some((seat.clone(), serial));
     }
-
-    fn drag(&self, device: &WlDataDevice) -> Option<DragOffer> {
-        let shared = lock(&self.shared);
-        let seat = shared.seats.iter().find(|seat| seat.device.inner() == device)?;
-        seat.device.data().drag_offer()
-    }
 }
 
+/// winit has a device of its own that files are dragged to.
 impl DataDeviceHandler for State {
     fn enter(
         &mut self,
         _connection: &Connection,
         _queue: &QueueHandle<State>,
-        device: &WlDataDevice,
-        x: f64,
-        y: f64,
-        surface: &WlSurface,
+        _device: &WlDataDevice,
+        _x: f64,
+        _y: f64,
+        _surface: &WlSurface,
     ) {
-        let Some(offer) = self.drag(device) else { return };
-        let has_files = offer.with_mime_types(|kinds| kinds.iter().any(|kind| kind == FILES));
-        // Until the window has said, which it does for each move.
-        accept(&offer, has_files);
-        let surface = surface.id().as_ptr() as usize;
-        self.carrying = has_files.then_some((surface, true));
-        if has_files {
-            (self.on_carry)(Carried::Over { surface, position: Point::new(x as f32, y as f32) });
-        }
     }
 
-    fn leave(&mut self, _connection: &Connection, _queue: &QueueHandle<State>, _device: &WlDataDevice) {
-        if self.carrying.take().is_some() {
-            (self.on_carry)(Carried::Left);
-        }
-    }
+    fn leave(&mut self, _connection: &Connection, _queue: &QueueHandle<State>, _device: &WlDataDevice) {}
 
-    fn motion(&mut self, _connection: &Connection, _queue: &QueueHandle<State>, device: &WlDataDevice, x: f64, y: f64) {
-        let Some((surface, accepted)) = self.carrying else { return };
-        (self.on_carry)(Carried::Over { surface, position: Point::new(x as f32, y as f32) });
-        if let Some(offer) = self.drag(device).filter(|_| accepted != takes()) {
-            accept(&offer, !accepted);
-            self.carrying = Some((surface, !accepted));
-        }
-    }
+    fn motion(&mut self, _connection: &Connection, _queue: &QueueHandle<State>, _: &WlDataDevice, _x: f64, _y: f64) {}
 
     fn selection(&mut self, _connection: &Connection, _queue: &QueueHandle<State>, _device: &WlDataDevice) {}
 
-    fn drop_performed(&mut self, connection: &Connection, _queue: &QueueHandle<State>, device: &WlDataDevice) {
-        let Some(offer) = self.drag(device).filter(|_| self.carrying.take().is_some()) else { return };
-        let on_carry = self.on_carry.clone();
-        // Finishing a drop that nothing was accepted from is an error that closes the application.
-        if offer.selected_action.is_empty() {
-            on_carry(Carried::Left);
-            return;
-        }
-        let Ok(pipe) = offer.receive(FILES.to_owned()) else { return on_carry(Carried::Left) };
-        connection.flush().ok();
-        let connection = connection.clone();
-        self.finish_dropping();
-        self.dropping = Some(spawn(move || {
-            let dropped = read_all(pipe).map(|list| paths(&list)).unwrap_or_default();
-            offer.finish();
-            connection.flush().ok();
-            let files: Vec<_> = dropped.into_iter().map(File::at).collect();
-            on_carry(if files.is_empty() { Carried::Left } else { Carried::Dropped(files) });
-        }));
-    }
+    fn drop_performed(&mut self, _connection: &Connection, _queue: &QueueHandle<State>, _device: &WlDataDevice) {}
 }
 
 impl DataOfferHandler for State {
@@ -453,7 +363,7 @@ impl Wayland {
     /// # Safety
     ///
     /// `display` has to be a `wl_display` that outlives what this gives back.
-    pub unsafe fn listen(display: *mut c_void, on_carry: OnCarry) -> Option<(Wayland, Box<dyn Platform>)> {
+    pub unsafe fn listen(display: *mut c_void) -> Option<(Wayland, Box<dyn Platform>)> {
         let connection = Connection::from_backend(unsafe { Backend::from_foreign_display(display.cast()) });
         let (globals, mut events) = registry_queue_init::<State>(&connection).ok()?;
         let queue = events.handle();
@@ -465,15 +375,12 @@ impl Wayland {
             let device = manager.get_data_device(&queue, &seat);
             lock(&shared).seats.push(Seat { seat, device, keyboard: None, pointer: None });
         }
-        let mut state = State { shared: shared.clone(), on_carry, carrying: None, dropping: None };
+        let mut state = State { shared: shared.clone() };
         // Seats say what they have, so the first press is heard.
         events.roundtrip(&mut state).ok()?;
         let (stopped, stop) = pipe().ok()?;
         let listening = connection.clone();
-        let thread = spawn(move || {
-            listen(&listening, events, &mut state, &stopped);
-            state.finish_dropping();
-        });
+        let thread = spawn(move || listen(&listening, events, &mut state, &stopped));
         let clipboard = Clipboard { connection, queue, manager, shared };
         Some((Wayland { stop: Some(stop), thread: Some(thread) }, Box::new(clipboard)))
     }

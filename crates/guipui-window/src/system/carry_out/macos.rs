@@ -28,7 +28,7 @@ define_class!(
     }
 );
 
-pub fn carry(window: &Window, paths: Vec<PathBuf>, picture: Vec<u8>) -> Result<(), &'static str> {
+pub fn carry(window: &dyn Window, paths: Vec<PathBuf>, picture: Vec<u8>) -> Result<(), &'static str> {
     let main = MainThreadMarker::new().ok_or("only the main thread can drag")?;
     let handle = window.window_handle().map_err(|_| "it has closed")?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return Err("it isn't AppKit's") };

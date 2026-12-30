@@ -7,11 +7,11 @@ use std::thread;
 use std::time::Duration;
 
 use guipui::platform::Preferences;
-use winit::event_loop::EventLoopProxy;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::Wake;
+use crate::proxy::Proxy as Host;
 use crate::system::wayland::address_of;
 
 const APPEARANCE: &str = "org.freedesktop.appearance";
@@ -25,9 +25,9 @@ pub fn preferences() -> Preferences {
     *TOLD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn listen(proxy: EventLoopProxy<Wake>) {
+pub fn listen(host: Host) {
     let (first, answered) = channel();
-    thread::spawn(move || follow(&proxy, &first).ok());
+    thread::spawn(move || follow(&host, &first).ok());
     wait(&answered);
 }
 
@@ -72,7 +72,7 @@ fn read(portal: &Proxy) -> Preferences {
     }
 }
 
-fn follow(proxy: &EventLoopProxy<Wake>, first: &Sender<()>) -> zbus::Result<()> {
+fn follow(host: &Host, first: &Sender<()>) -> zbus::Result<()> {
     let session = Connection::session()?;
     let path = "/org/freedesktop/portal/desktop";
     let portal = Proxy::new(&session, "org.freedesktop.portal.Desktop", path, "org.freedesktop.portal.Settings")?;
@@ -80,7 +80,7 @@ fn follow(proxy: &EventLoopProxy<Wake>, first: &Sender<()>) -> zbus::Result<()> 
     loop {
         *TOLD.lock().unwrap_or_else(PoisonError::into_inner) = read(&portal);
         first.send(()).ok();
-        if proxy.send_event(Wake::Preferences).is_err() || changes.next().is_none() {
+        if host.send(Wake::Preferences).is_err() || changes.next().is_none() {
             return Ok(());
         }
     }

@@ -3,11 +3,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-#[cfg(not(target_arch = "wasm32"))]
-use accesskit_winit::Adapter;
 use guipui::element::Element;
 use guipui::event::Modifiers;
-use guipui::file::File;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use guipui::geometry::Insets;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
@@ -29,14 +26,19 @@ use guipui_gpu::mesh::Picture;
 #[cfg(not(target_arch = "wasm32"))]
 use guipui_host::clipboard::SystemClipboard;
 use web_time::{Duration, Instant};
+use winit::cursor::Cursor as WindowCursor;
+use winit::data_transfer::DataTransferId;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-use winit::monitor::MonitorHandle;
+use winit::event_loop::ActiveEventLoop;
+use winit::icon::RgbaIcon;
+use winit::monitor::{Fullscreen, MonitorHandle};
 #[cfg(target_arch = "wasm32")]
-use winit::platform::web::WindowAttributesExtWebSys;
+use winit::platform::web::WindowAttributesWeb;
 #[cfg(windows)]
-use winit::platform::windows::WindowAttributesExtWindows;
-use winit::window::{Fullscreen, WindowAttributes, WindowId, WindowLevel};
+use winit::platform::windows::WindowAttributesWindows;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use winit::window::{ImeCapabilities, ImeEnableRequest};
+use winit::window::{ImeRequest, ImeRequestData, Window as WinitWindow, WindowAttributes, WindowId, WindowLevel};
 
 use crate::app::Handle;
 use crate::input::cursor_icon;
@@ -49,12 +51,14 @@ use crate::phone::ios::{self, covered, fill_screen, keyboard, safe_area, show_cl
 use crate::phone::reader;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::views::Views;
+use crate::proxy::Proxy;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::reader::{Adapter, Asks};
 use crate::screen::{Frame, Graphics, Screen, Shared, draw_next, pixels_of, present, present_mode, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
 use crate::steps::Steps;
 use crate::store::check;
-use crate::system::carry::pointer_in;
 #[cfg(target_os = "macos")]
 use crate::system::macos;
 use crate::viewport::Shown;
@@ -64,7 +68,7 @@ use crate::web::reader::Adapter;
 use crate::web::typing;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
-use crate::{Clock, Frames, Request, Wake, Waker, Wakes, Window};
+use crate::{Clock, Frames, Request, Waker, Wakes, Window};
 
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
@@ -82,7 +86,7 @@ pub struct Open {
 impl Open {
     /// How many it's drawn with, or none while it's minimised.
     fn pixels(&self) -> Option<(u32, u32)> {
-        let physical = pixels_of(&self.window);
+        let physical = pixels_of(&*self.window);
         let longest = match &self.screen {
             Screen::Gpu { renderer, .. } => renderer.device().limits().max_texture_dimension_2d,
             _ => u32::MAX,
@@ -116,7 +120,12 @@ pub struct Pane<M: Clone> {
     fitted: Option<Size>,
     pub pointer: Point,
     pub carrying: Option<Option<Point>>,
-    pub dropped: Vec<File>,
+    /// Files were let go of over it, and which they are has yet to be told.
+    pub dropping: Option<DataTransferId>,
+    /// The fingers that are down.
+    pub fingers: HashSet<u64>,
+    /// The system was told where what's typed goes.
+    typing: bool,
     cursor: Cursor,
     pub cursorless: bool,
     /// Where to save what the next frame shows.
@@ -169,7 +178,9 @@ fn placed(attributes: WindowAttributes, settings: &Window, display: Option<&Moni
     }
     let Some(display) = display else { return attributes };
     let scale = display.scale_factor();
-    let (corner, size) = (display.position(), display.size());
+    let Some((corner, size)) = display.position().zip(display.current_video_mode().map(|mode| mode.size())) else {
+        return attributes;
+    };
     let own = LogicalSize::new(settings.width, settings.height).to_physical::<f64>(scale);
     let x = f64::from(corner.x) + (f64::from(size.width) - own.width) * 0.5;
     let y = f64::from(corner.y) + (f64::from(size.height) - own.height) * 0.5;
@@ -202,6 +213,24 @@ fn beat(last: Instant, now: Instant, apart: Duration) -> Instant {
     if due <= now && now.duration_since(due) < apart { due } else { now }
 }
 
+/// Has the letters that several keys make shown where they'll be, which on a phone is for its own field to do.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn tell_of_typing(window: &dyn WinitWindow, already: bool, place: ImeRequestData) {
+    let request = if already {
+        ImeRequest::Update(place)
+    } else {
+        let able = ImeCapabilities::new().with_cursor_area();
+        let Some(request) = ImeEnableRequest::new(able, place) else { return };
+        ImeRequest::Enable(request)
+    };
+    window.request_ime_update(request).ok();
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn tell_of_typing(window: &dyn WinitWindow, _already: bool, place: ImeRequestData) {
+    window.request_ime_update(ImeRequest::Update(place)).ok();
+}
+
 impl<M: Clone> Pane<M> {
     pub fn new(name: &str, settings: Window, root: Element<M>, fonts: &Fonts) -> Pane<M> {
         let mut ui = settings.shows(Ui::new(size_of(&settings), root)).with_measure(fonts.clone());
@@ -224,7 +253,9 @@ impl<M: Clone> Pane<M> {
             fitted: None,
             pointer: Point::ZERO,
             carrying: None,
-            dropped: Vec::new(),
+            dropping: None,
+            fingers: HashSet::new(),
+            typing: false,
             cursor: Cursor::Default,
             cursorless: false,
             shot: None,
@@ -249,10 +280,10 @@ impl<M: Clone> Pane<M> {
         }
     }
 
-    pub fn pointed_at(&self) -> Option<Point> {
-        let at = pointer_in(&self.open.as_ref()?.window)?;
+    /// Where in the interface something of the system's is.
+    pub fn within(&self, position: PhysicalPosition<f64>) -> Point {
         let scale = self.scale();
-        Some(Point::new(at.x / scale, at.y / scale))
+        Point::new(position.x as f32 / scale, position.y as f32 / scale)
     }
 
     pub fn is(&self, id: WindowId) -> bool {
@@ -268,7 +299,7 @@ impl<M: Clone> Pane<M> {
 
     pub fn redraw(&self) {
         if let Some(open) = &self.open {
-            draw_next(&open.window);
+            draw_next(&*open.window);
         }
     }
 
@@ -294,16 +325,16 @@ impl<M: Clone> Pane<M> {
 
     pub fn show(
         &mut self,
-        event_loop: &ActiveEventLoop,
-        proxy: &EventLoopProxy<Wake>,
+        event_loop: &dyn ActiveEventLoop,
+        proxy: &Proxy,
         #[cfg_attr(target_arch = "wasm32", expect(unused_variables))] graphics: &mut Option<Graphics>,
     ) -> Result<Shared, String> {
         self.fetches = Some(Handle::new(Some(Waker(Wakes::Window(proxy.clone())))));
         let settings = &self.settings;
         let display = settings.display.and_then(|id| find(event_loop, id));
-        let mut attributes = winit::window::Window::default_attributes()
+        let mut attributes = WindowAttributes::default()
             .with_title(&settings.title)
-            .with_inner_size(LogicalSize::new(settings.width, settings.height))
+            .with_surface_size(LogicalSize::new(settings.width, settings.height))
             .with_decorations(settings.decorated)
             .with_resizable(settings.resizable)
             .with_transparent(settings.transparent)
@@ -311,7 +342,8 @@ impl<M: Clone> Pane<M> {
             .with_window_level(level(settings.on_top));
         #[cfg(windows)]
         {
-            attributes = attributes.with_skip_taskbar(!settings.in_dock);
+            let own = WindowAttributesWindows::default().with_skip_taskbar(!settings.in_dock);
+            attributes = attributes.with_platform_attributes(Box::new(own));
         }
         attributes = placed(attributes, settings, display.as_ref());
         #[cfg(target_arch = "wasm32")]
@@ -323,13 +355,14 @@ impl<M: Clone> Pane<M> {
             if let Some(canvas) = &canvas {
                 hear_files(canvas);
             }
-            attributes = attributes.with_canvas(canvas);
-            attributes.inner_size = None;
+            attributes =
+                attributes.with_platform_attributes(Box::new(WindowAttributesWeb::default().with_canvas(canvas)));
+            attributes.surface_size = None;
         }
         // It would be as large as this, and not as the screen.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
-            attributes.inner_size = None;
+            attributes.surface_size = None;
         }
         let covered = settings.cover && !cfg!(target_os = "macos");
         let fullscreen = (settings.fullscreen || covered).then_some(Fullscreen::Borderless(display));
@@ -337,27 +370,28 @@ impl<M: Clone> Pane<M> {
             attributes = attributes.with_fullscreen(fullscreen.clone());
         }
         if let Some(icon) = &settings.icon {
-            let picture = winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height);
-            attributes = attributes.with_window_icon(picture.ok());
+            let picture = RgbaIcon::new(icon.rgba.clone(), icon.width, icon.height);
+            attributes = attributes.with_window_icon(picture.ok().map(Into::into));
         }
-        let window = Arc::new(event_loop.create_window(attributes).map_err(|why| why.to_string())?);
+        let window: Shared = Arc::from(event_loop.create_window(attributes).map_err(|why| why.to_string())?);
         // Screen readers have to be told of a window before it's first shown.
         let access = settings.accessible.then(|| {
             #[cfg(target_arch = "wasm32")]
-            let adapter = Adapter::new(window.id());
+            let adapter = Some(Adapter::new(window.id()));
             #[cfg(not(target_arch = "wasm32"))]
-            let adapter = Adapter::with_event_loop_proxy(event_loop, &window, proxy.clone());
+            let adapter = Adapter::new(event_loop, &*window, &Asks::new(window.id(), proxy.clone()));
             if !settings.cover {
                 window.set_visible(settings.visible);
             }
             if fullscreen.is_some() {
                 #[cfg(any(target_os = "ios", target_os = "android"))]
-                fill_screen(&window, true);
+                fill_screen(&*window, true);
                 #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 window.set_fullscreen(fullscreen);
             }
-            Access { adapter, bridge: Bridge::new(WINDOW_NODE), listening: false }
+            adapter.map(|adapter| Access { adapter, bridge: Bridge::new(WINDOW_NODE), listening: false })
         });
+        let access = access.flatten();
         #[cfg(target_arch = "wasm32")]
         let screen = Screen::Waiting(make_graphics(window.clone(), proxy.clone()));
         #[cfg(not(target_arch = "wasm32"))]
@@ -372,7 +406,7 @@ impl<M: Clone> Pane<M> {
         let gpu = if settings.software { None } else { gpu_screen(graphics, window, settings.transparent) };
         #[cfg(target_os = "macos")]
         if gpu.is_some() {
-            macos::keep_frames_unstretched(window, settings.background);
+            macos::keep_frames_unstretched(&**window, settings.background);
         }
         gpu.map_or_else(|| cpu_screen(window), Ok)
     }
@@ -394,7 +428,7 @@ impl<M: Clone> Pane<M> {
                 log::error!("{why}");
                 Screen::Lost
             });
-            draw_next(&open.window);
+            draw_next(&*open.window);
         }
     }
 
@@ -403,7 +437,7 @@ impl<M: Clone> Pane<M> {
         self.again = true;
         #[cfg(target_os = "macos")]
         if let Some(Open { window, screen: Screen::Gpu { .. }, .. }) = &self.open {
-            macos::keep_frames_unstretched(window, background);
+            macos::keep_frames_unstretched(&**window, background);
         }
         self.set_clock(self.settings.clock);
         self.redraw();
@@ -418,7 +452,7 @@ impl<M: Clone> Pane<M> {
                 Clock::Black => Color::WHITE,
                 Clock::White => Color::BLACK,
             };
-            show_clock_on(&open.window, behind);
+            show_clock_on(&*open.window, behind);
         }
     }
 
@@ -516,7 +550,7 @@ impl<M: Clone> Pane<M> {
     /// itself, and one that isn't would be drawn to thousands of times a second.
     pub fn draws_in(&mut self, now: Instant) -> Option<Duration> {
         let shown = self.open.as_ref().is_some_and(|open| {
-            let size = pixels_of(&open.window);
+            let size = pixels_of(&*open.window);
             size.width > 0 && size.height > 0
         });
         if !shown || !(self.again || self.ui.needs_frame()) {
@@ -567,7 +601,7 @@ impl<M: Clone> Pane<M> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     pub fn keep_clear(&mut self) {
         let Some(open) = &self.open else { return };
-        let (edges, scale) = (safe_area(&open.window), self.scale());
+        let (edges, scale) = (safe_area(&*open.window), self.scale());
         self.ui.set_safe_area(Insets {
             top: edges.top / scale,
             right: edges.right / scale,
@@ -575,8 +609,8 @@ impl<M: Clone> Pane<M> {
             left: edges.left / scale,
         });
         let place = |rect: Rect| Rect::new(rect.x / scale, rect.y / scale, rect.width / scale, rect.height / scale);
-        self.ui.set_covered(covered(&open.window).into_iter().map(place).collect());
-        self.ui.set_keyboard(keyboard(&open.window) / scale);
+        self.ui.set_covered(covered(&*open.window).into_iter().map(place).collect());
+        self.ui.set_keyboard(keyboard(&*open.window) / scale);
     }
 
     pub fn draw(&mut self, fonts: &Fonts, now: Instant, seconds: f32, always: bool) {
@@ -586,7 +620,7 @@ impl<M: Clone> Pane<M> {
         }
         let scale = self.scale();
         let Some(open) = &self.open else { return };
-        let physical = pixels_of(&open.window);
+        let physical = pixels_of(&*open.window);
         let Some((width, height)) = open.pixels() else {
             // Minimized. Its layout is left as it was, or everything would move to fit nothing.
             self.ui.display_list();
@@ -626,19 +660,22 @@ impl<M: Clone> Pane<M> {
         let caret = self.ui.caret_area();
         let Some(open) = &mut self.open else { return };
         #[cfg(target_os = "ios")]
-        ios::follow(&open.window, typing);
+        ios::follow(&*open.window, typing);
         if !std::mem::take(&mut self.resizing) {
             if wanted != self.cursor {
                 self.cursor = wanted;
-                open.window.set_cursor(cursor_icon(wanted));
+                open.window.set_cursor(WindowCursor::Icon(cursor_icon(wanted)));
             }
             open.window.set_cursor_visible(!self.cursorless);
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
-        open.window.set_ime_allowed(caret.is_some());
+        let typing = std::mem::replace(&mut self.typing, caret.is_some());
         if let Some(caret) = caret {
             let corner = PhysicalPosition::new(caret.x * scale, caret.y * scale);
-            open.window.set_ime_cursor_area(corner, PhysicalSize::new(caret.width * scale, caret.height * scale));
+            let size = PhysicalSize::new(caret.width * scale, caret.height * scale);
+            let place = ImeRequestData::default().with_cursor_area(corner.into(), size.into());
+            tell_of_typing(&*open.window, typing, place);
+        } else if typing {
+            open.window.request_ime_update(ImeRequest::Disable).ok();
         }
         let listed = Instant::now();
         // `GUIPUI_SHOT=<png>` saves what the window shows once it has settled.
@@ -660,7 +697,7 @@ impl<M: Clone> Pane<M> {
                     config.present_mode = wanted;
                     surface.configure(renderer.device(), config);
                 }
-                let frame = match Frame::next(surface, (&open.window, config, renderer.device())) {
+                let frame = match Frame::next(surface, (&*open.window, config, renderer.device())) {
                     Ok(frame) => {
                         self.misses = 0;
                         frame
@@ -668,7 +705,7 @@ impl<M: Clone> Pane<M> {
                     Err(why) => {
                         self.misses += u32::from(why != wgpu::SurfaceError::Timeout);
                         surface.configure(renderer.device(), config);
-                        draw_next(&open.window);
+                        draw_next(&*open.window);
                         return;
                     }
                 };
@@ -699,9 +736,12 @@ impl<M: Clone> Pane<M> {
             Screen::Lost => {}
             Screen::Cpu { surface, picture, textures } => {
                 if self.frames % LOOKS_AT_RATE == 1 {
-                    let rate = open.window.current_monitor().and_then(|display| display.refresh_rate_millihertz());
-                    self.pace =
-                        rate.map_or(USUAL_PACE, |rate| Duration::from_secs_f64(1000.0 / f64::from(rate.max(1000))));
+                    let rate = open
+                        .window
+                        .current_monitor()
+                        .and_then(|display| display.current_video_mode()?.refresh_rate_millihertz());
+                    self.pace = rate
+                        .map_or(USUAL_PACE, |rate| Duration::from_secs_f64(1000.0 / f64::from(rate.get().max(1000))));
                 }
                 self.ui.set_shades(false);
                 if (picture.width, picture.height) != (width, height) {

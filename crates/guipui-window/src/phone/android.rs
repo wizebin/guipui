@@ -122,7 +122,7 @@ pub fn is_emulator() -> bool {
 }
 
 /// In pixels.
-pub fn safe_area(_window: &Window) -> Insets {
+pub fn safe_area(_window: &dyn Window) -> Insets {
     let Some(activity) = activity() else { return Insets::ZERO };
     let kinds = [InsetType::SystemBars, InsetType::DisplayCutout];
     kinds.into_iter().filter_map(|kind| activity.window_insets(kind)).fold(Insets::ZERO, |most, edges| Insets {
@@ -134,11 +134,11 @@ pub fn safe_area(_window: &Window) -> Insets {
 }
 
 /// How much of the window it covers, in pixels.
-pub fn keyboard(_window: &Window) -> f32 {
+pub fn keyboard(_window: &dyn Window) -> f32 {
     activity().and_then(|activity| activity.window_insets(InsetType::Ime)).map_or(0.0, |edges| edges.bottom as f32)
 }
 
-pub fn is_dark(_window: &Window) -> Option<bool> {
+pub fn is_dark(_window: &dyn Window) -> Option<bool> {
     match activity()?.config().ui_mode_night() {
         UiModeNight::Yes => Some(true),
         UiModeNight::No => Some(false),
@@ -146,7 +146,7 @@ pub fn is_dark(_window: &Window) -> Option<bool> {
     }
 }
 
-pub fn preferences(window: &Window) -> Preferences {
+pub fn preferences(window: &dyn Window) -> Preferences {
     let speed = ask("say how fast it moves things", |env, context| {
         let signature = jni_sig!("()Landroid/content/ContentResolver;");
         let settings = env.call_method(context, jni_str!("getContentResolver"), signature, &[])?.l()?;
@@ -159,7 +159,7 @@ pub fn preferences(window: &Window) -> Preferences {
     Preferences { dark: is_dark(window), less_motion: speed == Some(0.0), ..Preferences::default() }
 }
 
-pub fn show_clock_on(_window: &Window, background: Color) {
+pub fn show_clock_on(_window: &dyn Window, background: Color) {
     let light = is_light(background);
     on_window("colour the clock", move |env, window| {
         let signature = jni_sig!("()Landroid/view/WindowInsetsController;");
@@ -171,7 +171,7 @@ pub fn show_clock_on(_window: &Window, background: Color) {
 }
 
 /// Hides the system's clock and buttons, which a swipe from an edge has back for a moment.
-pub fn fill_screen(_window: &Window, full: bool) {
+pub fn fill_screen(_window: &dyn Window, full: bool) {
     on_window("fill the screen", move |env, window| {
         let signature = jni_sig!("()Landroid/view/WindowInsetsController;");
         let bars = env.call_method(window, jni_str!("getInsetsController"), signature, &[])?.l()?;
@@ -257,7 +257,7 @@ fn hold(activity: &Activity, held: Held) {
 }
 
 /// It has them all in what's kept clear of.
-pub fn covered(_window: &Window) -> Vec<Rect> {
+pub fn covered(_window: &dyn Window) -> Vec<Rect> {
     Vec::new()
 }
 

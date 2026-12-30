@@ -7,12 +7,6 @@ use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
-#[cfg(target_os = "macos")]
-use winit::platform::macos::MonitorHandleExtMacOS;
-#[cfg(windows)]
-use winit::platform::windows::MonitorHandleExtWindows;
-#[cfg(target_os = "linux")]
-use winit::platform::x11::MonitorHandleExtX11;
 
 use crate::pane::Pane;
 use crate::viewport::Shown;
@@ -27,36 +21,27 @@ pub struct Display {
     pub primary: bool,
 }
 
-#[cfg(windows)]
+/// The system's own, which all fit.
 fn id_of(monitor: &MonitorHandle) -> u32 {
-    monitor.hmonitor() as u32
+    monitor.native_id() as u32
 }
 
-#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-fn id_of(_monitor: &MonitorHandle) -> u32 {
-    0
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn id_of(monitor: &MonitorHandle) -> u32 {
-    monitor.native_id()
-}
-
-pub(crate) fn find(event_loop: &ActiveEventLoop, id: u32) -> Option<MonitorHandle> {
+pub(crate) fn find(event_loop: &dyn ActiveEventLoop, id: u32) -> Option<MonitorHandle> {
     event_loop.available_monitors().find(|monitor| id_of(monitor) == id)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn displays(event_loop: &ActiveEventLoop) -> Vec<Display> {
+pub(crate) fn displays(event_loop: &dyn ActiveEventLoop) -> Vec<Display> {
     let primary = event_loop.primary_monitor();
     let described = |monitor: MonitorHandle| {
         let scale = monitor.scale_factor() as f32;
-        let (corner, size) = (monitor.position(), monitor.size());
+        let corner = monitor.position().unwrap_or_default();
+        let size = monitor.current_video_mode().map(|mode| mode.size()).unwrap_or_default();
         let [x, y] = [corner.x, corner.y].map(|edge| edge as f32 / scale);
         let [width, height] = [size.width, size.height].map(|edge| edge as f32 / scale);
         Display {
             id: id_of(&monitor),
-            name: monitor.name(),
+            name: monitor.name().map(Into::into),
             bounds: Rect::new(x, y, width, height),
             scale,
             primary: primary.as_ref() == Some(&monitor),
