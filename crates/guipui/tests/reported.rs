@@ -3,7 +3,8 @@ use guipui::command::Command;
 use guipui::component::{Cx, component};
 use guipui::element::{Element, column, grid, input, list, row, scroll, stack, text, wrap};
 use guipui::event::{
-    Direction, Event, ItemOver, Key, PointerEvent, PointerId, PointerKind, PointerPhase, ScrollEvent, Shortcut,
+    Direction, Event, ItemOver, Key, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, ScrollEvent,
+    Shortcut,
 };
 use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::canvas::Canvas;
@@ -259,6 +260,24 @@ fn what_is_placed_in_a_stack_is_no_larger_than_what_is_in_it() {
         let mut ui: Ui<()> = shown(around.child(tip()));
         assert_eq!(ui.rect("tip"), Rect::new(20.0, 20.0, 24.0, 10.0));
     }
+}
+
+#[test]
+fn a_drag_that_is_taken_away_says_so() {
+    let ended = |event: &PointerEvent| match (event.phase, event.cancelled) {
+        (PointerPhase::Up, true) => Some("taken"),
+        (PointerPhase::Up, false) => Some("let go"),
+        (_, cancelled) => cancelled.then_some("wrong"),
+    };
+    let mut ui: Ui<&str> = shown(column().size(100, 100).on_pointer(ended).on_button(PointerButton::Secondary, ended));
+    let (position, pointer, kind) = (Point::new(10.0, 10.0), PointerId(3), PointerKind::Touch);
+    ui.handle(Event::PointerDown { pointer, position, kind });
+    assert_eq!(ui.handle(Event::PointerUp { pointer, position }).messages, ["let go"]);
+    ui.handle(Event::PointerDown { pointer, position, kind });
+    assert_eq!(ui.handle(Event::PointerCancel { pointer }).messages, ["taken"]);
+    let button = PointerButton::Secondary;
+    ui.handle(Event::Button { button, down: true, position, kind: PointerKind::Mouse });
+    assert_eq!(ui.handle(Event::LetGo).messages, ["taken"], "the window lost the focus");
 }
 
 #[test]

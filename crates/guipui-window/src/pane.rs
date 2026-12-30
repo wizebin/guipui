@@ -676,13 +676,7 @@ impl<M: Clone> Pane<M> {
                     ..Default::default()
                 });
                 for shown in &mut self.viewports {
-                    let rect = commands.iter().find_map(|command| match command {
-                        DrawCommand::Image { rect, source: ImageSource::Texture { id, .. }, .. } if *id == shown.id => {
-                            Some(rect)
-                        }
-                        _ => None,
-                    });
-                    moving |= rect.is_some_and(|rect| shown.draw(renderer, rect, scale, seconds));
+                    moving |= shown.draw(renderer, &commands, scale, seconds);
                 }
                 renderer.draw(&commands, fonts, &view, width, height, scale, Some(self.settings.background));
                 drop(drawing);

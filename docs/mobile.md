@@ -6,7 +6,7 @@ window on a desk. `cargo guipui` makes what each phone needs, and runs it there.
 ## Beginning
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.7.0 cargo-guipui
 cargo guipui new card-game
 cd card-game
 cargo run                   # a window here
@@ -42,7 +42,7 @@ They're yours to change, and nothing writes over them later, but for the three f
 `Cargo.toml`, install the same `cargo-guipui` and have it renew them. Nothing else is touched, and whatever was changed in them is lost:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.7.0 cargo-guipui
 cargo guipui update
 ```
 
@@ -59,6 +59,11 @@ guipui_window::phone_main!(run);
 The name under the icon, the version and the id are in `ios/App/App.xcconfig` and `Info.plist`, and in
 `android/app/build.gradle.kts` and `AndroidManifest.xml`. The icons are `ios/App/Assets.xcassets` and
 `android/app/src/main/res/drawable/icon.xml`.
+
+For an icon that's a picture, on an iPhone put a PNG of 1024 by 1024, with nothing see-through in it, into
+`AppIcon.appiconset`, and its name as the `filename` in the `Contents.json` there. On Android put it in `res/drawable-nodpi` as
+`picture.png`, and have `icon.xml` hold only
+`<bitmap xmlns:android="http://schemas.android.com/apk/res/android" android:src="@drawable/picture" />`.
 
 ## The edges of the screen
 
@@ -247,6 +252,8 @@ It has to be signed by your Apple team. Put the team's ten letters in `App.xccon
 xcrun devicectl list devices
 cargo guipui run ios --release --device "My iPhone" --team ABCDE12345
 ```
+
+Without a team it's built for the simulator only.
 
 An application that's new to the phone may need its developer trusted, in Settings under General and then VPN & Device
 Management.

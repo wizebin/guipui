@@ -83,6 +83,7 @@ mod tests {
         let position = Point::new(x, 10.0);
         PointerEvent {
             phase,
+            cancelled: false,
             pointer: PointerId::MOUSE,
             kind: PointerKind::Pen,
             button: PointerButton::Main,

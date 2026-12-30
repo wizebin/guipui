@@ -151,6 +151,9 @@ pub struct KeyChange {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerEvent {
     pub phase: PointerPhase,
+    /// With `Up`, whether it was taken away rather than let go of, as by a call or a swipe from the screen's edge. A drag is over
+    /// either way, but what letting go would have done is best left undone.
+    pub cancelled: bool,
     pub pointer: PointerId,
     pub kind: PointerKind,
     pub button: PointerButton,

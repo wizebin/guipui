@@ -16,7 +16,7 @@ change() {
 for manifest in Cargo.toml examples/Cargo.toml; do
     change "s/^version = \".*\"\$/version = \"$version\"/" "$manifest"
 done
-for page in README.md docs/guide.md; do
+for page in README.md docs/guide.md docs/mobile.md; do
     change "s/tag = \"v[0-9.]*\"/tag = \"v$version\"/; s/--tag v[0-9.]*/--tag v$version/" "$page"
 done
 for own in $(git ls-files '*/Guipui.swift' '*/Guipui.kt'); do

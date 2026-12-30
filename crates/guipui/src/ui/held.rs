@@ -30,11 +30,11 @@ impl<M: Clone> Ui<M> {
         heard.map(|(_, follow)| (index, follow.clone()))
     }
 
-    fn tell_held(&mut self, held: &Held, phase: PointerPhase, position: Point) -> Vec<M> {
+    fn tell_held(&mut self, held: &Held, phase: PointerPhase, cancelled: bool, position: Point) -> Vec<M> {
         let Held { button, target, kind, clicks, .. } = *held;
         let mut messages = Vec::new();
         if let Some((index, follow)) = self.heard_by(target, button) {
-            let pointing = Pointing { phase, pointer: PointerId::MOUSE, kind, button, clicks, position };
+            let pointing = Pointing { phase, cancelled, pointer: PointerId::MOUSE, kind, button, clicks, position };
             let event = self.pointer_on(index, pointing);
             self.act(follow(&event), &mut messages);
         }
@@ -51,7 +51,7 @@ impl<M: Clone> Ui<M> {
         self.count_press(button, position, kind);
         let target = self.layout.nodes[index].id;
         let held = Held { button, target, kind, last: position, clicks: self.counted.count };
-        let messages = self.tell_held(&held, PointerPhase::Down, position);
+        let messages = self.tell_held(&held, PointerPhase::Down, false, position);
         self.held.retain(|held| held.button != button);
         self.held.push(held);
         Response { messages, consumed: true }
@@ -62,7 +62,7 @@ impl<M: Clone> Ui<M> {
         let mut held = std::mem::take(&mut self.held);
         for held in &mut held {
             held.last = position;
-            response.messages.extend(self.tell_held(held, PointerPhase::Move, position));
+            response.messages.extend(self.tell_held(held, PointerPhase::Move, false, position));
         }
         self.held = held;
         response
@@ -71,7 +71,7 @@ impl<M: Clone> Ui<M> {
     pub(super) fn button_up(&mut self, button: PointerButton, position: Point) -> Response<M> {
         let Some(place) = self.held.iter().position(|held| held.button == button) else { return Response::ignored() };
         let held = self.held.remove(place);
-        Response { messages: self.tell_held(&held, PointerPhase::Up, position), consumed: true }
+        Response { messages: self.tell_held(&held, PointerPhase::Up, false, position), consumed: true }
     }
 
     pub(super) fn key_change(&mut self, change: KeyChange) -> Response<M> {
@@ -104,7 +104,7 @@ impl<M: Clone> Ui<M> {
         }
         for held in std::mem::take(&mut self.held) {
             let last = held.last;
-            response.messages.extend(self.tell_held(&held, PointerPhase::Up, last));
+            response.messages.extend(self.tell_held(&held, PointerPhase::Up, true, last));
         }
         response.merge(self.put_back());
         response

@@ -9,6 +9,8 @@ use guipui_wgpu::Renderer;
 use softbuffer::SoftBufferError;
 use wgpu::util::new_instance_with_webgpu_detection;
 use winit::dpi::PhysicalSize;
+#[cfg(target_arch = "wasm32")]
+use winit::platform::web::WindowExtWebSys;
 
 use crate::Frames;
 #[cfg(target_os = "android")]
@@ -191,8 +193,23 @@ fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, 
 }
 
 /// iOS counts only what's inside the safe area as the window's inside, and draws on all of it.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
     if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
+}
+
+/// A browser that pretends to have another screen, as in a test, still counts the pixels of the real one.
+#[cfg(target_arch = "wasm32")]
+pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
+    let told = window.inner_size();
+    let Some(canvas) = window.canvas() else { return told };
+    let scale = window.scale_factor();
+    let [width, height] = [canvas.client_width(), canvas.client_height()].map(|side| f64::from(side) * scale);
+    let near = |told: u32, counted: f64| (f64::from(told) - counted).abs() <= 2.0_f64.max(scale);
+    if near(told.width, width) && near(told.height, height) {
+        return told;
+    }
+    PhysicalSize::new(width.round() as u32, height.round() as u32)
 }
 
 pub fn present_mode(frames: Frames) -> wgpu::PresentMode {

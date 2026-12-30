@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.7.0 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -332,10 +332,12 @@ title. Work on other threads may be done before the next line or not, so wait fo
 - **Other windows** are in `bench.windows()`. `bench.act_in("settings", |ui| ..)` does something in one, and `bench.close_window(..)`
   is the user closing it.
 - **The application itself:** `bench.app()` to look at it, and `bench.app_mut()` to change it.
+- **A drag a step at a time:** `bench.act(|ui| ui.handle(Event::PointerDown { pointer, position, kind }))`, then `PointerMove`, and `PointerUp` or
+  `PointerCancel`, with whatever should happen in between.
 - **The pointer:** `bench.act(|ui| ui.hover(point))` moves it without a press, and `ui.hover_key("name")` to something with a key.
   `ui.drag(from, to, 8)` drags a finger there over 8 frames, and `ui.drag_mouse` a mouse.
 - **A phone's clock and bar:** [mobile.md](mobile.md#trying-it-in-a-test) says how to have them there.
-- **A `viewport`** isn't drawn, as there's no GPU, and is empty in a picture. [Making a game](#making-a-game) says what to do about one.
+- **A `viewport`** is empty in a picture until `bench.draw(seconds)` has drawn it. [Making a game](#making-a-game) has more.
 - **Letters** are all taken to be as wide as each other, so that a test comes out the same on every computer. `Bench::with_fonts` has the
   window's own instead, for pictures: `bench.picture(2.0).save_png("page.png")`. Without a `Bench`,
   `Window::load_fonts` gives them.
@@ -390,6 +392,14 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `run_app`, `App`, `Handle` | `guipui_window::app` |
 | `Window`, `run`, `Request`, `Viewport`, `ViewportFrame`, `VIEWPORT_FORMAT` | `guipui_window` |
 | `Bench` | `guipui_window::bench`, with the `testing` feature |
+| `Store` | `guipui_window::store` |
+| `Buzz`, `Showing`, `Frames`, `RawInput` | `guipui_window` |
+| `Sounds`, `Clip`, `Manner` | `guipui_sound` |
+| `Stage` | `guipui_model::stage` |
+| `Scene`, `Placed`, `Camera`, `Lens` | `guipui_model::scene` |
+| `Sun`, `Sky`, `Lamp`, `Fog`, `Shadows`, `Reach` | `guipui_model::light` |
+| `Mesh`, `Corner`, `Surface` | `guipui_model::mesh` |
+| `Model`, `Picture`, `Pose` | `guipui_model::model`, `guipui_model::picture`, `guipui_model::pose` |
 
 Every field and method is in [the reference for the code](https://guipui.com/docs/guipui), and `cargo doc --open` in your project makes the same
 for the version it uses.
@@ -400,6 +410,8 @@ Some things that are easy to trip over:
   `theme.text_size` beside the ready-made controls.
 - What's pressed has the focus once the button is let go over it. For a press that begins a drag, call `ui.focus_key` as it
   goes down.
+- A look while the pointer is over something, or it's pressed, is a change to its `Paint`:
+  `.pressed(|paint| Paint { background: Some(theme.accent), ..paint })`, and `.hovered(..)` the same.
 - `on_key` isn't told what's held along with a key, and `on_press` isn't either. `ui.modifiers()` says, in `update`.
 - A `scroll` in a plain `column` is as tall as what's in it, and so never scrolls. Give that `column` `.expand(1)`, and whatever it's
   in. [Sizes and places](#sizes-and-places) has more.
@@ -703,15 +715,17 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 ```
 
 - A `ViewportFrame` has the `device`, `queue` and `target`, its `width` and `height` in pixels and the `scale` of the screen. `seconds` is
-  how long it's been since the last frame, and never more than a tenth, however long a page was hidden.
+  how long it's been since the last frame, and never more than a tenth, however long a page was hidden. `scale` goes down along with the
+  size when there's a `Viewport::sharpness`.
 - It's called each time the window draws, and its picture is kept in between: with nothing new to show it can do nothing, unless
   `frame.fresh`. Make pipelines and textures again when `frame.new_device`: the GPU can be reset. Returning true draws again straight away, for something moving.
 - To redraw when the scene changes, set a new root, as for any other change.
 - `frame.picture(id, width, height)` is another texture to draw into, which `image(id)` shows in the interface: a portrait, or a map.
-- `on_pointer` follows drags over it, with a `phase` of `Down`, `Move` or `Up`, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
+- `on_pointer` follows drags over it, with a `phase` of `Down`, `Move` or `Up`. An `Up` is `cancelled` when a call or a swipe from the screen's edge took the finger away, so don't throw or drop anything then.
+  Besides that, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
   `stack` holding the viewport, with labels as further children over it.
 - Depend on `wgpu = "27"`, the major version that `guipui-window` does.
-- It needs a GPU: with `software` set, nothing is drawn there, and nor is it in a test. In a Bevy application use a camera's target texture and `image`.
+- It needs a GPU: with `software` set, nothing is drawn there. In a test, [`bench.draw`](#making-a-game) draws it. In a Bevy application use a camera's target texture and `image`.
 
 ### 3D models
 
@@ -751,6 +765,9 @@ let camera = Camera::new(Vec3::new(0.0, 12.0, 16.0), Vec3::ZERO);
 stage.draw_scene(frame.device, frame.queue, frame.target, size, &Scene::new(camera, &models));
 ```
 
+- Places are `Vec3`s of `glam`, so depend on `glam = "0.30.10"`: another version's are other types.
+- `Camera::new` sees 0.8 radians from top to bottom, from 0.1 away to 500. Set its `lens`, `near` and `far` for others.
+- `.turned(angle)` is round its height. Set `turn` to a `Quat` for any other way, as from an engine for physics.
 - Keep the models. One that's read again, or made of a `Mesh` again, is sent to the GPU again.
 - All of the same model are drawn together, so hundreds cost little more than one.
 - A `Mesh` makes a model in code, of blocks, balls, pillars, cones, faces and anything `spun` from an outline. `smoothed` rounds off how
@@ -778,6 +795,9 @@ let scene = Scene {
 };
 ```
 
+- Without a word the sun has a strength of 0.85 and the sky one of 1. Shadows are `Everywhere` and reach 56 from the camera.
+- In a `Reach`, shadows are seen as far as `far` from the camera, and are finest as far as `near`. For something small seen from
+  far off, such as a board, set `near` to a little past its far side.
 - `Shadows::Ground(height)` draws them on level ground only, which costs the least. Draw the ground itself a hair lower.
   `Shadows::Everywhere(..)` has them fall on everything, sharp near the camera and softer further off.
 - Lamps cast no shadows. The 64 nearest what's seen are used, and the 16 nearest each model, so make large ground of several.
@@ -796,6 +816,7 @@ let surface = Surface { rough: 1.0, ..Color::WHITE.into() };
 let land = Model::from(Mesh::default().triangles(&corners, &indices, surface).pictured(&picture));
 ```
 
+- A `spot` past 1 begins the picture again, so one of grass or boards can cover a field.
 - `cells` says how large each of many pictures in one is, so that none runs into the next far away. `sharp` keeps the pixels of small
   pictures, and `bumps` gives a second picture of which way the surface leans, as a normal map does.
 - A model can be read or made on any thread, as with `handle.work`, and those that share an `Arc<Picture>` send it once.
@@ -860,8 +881,12 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 - Send only what's new. A message for each frame has the whole interface made again each time.
 - Keep the rules in a part of their own that's given the seconds, such as `World` here. Steps of one length make them come out the same
   on a slow screen and a fast one: add up the seconds, and take a step for each sixtieth.
-- In a test nothing calls `draw`, so the game stands still. Call `bench.app().world.borrow_mut().advance(0.5)` yourself. To see the scene,
-  make a wgpu device and a texture, and give `draw` a `ViewportFrame` of them.
+- In a test, `bench.draw(1.0 / 60.0)` draws a frame, and the application hears what that sends. It's `None` where there's no GPU, as on many
+  servers. From then on `bench.picture(2.0)`, of a `Bench::with_fonts`, has the scene in it with the words over it. For the rules alone,
+  call `bench.app().world.borrow_mut().advance(0.5)`.
+- The first frame after a rest can have a tenth of a second in it. Where that would show as a jump, hold the first one to a sixtieth.
+- A browser compiles code as it's first run, which can hold up a page. Do whatever is heavy once while loading, as with one
+  step of the physics, and call `sounds.open()` in `App::opened`.
 - To look round with the mouse, ask for `Request::HoldPointer(true)` as the user presses. The pointer is hidden and stays put, and
   `App::raw` hears `RawInput::Moved` with how far the mouse went. It hears `Held(true)` once it's so, and `Held(false)` when it's over, as
   after Escape in a browser. Let go of it for a menu, and as Escape is pressed elsewhere.
@@ -1545,6 +1570,7 @@ music.stop(2.0);
 
 - Make one `Sounds` and keep it in your `App`: dropping it ends them all. Nothing is opened until something plays, and it's paused
   again after a few quiet seconds, so it doesn't keep a computer awake. A page goes on until `rest`.
+- Opening stops a page for about a tenth of a second. Call `sounds.open()` in `App::opened`, so it isn't in the middle of a game.
 - `stream` takes any `Iterator<Item = f32>`, and asks it for samples as they're heard. It can't wait for a file or a lock.
 - In `App::showing`, call `sounds.rest(!showing.seen)`, or a phone goes on playing in a pocket.
 - An iPhone in silent mode silences it, and music from elsewhere goes on. That's right for a game. Where sound is what the
@@ -1569,7 +1595,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.7.0 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```

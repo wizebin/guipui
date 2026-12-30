@@ -6,6 +6,10 @@ Any version may break the last. This says what to change for each, then what's n
 
 - **Game controllers work on phones**, as they do elsewhere. For Android, run `cargo guipui update` in a project made earlier. Until
   then a stick can be taken for a finger.
+- **A drag that's taken away** says so: `PointerEvent` has `cancelled`, with the `Up` that ends it. Add it where you make one yourself.
+- **`bench.draw(seconds)`** draws an application's viewports in a test, and `bench.picture` has them in it from then on.
+- **`Sounds::open`** opens the device ahead of the first sound, which stops a page for a tenth of a second.
+- A page is laid out at the right size when a browser only pretends to have a sharper screen, as in tests with Playwright.
 
 ## 0.7.0
 

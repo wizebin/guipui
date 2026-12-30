@@ -20,6 +20,7 @@ const CARRY_SLOP: f32 = 4.0;
 #[derive(Clone, Copy)]
 pub(super) struct Pointing {
     pub phase: PointerPhase,
+    pub cancelled: bool,
     pub pointer: PointerId,
     pub kind: PointerKind,
     pub button: PointerButton,
@@ -30,7 +31,7 @@ pub(super) struct Pointing {
 impl Press {
     fn pointing(&self, phase: PointerPhase, position: Point) -> Pointing {
         let Press { pointer, kind, clicks, .. } = *self;
-        Pointing { phase, pointer, kind, button: PointerButton::Main, clicks, position }
+        Pointing { phase, cancelled: false, pointer, kind, button: PointerButton::Main, clicks, position }
     }
 }
 
@@ -90,11 +91,12 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn pointer_on(&self, index: usize, pointing: Pointing) -> PointerEvent {
-        let Pointing { phase, pointer, kind, button, clicks, position } = pointing;
+        let Pointing { phase, cancelled, pointer, kind, button, clicks, position } = pointing;
         let node = &self.layout.nodes[index];
         let within = self.local_point(index, position).unwrap_or(position);
         PointerEvent {
             phase,
+            cancelled,
             pointer,
             kind,
             button,
@@ -131,7 +133,8 @@ impl<M: Clone> Ui<M> {
         let mut messages = Vec::new();
         if let Some(index) = self.nearest(hovered, tracks) {
             let button = PointerButton::Main;
-            let pointing = Pointing { phase: PointerPhase::Move, pointer, kind, button, clicks: 0, position };
+            let pointing =
+                Pointing { phase: PointerPhase::Move, cancelled: false, pointer, kind, button, clicks: 0, position };
             let event = self.pointer_on(index, pointing);
             let track = self.layout.nodes[index].handlers.as_ref().and_then(|handlers| handlers.track.clone());
             if let Some(track) = track {
@@ -359,6 +362,7 @@ impl<M: Clone> Ui<M> {
                 index,
                 Pointing {
                     phase: PointerPhase::Down,
+                    cancelled: false,
                     pointer,
                     kind,
                     button: PointerButton::Main,
@@ -746,7 +750,8 @@ impl<M: Clone> Ui<M> {
         self.release_cells(&press, &mut messages);
         if press.captured
             && let Some(index) = press.target.and_then(|target| self.layout.index.get(&target).copied())
-            && let Some(action) = self.pointer_event(index, press.pointing(PointerPhase::Up, press.last))
+            && let Some(action) =
+                self.pointer_event(index, Pointing { cancelled: true, ..press.pointing(PointerPhase::Up, press.last) })
         {
             self.act(action, &mut messages);
         }

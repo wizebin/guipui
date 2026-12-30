@@ -571,6 +571,7 @@ pub struct ViewportFrame<'a> {
     pub target: &'a wgpu::TextureView,
     pub width: u32,
     pub height: u32,
+    /// How many pixels there are to each of the interface's. `Viewport::sharpness` changes it along with the size.
     pub scale: f32,
     /// Since the window's last frame, and never more than a tenth.
     pub seconds: f32,

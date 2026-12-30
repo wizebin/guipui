@@ -1,7 +1,8 @@
 use std::cell::RefCell;
 
 use guipui::geometry::Rect;
-use guipui::paint::image::{ImageId, snap};
+use guipui::paint::display::DrawCommand;
+use guipui::paint::image::{ImageId, ImageSource, snap};
 use guipui_wgpu::Renderer;
 
 use crate::{VIEWPORT_FORMAT, Viewport, ViewportFrame};
@@ -24,7 +25,16 @@ impl Shown {
         self.new_device = true;
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, rect: &Rect, scale: f32, seconds: f32) -> bool {
+    /// Draws it if it's among these commands, and says whether it goes on.
+    pub fn draw(&mut self, renderer: &mut Renderer, commands: &[DrawCommand], scale: f32, seconds: f32) -> bool {
+        let shows = |command: &DrawCommand| match command {
+            DrawCommand::Image { rect, source: ImageSource::Texture { id, .. }, .. } if *id == self.id => Some(*rect),
+            _ => None,
+        };
+        commands.iter().find_map(shows).is_some_and(|rect| self.draw_at(renderer, &rect, scale, seconds))
+    }
+
+    fn draw_at(&mut self, renderer: &mut Renderer, rect: &Rect, scale: f32, seconds: f32) -> bool {
         let sharpness = self.viewport.sharpness().clamp(0.1, 1.0);
         let (_, _, width, height) = snap(rect, scale);
         let [width, height] = [width, height].map(|side| (side as f32 * sharpness).round() as u32);

@@ -258,6 +258,7 @@ mod tests {
             let position = Point::new(across, 0.0);
             creature.follow(&PointerEvent {
                 phase,
+                cancelled: false,
                 pointer: PointerId::MOUSE,
                 kind: PointerKind::Mouse,
                 button: PointerButton::Main,
