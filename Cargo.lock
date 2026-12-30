@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-guipui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "guipui",
  "guipui-widgets",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "guipui"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cosmic-text",
  "guipui",
@@ -3346,7 +3346,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-accesskit"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "accesskit 0.21.1",
  "accesskit 0.25.2",
@@ -3356,7 +3356,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-bevy"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bevy",
  "guipui",
@@ -3366,7 +3366,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-bevy-window"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bevy",
  "guipui",
@@ -3377,14 +3377,14 @@ dependencies = [
 
 [[package]]
 name = "guipui-gpu"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "guipui",
 ]
 
 [[package]]
 name = "guipui-host"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-hotkeys"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "global-hotkey",
  "guipui",
@@ -3407,7 +3407,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-macros"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "guipui",
  "proc-macro2",
@@ -3419,7 +3419,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-mcp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "guipui",
  "guipui-macros",
@@ -3433,7 +3433,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-model"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-sound"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cpal",
  "log",
@@ -3458,7 +3458,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-wgpu"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytemuck",
  "guipui",
@@ -3470,7 +3470,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-widgets"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "guipui",
  "web-time",
@@ -3478,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-window"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_winit 0.34.3",

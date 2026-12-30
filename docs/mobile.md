@@ -6,7 +6,7 @@ window on a desk. `cargo guipui` makes what each phone needs, and runs it there.
 ## Beginning
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.7.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
 cargo guipui new card-game
 cd card-game
 cargo run                   # a window here
@@ -42,11 +42,11 @@ They're yours to change, and nothing writes over them later, but for the three f
 `Cargo.toml`, install the same `cargo-guipui` and have it renew them. Nothing else is touched, and whatever was changed in them is lost:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.7.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
 cargo guipui update
 ```
 
-That installs the newest. For another, give its tag too, as `--tag v` and the version. An application whose files are from another
+That installs the newest. For another, give its tag too, as `--tag v0.8.0` and the version. An application whose files are from another
 version than its guipui says so in the log as it starts.
 
 A phone starts the application from one line in `lib.rs`:
