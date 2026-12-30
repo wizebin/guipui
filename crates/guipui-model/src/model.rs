@@ -11,6 +11,7 @@ use gltf::animation::Interpolation;
 use gltf::animation::util::ReadOutputs;
 use gltf::material::AlphaMode;
 
+use crate::mesh::Mesh;
 use crate::sound::{check_clips, check_nodes, check_places};
 
 /// As many as fit in the smallest uniform buffer a browser may give. `model.wgsl` has room for the same.
@@ -334,6 +335,35 @@ impl Model {
             corners = (corners.0.min(at), corners.1.max(at));
         }
         corners
+    }
+}
+
+impl From<Mesh> for Model {
+    fn from(mesh: Mesh) -> Model {
+        let Mesh { vertices, mut indices, see_through } = mesh;
+        let solid = 0..indices.len() as u32;
+        indices.extend(see_through);
+        let clear = solid.end..indices.len() as u32;
+        let pieces = [(solid, false), (clear, true)].into_iter().filter(|(indices, _)| !indices.is_empty());
+        let pieces = pieces.map(|(indices, blended)| Piece { indices, blended, both_sides: false }).collect();
+        let still = Joint { place: Vec3::ZERO, turn: Quat::IDENTITY, size: Vec3::ONE };
+        let mut model = Model {
+            id: MADE.fetch_add(1, Ordering::Relaxed),
+            vertices,
+            indices,
+            pieces,
+            rest: vec![still],
+            parents: vec![None],
+            order: vec![0],
+            bones: vec![Bone { node: 0, inverse: Mat4::IDENTITY }],
+            clips: Vec::new(),
+            low: Vec3::ZERO,
+            high: Vec3::ZERO,
+        };
+        if !model.vertices.is_empty() {
+            (model.low, model.high) = model.reach(&[Mat4::IDENTITY]);
+        }
+        model
     }
 }
 

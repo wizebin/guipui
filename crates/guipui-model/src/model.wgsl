@@ -1,12 +1,14 @@
 struct Scene {
     project: mat4x4<f32>,
+    // Where it is, or the way to it with a 0 last.
     eye: vec4<f32>,
     // Towards the light, then how high the ground is.
     light: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> scene: Scene;
-@group(0) @binding(1) var<uniform> bones: array<mat4x4<f32>, 240>;
+// Everyone's, three texels to each.
+@group(0) @binding(1) var bones: texture_2d<f32>;
 
 struct Corner {
     @location(0) position: vec3<f32>,
@@ -16,6 +18,8 @@ struct Corner {
     @location(4) weights: vec4<f32>,
     @location(5) glow: vec3<f32>,
     @location(6) finish: vec2<f32>,
+    @location(7) first_bone: u32,
+    @location(8) tint: vec4<f32>,
 }
 
 struct Shown {
@@ -27,9 +31,22 @@ struct Shown {
     @location(4) finish: vec2<f32>,
 }
 
+fn texel(place: u32) -> vec4<f32> {
+    let wide = textureDimensions(bones).x;
+    return textureLoad(bones, vec2(place % wide, place / wide), 0);
+}
+
+fn bone(place: u32) -> mat3x4<f32> {
+    return mat3x4(texel(place * 3u), texel(place * 3u + 1u), texel(place * 3u + 2u));
+}
+
 fn posed(corner: Corner) -> mat4x4<f32> {
-    return bones[corner.bones.x] * corner.weights.x + bones[corner.bones.y] * corner.weights.y
-        + bones[corner.bones.z] * corner.weights.z + bones[corner.bones.w] * corner.weights.w;
+    let held = corner.bones + corner.first_bone;
+    var rows = bone(held.x) * corner.weights.x;
+    if corner.weights.x < 1.0 {
+        rows += bone(held.y) * corner.weights.y + bone(held.z) * corner.weights.z + bone(held.w) * corner.weights.w;
+    }
+    return transpose(mat4x4(rows[0], rows[1], rows[2], vec4(0.0, 0.0, 0.0, 1.0)));
 }
 
 @vertex
@@ -40,13 +57,13 @@ fn model_corner(corner: Corner) -> Shown {
     let mirrored = select(1.0, -1.0, dot(across, pose[0].xyz) < 0.0);
     let normal = across * corner.normal.x + cross(pose[2].xyz, pose[0].xyz) * corner.normal.y
         + cross(pose[0].xyz, pose[1].xyz) * corner.normal.z;
-    return Shown(scene.project * place, place.xyz, normal * mirrored, corner.color, corner.glow, corner.finish);
+    return Shown(scene.project * place, place.xyz, normal * mirrored, corner.color * corner.tint, corner.glow * corner.tint.rgb, corner.finish);
 }
 
 @fragment
 fn model_color(in: Shown, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let normal = normalize(in.normal + vec3(0.0, 1e-9, 0.0)) * select(-1.0, 1.0, front);
-    let toward = normalize(scene.eye.xyz - in.place);
+    let toward = normalize(scene.eye.xyz - in.place * scene.eye.w);
     let light = scene.light.xyz;
     let metal = in.finish.x;
     let rough = clamp(in.finish.y, 0.08, 1.0);

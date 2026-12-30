@@ -1,0 +1,144 @@
+//! What a `Stage` draws: models, where each stands, and where they're seen from.
+
+use glam::{Mat4, Quat, Vec2, Vec3};
+use guipui::paint::Color;
+
+use crate::model::{Joint, Model};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lens {
+    /// What's further is smaller. How much it sees from top to bottom, in radians.
+    Deep(f32),
+    /// Everything is the same size however far it is. How much of the scene it sees from top to bottom.
+    Flat(f32),
+}
+
+/// Where a scene is seen from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub eye: Vec3,
+    /// What's in the middle of the picture.
+    pub toward: Vec3,
+    /// Which way is up in it. Straight down needs something other than Y.
+    pub up: Vec3,
+    pub lens: Lens,
+    /// Nothing nearer is drawn. The bigger it is, the better what's far is told apart.
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Camera {
+    pub fn new(eye: Vec3, toward: Vec3) -> Camera {
+        Camera { eye, toward, up: Vec3::Y, lens: Lens::Deep(0.8), near: 0.1, far: 500.0 }
+    }
+
+    pub fn lens(self, lens: Lens) -> Camera {
+        Camera { lens, ..self }
+    }
+
+    pub(crate) fn matrix(&self, aspect: f32) -> Mat4 {
+        let seen = Mat4::look_at_rh(self.eye, self.toward, self.up);
+        let shaped = match self.lens {
+            Lens::Deep(field) => Mat4::perspective_rh(field, aspect, self.near, self.far),
+            Lens::Flat(tall) => {
+                let (across, up) = (tall * aspect * 0.5, tall * 0.5);
+                Mat4::orthographic_rh(-across, across, -up, up, self.near, self.far)
+            }
+        };
+        shaped * seen
+    }
+
+    /// Where a place in the scene is in a picture of this size, from its top left. None is behind the camera.
+    pub fn on_screen(&self, place: Vec3, size: Vec2) -> Option<Vec2> {
+        let at = self.matrix(size.x / size.y) * place.extend(1.0);
+        (at.w > 0.0).then(|| Vec2::new(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5) * size)
+    }
+
+    /// Where a line into the scene from a point of the picture starts, and which way it goes, as for finding what was
+    /// pressed.
+    pub fn ray(&self, point: Vec2, size: Vec2) -> (Vec3, Vec3) {
+        let back = self.matrix(size.x / size.y).inverse();
+        let at = Vec2::new(point.x / size.x * 2.0 - 1.0, 1.0 - point.y / size.y * 2.0);
+        let start = back.project_point3(at.extend(0.0));
+        (start, (back.project_point3(at.extend(1.0)) - start).normalize())
+    }
+
+    /// Where a point of the picture is on level ground this high. None is above the horizon.
+    pub fn on_ground(&self, point: Vec2, size: Vec2, height: f32) -> Option<Vec3> {
+        let (start, way) = self.ray(point, size);
+        let away = (height - start.y) / way.y;
+        (away.is_finite() && away > 0.0).then(|| start + way * away)
+    }
+}
+
+/// A model somewhere in a scene. Any number can be of the same one, each in a pose of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed<'scene> {
+    pub model: &'scene Model,
+    pub pose: &'scene [Joint],
+    pub place: Vec3,
+    pub turn: Quat,
+    pub size: Vec3,
+    /// Its colours are multiplied by this. One that's see-through fades all of it.
+    pub tint: Color,
+    pub shadow: bool,
+}
+
+impl<'scene> Placed<'scene> {
+    /// `model.rest()` is a pose for one that doesn't move.
+    pub fn new(model: &'scene Model, pose: &'scene [Joint]) -> Placed<'scene> {
+        let (place, turn, size) = (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE);
+        Placed { model, pose, place, turn, size, tint: Color::WHITE, shadow: true }
+    }
+
+    pub fn at(self, place: Vec3) -> Placed<'scene> {
+        Placed { place, ..self }
+    }
+
+    /// Round where it stands, in radians.
+    pub fn turned(self, angle: f32) -> Placed<'scene> {
+        Placed { turn: Quat::from_rotation_y(angle), ..self }
+    }
+
+    pub fn sized(self, size: f32) -> Placed<'scene> {
+        Placed { size: Vec3::splat(size), ..self }
+    }
+
+    pub fn tinted(self, tint: Color) -> Placed<'scene> {
+        Placed { tint, ..self }
+    }
+
+    pub fn shadowless(self) -> Placed<'scene> {
+        Placed { shadow: false, ..self }
+    }
+
+    pub(crate) fn matrix(&self) -> Mat4 {
+        Mat4::from_scale_rotation_translation(self.size, self.turn, self.place)
+    }
+
+    /// The middle of a ball it's inside, and how far that reaches. A pose can go further than the model does at rest.
+    pub(crate) fn ball(&self) -> (Vec3, f32) {
+        let (low, high) = self.model.bounds();
+        let reach = (high - low).length() * self.size.abs().max_element();
+        (self.matrix().transform_point3((low + high) * 0.5), reach)
+    }
+}
+
+/// All there is to draw.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene<'scene> {
+    pub camera: Camera,
+    pub models: &'scene [Placed<'scene>],
+    /// The way to the light.
+    pub light: Vec3,
+    /// How high the ground that shadows fall on is, if there are to be any.
+    pub ground: Option<f32>,
+    pub background: Color,
+}
+
+impl<'scene> Scene<'scene> {
+    pub fn new(camera: Camera, models: &'scene [Placed<'scene>]) -> Scene<'scene> {
+        let light = Vec3::new(-0.45, 1.0, 0.55);
+        Scene { camera, models, light, ground: Some(0.0), background: Color::BLACK }
+    }
+}

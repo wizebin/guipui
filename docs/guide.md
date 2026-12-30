@@ -713,8 +713,8 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 
 ### 3D models
 
-`guipui-model` shows a model from a `.glb` file in a `viewport`, with a light, a shadow on the ground and its animations. It draws one, by itself, and
-clears what was there. For a scene of many, read them with the `gltf` crate and draw them with wgpu of your own.
+`guipui-model` shows a model from a `.glb` file in a `viewport`, with a light, a shadow on the ground and its animations. Here is
+one by itself:
 
 ```rust
 let model = Model::read(include_bytes!("dragon.glb"))?;
@@ -732,6 +732,31 @@ stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&
 - Parts moved as a whole and skins held by several bones both work, up to 240 bones, in a browser too.
 - `View` turns, tilts and zooms, and has the colour behind.
 - Materials give their colour, metal, roughness and glow. Pictures on surfaces and shapes that morph aren't read yet.
+
+A game has many at once. `draw_scene` draws any number, each in a place and pose of its own, seen from wherever its `Camera` is:
+
+```rust
+let (low, high) = (Vec3::new(-20.0, -1.0, -20.0), Vec3::new(20.0, -0.01, 20.0));
+let field = Model::from(Mesh::default().block(low, high, Color::srgb(0.3, 0.5, 0.3)));
+let poses: Vec<Vec<Joint>> = goblins.iter().map(|goblin| goblin.player.pose(&model)).collect();
+
+let mut models = vec![Placed::new(&field, field.rest()).shadowless()];
+for (goblin, pose) in goblins.iter().zip(&poses) {
+    models.push(Placed::new(&model, pose).at(goblin.place).turned(goblin.angle).tinted(goblin.color));
+}
+let camera = Camera::new(Vec3::new(0.0, 12.0, 16.0), Vec3::ZERO);
+stage.draw_scene(frame.device, frame.queue, frame.target, size, &Scene::new(camera, &models));
+```
+
+- Keep the models. One that's read again, or made of a `Mesh` again, is sent to the GPU again.
+- All of the same model are drawn together, so hundreds cost little more than one.
+- A `Mesh` makes a model in code, of blocks, balls, pillars, cones and faces. A `Surface` in place of a colour can glow or be metal.
+- `Lens::Flat` sees everything the same size however far it is, as many games of building and tactics do.
+- `camera.on_ground(..)` is where on the ground a point of the picture is, for placing things with the pointer.
+  `camera.on_screen(..)` is where in the picture a place is, for a label over someone's head.
+- Shadows fall on level ground at the scene's `ground`, and not on other models. Draw the ground itself a hair lower.
+- A tint that's see-through fades a model.
+- To draw things of your own among them, call `prepare`, and then `paint` in a pass of your own.
 
 The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`.
 

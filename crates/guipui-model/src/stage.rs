@@ -1,17 +1,24 @@
-//! Drawing a model with a light and a shadow.
+//! Drawing models with a light and their shadows.
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 use guipui::paint::{Color, srgb_to_linear};
 use wgpu::util::DeviceExt;
 
-use crate::model::{Joint, MOST_BONES, Model, Vertex};
+use crate::model::{Joint, Model, Piece, Vertex};
+use crate::scene::{Camera, Lens, Placed, Scene};
 
-const SAMPLES: u32 = 4;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+pub const SAMPLES: u32 = 4;
+pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+/// Texels across the picture of bones, and what one takes of them. A row holds whole ones.
+const BONES_WIDE: u32 = 768;
+const TEXELS: u32 = 3;
+/// How many scenes a model can be missing from before it has to be sent again.
+const KEPT: u64 = 600;
 const FIELD: f32 = 0.5;
 const ROOM: f32 = 1.12;
 const LIGHT: Vec3 = Vec3::new(-0.45, 1.0, 0.55);
@@ -35,15 +42,26 @@ impl Default for View {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Scene {
+struct Seen {
     project: Mat4,
     eye: [f32; 4],
     light: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Instance {
+    tint: [f32; 4],
+    first_bone: u32,
+}
+
 struct Sent {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    pieces: Vec<Piece>,
+    corners: u32,
+    /// The last scene it was in.
+    seen: u64,
 }
 
 struct Layers {
@@ -52,17 +70,65 @@ struct Layers {
     depth: wgpu::TextureView,
 }
 
-/// Draws models with wgpu. What's sent of each is kept, so keep the models and not copies read again.
+/// Everyone's bones, in a picture: a browser's graphics have nothing else that's big enough.
+struct Bones {
+    texture: wgpu::Texture,
+    bound: wgpu::BindGroup,
+}
+
+impl Bones {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, seen: &wgpu::Buffer, tall: u32) -> Bones {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("guipui model bones"),
+            size: wgpu::Extent3d { width: BONES_WIDE, height: tall, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("guipui model"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: seen.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+            ],
+        });
+        Bones { texture, bound }
+    }
+}
+
+/// Instances next to each other of the same model.
+struct Run {
+    model: u64,
+    instances: Range<u32>,
+    faded: bool,
+}
+
+#[derive(Default)]
+struct Ready {
+    solid: Vec<Run>,
+    shadows: Vec<Run>,
+    clear: Vec<Run>,
+}
+
+/// Draws models with wgpu. What's sent of each is kept while it's in use, so keep the models and not copies read again.
 pub struct Stage {
     format: wgpu::TextureFormat,
     solid: [wgpu::RenderPipeline; 2],
     clear: [wgpu::RenderPipeline; 2],
     shadow: wgpu::RenderPipeline,
-    scene: wgpu::Buffer,
-    bones: wgpu::Buffer,
-    bound: wgpu::BindGroup,
+    layout: wgpu::BindGroupLayout,
+    seen: wgpu::Buffer,
+    bones: Bones,
+    instances: wgpu::Buffer,
     sent: HashMap<u64, Sent>,
     layers: Option<Layers>,
+    ready: Ready,
+    scenes: u64,
 }
 
 impl Stage {
@@ -71,84 +137,91 @@ impl Stage {
             label: Some("guipui model"),
             source: wgpu::ShaderSource::Wgsl(include_str!("model.wgsl").into()),
         });
-        let buffer = |label, size: usize| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: size as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let scene = buffer("guipui model scene", size_of::<Scene>());
-        let bones = buffer("guipui model bones", size_of::<Mat4>() * MOST_BONES);
-        let entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let shape = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("guipui model"),
-            entries: &[entry(0), entry(1)],
+        let seen = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("guipui model scene"),
+            size: size_of::<Seen>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("guipui model"),
-            layout: &shape,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: bones.as_entire_binding() },
+                entry(
+                    0,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    1,
+                    wgpu::ShaderStages::VERTEX,
+                    wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
             ],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let bones = Bones::new(device, &layout, &seen, 1);
+        let shape = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("guipui model"),
-            bind_group_layouts: &[&shape],
+            bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let made = |kind: Kind| pipeline(device, &layout, &shader, format, kind);
+        let made = |kind: Kind| pipeline(device, &shape, &shader, format, kind);
         Stage {
             format,
             solid: [false, true].map(|both_sides| made(Kind::Solid { both_sides })),
             clear: [false, true].map(|both_sides| made(Kind::Clear { both_sides })),
             shadow: made(Kind::Shadow),
-            scene,
+            layout,
+            seen,
             bones,
-            bound,
+            instances: instance_buffer(device, 64),
             sent: HashMap::new(),
             layers: None,
+            ready: Ready::default(),
+            scenes: 0,
         }
     }
 
+    /// One model by itself, as large as fits.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::TextureView,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         model: &Model,
         pose: &[Joint],
         view: &View,
     ) {
-        let bones = model.bones(pose);
-        queue.write_buffer(&self.bones, 0, cast_slice(&bones));
-        queue.write_buffer(&self.scene, 0, bytes_of(&seen(model, view, width as f32 / height.max(1) as f32)));
-        let sent = self.sent.entry(model.id).or_insert_with(|| {
-            let buffer = |contents: &[u8], usage| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("guipui model"),
-                    contents,
-                    usage,
-                })
-            };
-            Sent {
-                vertices: buffer(cast_slice(&model.vertices), wgpu::BufferUsages::VERTEX),
-                indices: buffer(cast_slice(&model.indices), wgpu::BufferUsages::INDEX),
-            }
-        });
+        let models = [Placed::new(model, pose)];
+        self.draw_scene(
+            device,
+            queue,
+            target,
+            size,
+            &alone(model, view, &models, size.0 as f32 / size.1.max(1) as f32),
+        );
+    }
+
+    /// Every model of a scene, over its background.
+    pub fn draw_scene(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        (width, height): (u32, u32),
+        scene: &Scene,
+    ) {
+        self.prepare(device, queue, (width, height), scene);
         if self.layers.as_ref().is_none_or(|layers| layers.size != (width, height)) {
             self.layers = Some(Layers {
                 size: (width, height),
@@ -157,7 +230,7 @@ impl Stage {
             });
         }
         let Some(layers) = &self.layers else { return };
-        let behind = [view.background.red, view.background.green, view.background.blue];
+        let behind = [scene.background.red, scene.background.green, scene.background.blue];
         let [red, green, blue] = behind.map(|channel| f64::from(srgb_to_linear(channel)));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -178,28 +251,200 @@ impl Stage {
             }),
             ..Default::default()
         });
-        pass.set_bind_group(0, &self.bound, &[]);
-        pass.set_vertex_buffer(0, sent.vertices.slice(..));
-        pass.set_index_buffer(sent.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for piece in model.pieces.iter().filter(|piece| !piece.blended) {
-            pass.set_pipeline(&self.solid[usize::from(piece.both_sides)]);
-            pass.draw_indexed(piece.indices.clone(), 0, 0..1);
-        }
-        if view.tilt > 0.0 {
-            pass.set_pipeline(&self.shadow);
-            pass.set_stencil_reference(0);
-            pass.draw_indexed(0..model.indices.len() as u32, 0, 0..1);
-        }
-        for piece in model.pieces.iter().filter(|piece| piece.blended) {
-            pass.set_pipeline(&self.clear[usize::from(piece.both_sides)]);
-            pass.draw_indexed(piece.indices.clone(), 0, 0..1);
-        }
+        self.paint(&mut pass);
         drop(pass);
         queue.submit([encoder.finish()]);
     }
+
+    /// Sends what a scene needs, for `paint` to draw among things of your own.
+    pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, (width, height): (u32, u32), scene: &Scene) {
+        self.scenes += 1;
+        let camera = &scene.camera;
+        let project = camera.matrix(width as f32 / height.max(1) as f32);
+        let eye = match camera.lens {
+            Lens::Deep(_) => camera.eye.extend(1.0),
+            Lens::Flat(_) => (camera.eye - camera.toward).normalize_or(Vec3::Y).extend(0.0),
+        };
+        let light = scene.light.normalize_or(Vec3::Y);
+        let ground = scene.ground.filter(|_| light.y > 0.0);
+        let seen = Seen { project, eye: eye.to_array(), light: light.extend(ground.unwrap_or_default()).to_array() };
+        queue.write_buffer(&self.seen, 0, bytes_of(&seen));
+
+        let sides = sides(&project);
+        let shown = |(middle, reach): (Vec3, f32)| sides.iter().all(|side| side.dot(middle.extend(1.0)) >= -reach);
+        let falls = |(middle, reach): (Vec3, f32)| {
+            let Some(ground) = ground else { return false };
+            let down = ((middle.y - ground) / light.y).max(0.0);
+            shown((middle - light * down, reach / light.y))
+        };
+        let most = (device.limits().max_texture_dimension_2d * BONES_WIDE / TEXELS) as usize;
+        let mut rows: Vec<[Vec4; 3]> = Vec::new();
+        let mut first_bones = Vec::with_capacity(scene.models.len());
+        for placed in scene.models {
+            let ball = placed.ball();
+            let (here, shadow) = (shown(ball), placed.shadow && falls(ball));
+            if !(here || shadow) || rows.len() + placed.model.parts() > most || placed.model.pieces.is_empty() {
+                continue;
+            }
+            self.send(device, placed.model);
+            first_bones.push((placed, rows.len() as u32, here, shadow));
+            let whole = placed.matrix();
+            rows.extend(placed.model.bones(placed.pose).into_iter().map(|bone| {
+                let across = (whole * bone).transpose();
+                [across.x_axis, across.y_axis, across.z_axis]
+            }));
+        }
+        self.send_bones(device, queue, rows);
+
+        let mut instances: Vec<Instance> = Vec::new();
+        let mut ready = Ready::default();
+        let mut add = |runs: &mut Vec<Run>, placed: &Placed, first_bone: u32| {
+            let Color { red, green, blue, alpha } = placed.tint;
+            let [red, green, blue] = [red, green, blue].map(srgb_to_linear);
+            let place = instances.len() as u32;
+            instances.push(Instance { tint: [red, green, blue, alpha], first_bone });
+            let (model, faded) = (placed.model.id, alpha < 1.0);
+            match runs.last_mut() {
+                Some(run) if run.model == model && run.faded == faded => run.instances.end = place + 1,
+                _ => runs.push(Run { model, instances: place..place + 1, faded }),
+            }
+        };
+        first_bones.sort_by_key(|(placed, ..)| (placed.model.id, placed.tint.alpha < 1.0));
+        for (placed, first_bone, here, _) in &first_bones {
+            if *here && placed.tint.alpha >= 1.0 && placed.model.pieces.iter().any(|piece| !piece.blended) {
+                add(&mut ready.solid, placed, *first_bone);
+            }
+        }
+        for (placed, first_bone, _, shadow) in &first_bones {
+            if *shadow {
+                add(&mut ready.shadows, placed, *first_bone);
+            }
+        }
+        // Each shows what's behind it, which has to be there already.
+        let clear = |placed: &Placed| placed.tint.alpha < 1.0 || placed.model.pieces.iter().any(|piece| piece.blended);
+        first_bones.retain(|(placed, _, here, _)| *here && clear(placed));
+        let near = |placed: &Placed| (project * placed.ball().0.extend(1.0)).w;
+        let flat = |placed: &Placed| (project * placed.ball().0.extend(1.0)).z;
+        first_bones.sort_by(|(one, ..), (two, ..)| {
+            near(two).total_cmp(&near(one)).then_with(|| flat(two).total_cmp(&flat(one)))
+        });
+        for (placed, first_bone, ..) in &first_bones {
+            add(&mut ready.clear, placed, *first_bone);
+        }
+        self.ready = ready;
+        if self.instances.size() < size_of_val(&instances[..]) as u64 {
+            self.instances = instance_buffer(device, instances.len().next_power_of_two());
+        }
+        queue.write_buffer(&self.instances, 0, cast_slice(&instances));
+        let now = self.scenes;
+        self.sent.retain(|_, sent| now - sent.seen < KEPT);
+    }
+
+    /// Draws what was prepared, into a pass with a target of the format this was made for, a depth of `DEPTH`, and
+    /// `SAMPLES` samples. Shadows count how often they cover the ground in its stencil, which has to be 0.
+    pub fn paint(&self, pass: &mut wgpu::RenderPass) {
+        pass.set_bind_group(0, &self.bones.bound, &[]);
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for run in &self.ready.solid {
+            let Some(sent) = self.held(pass, run) else { continue };
+            for piece in sent.pieces.iter().filter(|piece| !piece.blended) {
+                pass.set_pipeline(&self.solid[usize::from(piece.both_sides)]);
+                pass.draw_indexed(piece.indices.clone(), 0, 0..run.instances.len() as u32);
+            }
+        }
+        pass.set_pipeline(&self.shadow);
+        pass.set_stencil_reference(0);
+        for run in &self.ready.shadows {
+            let Some(sent) = self.held(pass, run) else { continue };
+            pass.draw_indexed(0..sent.corners, 0, 0..run.instances.len() as u32);
+        }
+        for run in &self.ready.clear {
+            let Some(sent) = self.held(pass, run) else { continue };
+            for piece in sent.pieces.iter().filter(|piece| piece.blended || run.faded) {
+                pass.set_pipeline(&self.clear[usize::from(piece.both_sides)]);
+                pass.draw_indexed(piece.indices.clone(), 0, 0..run.instances.len() as u32);
+            }
+        }
+    }
+
+    /// A browser can't start from an instance other than the first, so the buffer does.
+    fn held(&self, pass: &mut wgpu::RenderPass, run: &Run) -> Option<&Sent> {
+        let sent = self.sent.get(&run.model)?;
+        pass.set_vertex_buffer(0, sent.vertices.slice(..));
+        pass.set_vertex_buffer(
+            1,
+            self.instances.slice(u64::from(run.instances.start) * size_of::<Instance>() as u64..),
+        );
+        pass.set_index_buffer(sent.indices.slice(..), wgpu::IndexFormat::Uint32);
+        Some(sent)
+    }
+
+    fn send(&mut self, device: &wgpu::Device, model: &Model) {
+        let sent = self.sent.entry(model.id).or_insert_with(|| {
+            let buffer = |contents: &[u8], usage| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("guipui model"),
+                    contents,
+                    usage,
+                })
+            };
+            Sent {
+                vertices: buffer(cast_slice(&model.vertices), wgpu::BufferUsages::VERTEX),
+                indices: buffer(cast_slice(&model.indices), wgpu::BufferUsages::INDEX),
+                pieces: model.pieces.clone(),
+                corners: model.indices.len() as u32,
+                seen: 0,
+            }
+        });
+        sent.seen = self.scenes;
+    }
+
+    fn send_bones(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mut rows: Vec<[Vec4; 3]>) {
+        let tall = (rows.len() as u32 * TEXELS).div_ceil(BONES_WIDE);
+        if tall == 0 {
+            return;
+        }
+        if self.bones.texture.height() < tall {
+            let most = device.limits().max_texture_dimension_2d;
+            self.bones = Bones::new(device, &self.layout, &self.seen, tall.next_power_of_two().min(most));
+        }
+        rows.resize((tall * BONES_WIDE / TEXELS) as usize, [Vec4::ZERO; 3]);
+        queue.write_texture(
+            self.bones.texture.as_image_copy(),
+            cast_slice(&rows),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(BONES_WIDE * size_of::<Vec4>() as u32),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d { width: BONES_WIDE, height: tall, depth_or_array_layers: 1 },
+        );
+    }
 }
 
-fn seen(model: &Model, view: &View, aspect: f32) -> Scene {
+fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("guipui model instances"),
+        size: (count * size_of::<Instance>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// What's in view is on the inner side of each of these.
+fn sides(project: &Mat4) -> [Vec4; 5] {
+    let rows = project.transpose();
+    [
+        rows.w_axis + rows.x_axis,
+        rows.w_axis - rows.x_axis,
+        rows.w_axis + rows.y_axis,
+        rows.w_axis - rows.y_axis,
+        rows.w_axis - rows.z_axis,
+    ]
+    .map(|side| side / side.truncate().length().max(f32::MIN_POSITIVE))
+}
+
+fn alone<'scene>(model: &Model, view: &View, models: &'scene [Placed<'scene>], aspect: f32) -> Scene<'scene> {
     let (low, high) = model.bounds();
     let (middle, radius) = ((low + high) * 0.5, ((high - low).length() * 0.5).max(1e-3) * ROOM);
     let narrow = (FIELD * 0.5).tan() * aspect.min(1.0);
@@ -207,12 +452,15 @@ fn seen(model: &Model, view: &View, aspect: f32) -> Scene {
     let tilt = view.tilt.clamp(-FRAC_PI_2 + 0.01, FRAC_PI_2 - 0.01);
     let round = Mat4::from_rotation_y(view.turn);
     let from = round.transform_vector3(Vec3::new(0.0, tilt.sin(), tilt.cos()));
-    let eye = middle + from * away;
     let near = (away - radius * 3.0).max(away * 0.02);
-    let project =
-        Mat4::perspective_rh(FIELD, aspect, near, away + radius * 6.0) * Mat4::look_at_rh(eye, middle, Vec3::Y);
-    let light = round.transform_vector3(LIGHT).normalize();
-    Scene { project, eye: eye.extend(1.0).to_array(), light: light.extend(low.y).to_array() }
+    let far = away + radius * 6.0;
+    let camera = Camera { near, far, ..Camera::new(middle + from * away, middle).lens(Lens::Deep(FIELD)) };
+    Scene {
+        light: round.transform_vector3(LIGHT),
+        ground: (view.tilt > 0.0).then_some(low.y),
+        background: view.background,
+        ..Scene::new(camera, models)
+    }
 }
 
 fn layer(device: &wgpu::Device, format: wgpu::TextureFormat, width: u32, height: u32) -> wgpu::TextureView {
@@ -276,14 +524,21 @@ fn pipeline(
             module: shader,
             entry_point: Some(corner),
             compilation_options: Default::default(),
-            buffers: &[wgpu::VertexBufferLayout {
-                array_stride: size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![
-                    0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Uint16x4, 4 => Float32x4, 5 => Float32x3,
-                    6 => Float32x2
-                ],
-            }],
+            buffers: &[
+                wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Uint16x4, 4 => Float32x4, 5 => Float32x3,
+                        6 => Float32x2
+                    ],
+                },
+                wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Instance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![8 => Float32x4, 7 => Uint32],
+                },
+            ],
         },
         fragment: Some(wgpu::FragmentState {
             module: shader,
