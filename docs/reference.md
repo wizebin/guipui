@@ -276,7 +276,7 @@ A canvas that changes is painted and sent to the GPU again whole; one that doesn
 many small ones that all change cost more than one large one. [What costs most](guide.md#what-costs-most) has numbers.
 
 `guipui-bevy`'s parity tests render scenes on the GPU and the CPU and require every pixel to match within 3 levels of
-light. Its `Filmstrip` test fixture (`crates/guipui-bevy/tests/support`) goes further: it drives a `Ui` through steps
+light. Its `Filmstrip` test fixture (`bevy/guipui-bevy/tests/support`) goes further: it drives a `Ui` through steps
 (events, frames, new trees), sends every frame to a real surface, and requires each GPU frame to match the CPU drawing
 of one of the last few display lists submitted, so a frame where a batch is missing, stale, or a frame late fails the
 test with its number. `GUIPUI_FILMSTRIP=<dir>` saves the frames that changed and any mismatch beside its reference. The

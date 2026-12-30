@@ -9,8 +9,8 @@ description = "Draws guipui interfaces with Bevy"
 publish.workspace = true
 
 [dependencies]
-guipui = { path = "../guipui" }
-guipui-gpu = { path = "../guipui-gpu" }
+guipui = { path = "../../crates/guipui" }
+guipui-gpu = { path = "../../crates/guipui-gpu" }
 bevy = { version = "0.18.1", default-features = false, features = [
     "std",
     "async_executor",
@@ -30,7 +30,7 @@ world = ["bevy/bevy_pbr"]
 faults = []
 
 [dev-dependencies]
-guipui = { path = "../guipui", features = ["testing"] }
+guipui = { path = "../../crates/guipui", features = ["testing"] }
 guipui-bevy = { path = ".", features = ["faults"] }
 bevy = { version = "0.18.1", default-features = false, features = [
     "std",

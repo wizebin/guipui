@@ -13,7 +13,7 @@ change() {
     rm "$2.new"
 }
 
-for manifest in Cargo.toml examples/Cargo.toml; do
+for manifest in Cargo.toml bevy/Cargo.toml examples/Cargo.toml; do
     change "s/^version = \".*\"\$/version = \"$version\"/" "$manifest"
 done
 for page in README.md docs/guide.md docs/mobile.md; do
@@ -23,5 +23,6 @@ for own in $(git ls-files '*/Guipui.swift' '*/Guipui.kt'); do
     change "s/^\(private .* version = \)\".*\"\$/\1\"$version\"/; s/^\(private const val VERSION = \)\".*\"\$/\1\"$version\"/" "$own"
 done
 cargo update --workspace
+(cd bevy && cargo update --workspace)
 (cd examples && cargo update --workspace)
 echo "Commit it, then: git tag v$version && git push origin main v$version"

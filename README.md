@@ -92,7 +92,7 @@ fn main() -> Result<(), RunError> {
 | `crates/guipui-macros` | `rsx!`, `#[component]`, and `#[derive(Typed)]` for what commands take. |
 | `crates/guipui-widgets` | Themed controls built on `guipui`: button, field, checkbox, switch, slider, tabs, select, combo, menu, popup, dialog, panel, tree, table, line chart, boards and maps that zoom, command palette, menu bar, shortcut settings, panels to dock, a code editor and an editor for styled text. Each works from a pointer, a keyboard or a controller. |
 | `crates/guipui-host` | What both window hosts do the same way: which keys steer focus, how a held direction repeats, the system clipboard, which of the machine's fonts to use. |
-| `crates/guipui-bevy-window` | A window with a guipui interface in it and nothing else: `run(window, root, on_message)`. Feeds it mouse, touch, keyboard and controller, the system clipboard and cursor, and draws only on change. |
+| `bevy/guipui-bevy-window` | A window with a guipui interface in it and nothing else: `run(window, root, on_message)`. Feeds it mouse, touch, keyboard and controller, the system clipboard and cursor, and draws only on change. |
 | `crates/guipui-gpu` | What every GPU renderer shares: display lists turned into batches of vertices, and the atlas glyphs and small pictures are packed into. No engine, no graphics API. |
 | `crates/guipui-wgpu` | A renderer on wgpu alone: `Renderer::draw(commands, fonts, target, ..)` in one pass, or `draw_to_pixmap` for pictures. Uses the same shader file as the Bevy renderer and is held to the CPU reference by its own parity tests. `guipui-window` gives it a window. |
 | `crates/guipui-window` | A window with a guipui interface in it on winit and `guipui-wgpu`, with no engine: the same `run(window, root, on_message)` as `guipui-bevy-window`, the same devices, clipboard, cursors and drawing only on change. With `software` set on the `Window` (or `GUIPUI_SOFTWARE`), or on a machine with no GPU, it draws with the CPU rasterizer and shows the result through softbuffer. The `tray` feature adds an icon in the menu bar, taskbar or panel. It runs in a browser too. `run_app` takes an `App`, with a method for each thing it might want to hear of, and gives it a `Handle` for sending it messages from any thread. `run_hooked` does the same with closures. |
@@ -102,7 +102,7 @@ fn main() -> Result<(), RunError> {
 | `crates/guipui-sound` | Plays short sounds, and music made as it's heard, on every system and in a browser. It needs nothing else of guipui, so any application can use it. Only applications that depend on it get it, and on Linux they need the headers of ALSA. |
 | `crates/cargo-guipui` | `cargo guipui`: makes a project for iPhones, Android and the web, and runs and builds it there. |
 | `crates/guipui-mcp` | Lets an AI client read and use an application over MCP, when the application allows it. |
-| `crates/guipui-bevy` | Draws surfaces with a `Material2d` into the window or an image, adapts Bevy input, and (feature `world`) puts surfaces in the 3D scene as panels or billboards. |
+| `bevy/guipui-bevy` | Draws surfaces with a `Material2d` into the window or an image, adapts Bevy input, and (feature `world`) puts surfaces in the 3D scene as panels or billboards. |
 
 ## License
 

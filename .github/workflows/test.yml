@@ -35,7 +35,6 @@ jobs:
 
       # The runner has no GPU, so only the tests that draw nothing on one run here.
       - run: cargo test --locked --no-fail-fast -p guipui -p guipui-accesskit -p guipui-gpu -p guipui-host -p guipui-hotkeys -p guipui-macros -p guipui-mcp -p guipui-model -p guipui-sound -p guipui-widgets -p guipui-window
-      - run: cargo test --locked --no-fail-fast -p guipui-bevy --lib --test pointer
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
       - run: cargo check --locked -p guipui-window --features tray
@@ -68,6 +67,34 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --no-fail-fast --workspace
+
+  bevy:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: bevy
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev \
+            libxcursor-dev libxrandr-dev libxi-dev
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: bevy
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+      # The runner has no GPU, so only the tests that draw nothing on one run here.
+      - run: cargo test --locked --no-fail-fast -p guipui-bevy --lib --test pointer
 
   others:
     strategy:

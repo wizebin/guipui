@@ -1690,8 +1690,8 @@ Clone guipui beside the project and add this to the project's `.cargo/config.tom
 [patch."https://github.com/wizebin/guipui"]
 guipui = { path = "../guipui/crates/guipui" }
 guipui-accesskit = { path = "../guipui/crates/guipui-accesskit" }
-guipui-bevy-window = { path = "../guipui/crates/guipui-bevy-window" }
-guipui-bevy = { path = "../guipui/crates/guipui-bevy" }
+guipui-bevy-window = { path = "../guipui/bevy/guipui-bevy-window" }
+guipui-bevy = { path = "../guipui/bevy/guipui-bevy" }
 guipui-gpu = { path = "../guipui/crates/guipui-gpu" }
 guipui-host = { path = "../guipui/crates/guipui-host" }
 guipui-hotkeys = { path = "../guipui/crates/guipui-hotkeys" }

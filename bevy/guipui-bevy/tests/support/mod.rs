@@ -35,7 +35,7 @@ const TOLERANCE: u8 = 3;
 
 pub fn fonts() -> Fonts {
     let fonts = Fonts::new();
-    fonts.load(include_bytes!("../../../guipui/tests/fonts/ComicNeue-Bold.ttf").to_vec());
+    fonts.load(include_bytes!("../../../../crates/guipui/tests/fonts/ComicNeue-Bold.ttf").to_vec());
     fonts
 }
 

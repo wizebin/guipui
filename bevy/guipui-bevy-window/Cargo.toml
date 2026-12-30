@@ -9,10 +9,10 @@ description = "A Bevy window with a guipui interface in it"
 publish.workspace = true
 
 [dependencies]
-guipui = { path = "../guipui" }
-guipui-accesskit = { path = "../guipui-accesskit", default-features = false, features = ["bevy"] }
+guipui = { path = "../../crates/guipui" }
+guipui-accesskit = { path = "../../crates/guipui-accesskit", default-features = false, features = ["bevy"] }
 guipui-bevy = { path = "../guipui-bevy" }
-guipui-host = { path = "../guipui-host" }
+guipui-host = { path = "../../crates/guipui-host" }
 # `default_platform` without `android_shared_stdcxx`, which has Cargo hold on to the ALSA of Bevy's audio even where that's
 # off, and there can be only one.
 bevy = { version = "0.18.1", default-features = false, features = [

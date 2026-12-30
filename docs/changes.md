@@ -4,6 +4,8 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## 0.9.0
 
+- **Bevy is apart from the rest**, in `bevy/` with a `Cargo.lock` of its own. By git nothing changes for you. By path, it's
+  `bevy/guipui-bevy` and `bevy/guipui-bevy-window` now.
 - **`kind: Kind::Dock { above: 1, over_full_screen: false }`** makes a window part of a Mac's desktop, as its Dock is. Showing and pressing
   it leaves the application that's in front there.
 - **`passes_through: true`** on a `Window` gives what's behind it the presses, scrolling and dragged files that nothing in it takes.

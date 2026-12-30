@@ -50,7 +50,7 @@ const BADGE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" heigh
 
 fn fonts() -> Fonts {
     let fonts = Fonts::new();
-    fonts.load(include_bytes!("../../guipui/tests/fonts/ComicNeue-Bold.ttf").to_vec());
+    fonts.load(include_bytes!("../../../crates/guipui/tests/fonts/ComicNeue-Bold.ttf").to_vec());
     fonts
 }
 
