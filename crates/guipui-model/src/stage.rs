@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{panic::resume_unwind, thread};
 
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use glam::{Mat4, Vec3, Vec4};
@@ -174,11 +176,21 @@ impl Stage {
             push_constant_ranges: &[],
         });
         let made = |kind: Kind| pipeline(device, &shape, &shader, format, kind);
+        let [solid, solid_both, clear, clear_both, shadow] = side_by_side(
+            [
+                Kind::Solid { both_sides: false },
+                Kind::Solid { both_sides: true },
+                Kind::Clear { both_sides: false },
+                Kind::Clear { both_sides: true },
+                Kind::Shadow,
+            ],
+            made,
+        );
         Stage {
             format,
-            solid: [false, true].map(|both_sides| made(Kind::Solid { both_sides })),
-            clear: [false, true].map(|both_sides| made(Kind::Clear { both_sides })),
-            shadow: made(Kind::Shadow),
+            solid: [solid, solid_both],
+            clear: [clear, clear_both],
+            shadow,
             layout,
             seen,
             bones,
@@ -420,6 +432,25 @@ impl Stage {
             wgpu::Extent3d { width: BONES_WIDE, height: tall, depth_or_array_layers: 1 },
         );
     }
+}
+
+/// Each takes a phone several frames, and a page has only the one thread.
+fn side_by_side<const COUNT: usize>(
+    kinds: [Kind; COUNT],
+    make: impl Fn(Kind) -> wgpu::RenderPipeline + Sync,
+) -> [wgpu::RenderPipeline; COUNT] {
+    #[cfg(target_arch = "wasm32")]
+    return kinds.map(make);
+    #[cfg(not(target_arch = "wasm32"))]
+    thread::scope(|scope| {
+        let making = kinds.map(|kind| {
+            scope.spawn({
+                let make = &make;
+                move || make(kind)
+            })
+        });
+        making.map(|made| made.join().unwrap_or_else(|panic| resume_unwind(panic)))
+    })
 }
 
 fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
