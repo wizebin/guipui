@@ -2,7 +2,7 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.7.0
 
 - A press exactly on the line between two cells of a table selects the one it lights up. It took the one before.
 - **`guipui-model` draws scenes of many models** with `Stage::draw_scene`, each with a place, a pose and a tint, from a `Camera` that can be

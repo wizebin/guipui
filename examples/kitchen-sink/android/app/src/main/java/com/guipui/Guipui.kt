@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
 private const val APART = '\u001f'
 
 /** The guipui this is from. `cargo guipui update` renews it. */
-private const val VERSION = "0.6.0"
+private const val VERSION = "0.7.0"
 
 /** Rust's way to Kotlin, and back. Add your own calls in Calls.kt, and leave this as it is. */
 @Keep
