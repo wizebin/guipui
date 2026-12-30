@@ -574,12 +574,26 @@ impl<M: Clone> Host<M> {
         }
     }
 
+    /// Closes what a press outside of it does, as a dock keeps no focus for it to lose.
+    #[cfg(target_os = "macos")]
+    fn pressed_elsewhere(&mut self) {
+        let (pointer, position) = (PointerId::MOUSE, Point::new(f32::MIN, f32::MIN));
+        for at in 0..=self.windows.panes.len() {
+            let pane = self.pane(at);
+            if pane.settings.kind != Kind::Usual && pane.open.is_some() && pane.ui.claims(position) {
+                self.handle(at, Event::PointerDown { pointer, position, kind: PointerKind::Mouse });
+                self.handle(at, Event::PointerUp { pointer, position });
+            }
+        }
+    }
+
     /// Has the pointer go to what's behind the windows that let it, wherever nothing in them wants it. The system asks a
     /// window as a whole, so this keeps up with the pointer and with what moves under it. Returns when to look again.
     #[cfg(target_os = "macos")]
     fn let_through(&mut self) -> Option<Duration> {
         let panes = || std::iter::once(&self.main).chain(&self.windows.panes);
-        if !panes().any(|pane| pane.settings.passes_through && pane.open.is_some()) {
+        let watches = |pane: &Pane<M>| pane.settings.passes_through || pane.settings.kind != Kind::Usual;
+        if !panes().any(|pane| watches(pane) && pane.open.is_some()) {
             self.watch = None;
             return None;
         }
@@ -1202,6 +1216,8 @@ impl<M: Clone> Host<M> {
         match wake {
             Wake::Access(event) => self.asked(event.window, event.asked),
             Wake::Look => {}
+            #[cfg(target_os = "macos")]
+            Wake::PressedElsewhere => self.pressed_elsewhere(),
             #[cfg(any(target_os = "ios", target_os = "android"))]
             Wake::View(saying) => self.view_says(saying),
             #[cfg(target_os = "ios")]

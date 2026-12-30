@@ -1132,6 +1132,7 @@ let window = Window {
   keyboard only while it has the focus.
 - `passes_through` looks at what's under the pointer after everything has moved. Something takes the pointer if it hears of presses,
   hovering, scrolling or the like, or has `blocks_pointer`. While anything with `on_dismiss` is open, all of the window does.
+- A press on another application closes what has `on_dismiss` in a dock, as it does for the system's own menus.
 - `.desktop_blur(Material::Menu)` on an element blurs the desktop behind it, in its own rounded shape. Give it a background that's partly
   clear.
 - `free` of a display in `windows.displays()` is what the menu bar and the Dock leave of it. `App::windows` is called again as displays change.

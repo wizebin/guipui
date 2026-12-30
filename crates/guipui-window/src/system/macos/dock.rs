@@ -10,7 +10,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, ffi, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventMask, NSPanel, NSRunningApplication, NSWindow, NSWindowCollectionBehavior,
+    NSApplication, NSEvent, NSEventMask, NSEventType, NSPanel, NSRunningApplication, NSWindow,
+    NSWindowCollectionBehavior,
 };
 use winit::window::Window;
 
@@ -93,10 +94,11 @@ pub fn return_keyboard(window: &dyn Window) {
     }
 }
 
-/// Where the pointer is in the window, in pixels, if it's over it at all.
+/// Where the pointer is in the window, in pixels, if it's shown and that's over it at all.
 pub fn pointer_in(window: &dyn Window) -> Option<Point> {
     let view = view(window)?;
-    let at = view.convertPoint_fromView(view.window()?.mouseLocationOutsideOfEventStream(), None);
+    let shown = view.window().filter(|shown| shown.isOnActiveSpace())?;
+    let at = view.convertPoint_fromView(shown.mouseLocationOutsideOfEventStream(), None);
     let size = view.bounds().size;
     let scale = window.scale_factor();
     let inside = at.x >= 0.0 && at.y >= 0.0 && at.x < size.width && at.y < size.height;
@@ -107,8 +109,8 @@ pub fn is_pressing() -> bool {
     NSEvent::pressedMouseButtons() != 0
 }
 
-/// Wakes the event loop as the pointer moves by a window that's pressed through, which isn't told of it itself. For as
-/// long as it's kept.
+/// Wakes the event loop as the pointer moves by a window that's pressed through, and as another application is pressed,
+/// as neither is told to a window itself. For as long as it's kept.
 pub struct Watch {
     monitor: Option<Retained<AnyObject>>,
 }
@@ -128,6 +130,9 @@ pub fn is_near() -> bool {
     let (application, at) = (NSApplication::sharedApplication(main), NSEvent::mouseLocation());
     WATCHED.with_borrow(|watched| {
         watched.iter().filter_map(|number| application.windowWithWindowNumber(*number)).any(|shown| {
+            if !shown.isOnActiveSpace() {
+                return false;
+            }
             let frame = shown.frame();
             let (left, bottom) = (frame.origin.x - NEAR, frame.origin.y - NEAR);
             let (right, top) = (left + frame.size.width + 2.0 * NEAR, bottom + frame.size.height + 2.0 * NEAR);
@@ -138,13 +143,19 @@ pub fn is_near() -> bool {
 
 impl Watch {
     pub fn new(proxy: Proxy) -> Watch {
-        let moved = RcBlock::new(move |_event: NonNull<NSEvent>| {
-            if is_near() {
+        let moved = RcBlock::new(move |event: NonNull<NSEvent>| {
+            // SAFETY: the system's own, for as long as this runs.
+            let kind = unsafe { event.as_ref() }.r#type();
+            if [NSEventType::LeftMouseDown, NSEventType::RightMouseDown, NSEventType::OtherMouseDown].contains(&kind) {
+                proxy.send(Wake::PressedElsewhere).ok();
+            } else if is_near() {
                 proxy.send(Wake::Look).ok();
             }
         });
         let kinds = NSEventMask::MouseMoved
             | NSEventMask::LeftMouseDown
+            | NSEventMask::RightMouseDown
+            | NSEventMask::OtherMouseDown
             | NSEventMask::LeftMouseDragged
             | NSEventMask::LeftMouseUp;
         Watch { monitor: NSEvent::addGlobalMonitorForEventsMatchingMask_handler(kinds, &moved) }

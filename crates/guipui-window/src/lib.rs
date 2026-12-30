@@ -525,6 +525,8 @@ enum Wake {
     Slid(Option<Point>),
     #[cfg(target_os = "macos")]
     Reopened,
+    #[cfg(target_os = "macos")]
+    PressedElsewhere,
 }
 
 /// What an application can ask of its window while it's open, through a `Handle`.
