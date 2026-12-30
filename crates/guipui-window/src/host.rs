@@ -580,7 +580,7 @@ impl<M: Clone> Host<M> {
         let (pointer, position) = (PointerId::MOUSE, Point::new(f32::MIN, f32::MIN));
         for at in 0..=self.windows.panes.len() {
             let pane = self.pane(at);
-            if pane.settings.kind != Kind::Usual && pane.open.is_some() && pane.ui.claims(position) {
+            if pane.settings.kind != Kind::Usual && pane.open.is_some() && pane.ui.is_open() {
                 self.handle(at, Event::PointerDown { pointer, position, kind: PointerKind::Mouse });
                 self.handle(at, Event::PointerUp { pointer, position });
             }

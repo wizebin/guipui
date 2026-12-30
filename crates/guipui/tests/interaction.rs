@@ -1,5 +1,5 @@
 use guipui::element::{Element, column, row, scroll, stack, text};
-use guipui::event::{Event, PointerId, PointerKind};
+use guipui::event::{Event, Key, PointerId, PointerKind};
 use guipui::geometry::{Point, Size};
 use guipui::style::{Align, Length};
 use guipui::ui::{FRICTION, STALE_PRESS_SECONDS, Ui};
@@ -209,4 +209,14 @@ fn a_mouse_does_not_drag_the_page() {
         ui.handle(Event::PointerUp { pointer, position: Point::new(50.0, 20.0) });
         assert_eq!(top(&mut ui) < 0.0, moved, "{kind:?}");
     }
+}
+
+#[test]
+fn an_interface_says_whether_something_is_open_that_escape_would_close() {
+    let shown = |open: bool| column().child(open.then(|| text("A menu").on_dismiss(Msg::Start)));
+    let mut ui = Ui::new(Size::new(200.0, 200.0), shown(false));
+    assert!(!ui.is_open());
+    ui.set_root(shown(true));
+    assert!(ui.is_open());
+    assert_eq!(ui.press(Key::Escape).messages, [Msg::Start]);
 }

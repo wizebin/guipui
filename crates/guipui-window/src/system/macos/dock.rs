@@ -79,7 +79,10 @@ pub fn show(window: &dyn Window) {
 
 /// Has what's typed go to it, though another application stays in front.
 pub fn take_keyboard(window: &dyn Window) {
-    if let Some(shown) = window_of(window).filter(|shown| !shown.isKeyWindow()) {
+    let Some((view, shown)) = view(window).zip(window_of(window)) else { return };
+    // A press gives this to a view only if that needs the keyboard, which `leave_keyboard` has it say it doesn't.
+    shown.makeFirstResponder(Some(&view));
+    if !shown.isKeyWindow() {
         shown.makeKeyWindow();
     }
 }

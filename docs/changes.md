@@ -12,12 +12,14 @@ Any version may break the last. This says what to change for each, then what's n
 - **Bevy is apart from the rest**, in `bevy/` with a `Cargo.lock` of its own. By git nothing changes for you. By path, it's
   `bevy/guipui-bevy` and `bevy/guipui-bevy-window` now.
 - **`kind: Kind::Dock { above: 1, over_full_screen: false }`** makes a window part of a Mac's desktop, as its Dock is. Showing and pressing
-  it leaves the application that's in front there.
+  it leaves the application that's in front there. It has the keyboard only while a field in it has the focus or a menu is
+  open.
 - **`passes_through: true`** on a `Window` gives what's behind it the presses, scrolling and dragged files that nothing in it takes.
 - **`.desktop_blur(Material::Menu)`** blurs the desktop behind an element, on a Mac.
 - **`.on_item_let_go(..)`** hears where something that's dragged was let go of, and whether anything took it.
 - **`Display::free`** is what the menu bar and the Dock or taskbar leave of a screen. Add it where you make a `Display` yourself.
 - **Pointing at a window** that isn't in front works on a Mac: what's hovered lights up, and files dragged over it say where they are.
+- **`ui.is_open()`** says whether anything has `on_dismiss`, as an open menu does.
 - `ui.claims(..)` is true everywhere while something with `on_dismiss` is open, as a press outside of it closes it.
 
 ## 0.8.0

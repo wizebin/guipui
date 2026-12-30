@@ -1129,7 +1129,8 @@ let window = Window {
 
 - `Kind::Dock` is over other windows and on every space, and Mission Control leaves it out. `above` counts from the system's own Dock.
   Whatever application is in front stays there as this is shown and pressed. A field in it can still be typed in, and takes the
-  keyboard only while it has the focus.
+  keyboard only while it has the focus. So does whatever has `on_dismiss` while it's shown, for Escape and the arrows to reach a menu.
+  Leave that off what only the pointer opens, such as a label.
 - `passes_through` looks at what's under the pointer after everything has moved. Something takes the pointer if it hears of presses,
   hovering, scrolling or the like, or has `blocks_pointer`. While anything with `on_dismiss` is open, all of the window does.
 - A press on another application closes what has `on_dismiss` in a dock, as it does for the system's own menus.

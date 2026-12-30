@@ -768,9 +768,14 @@ impl<M: Clone> Ui<M> {
     /// Whether something at this point would take a press, or it belongs to what's behind the interface. While something is
     /// open that a press outside of it closes, that's everywhere.
     pub fn claims(&mut self, point: Point) -> bool {
+        self.is_open() || self.hit(point, Node::claims_pointer).is_some()
+    }
+
+    /// Whether anything has `on_dismiss`, as a menu does while it's open.
+    pub fn is_open(&mut self) -> bool {
         self.refresh();
         let closes = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.dismiss.is_some());
-        self.layout.nodes.iter().any(closes) || self.hit(point, Node::claims_pointer).is_some()
+        self.layout.nodes.iter().any(closes)
     }
 
     /// Whether files dropped at this point would be taken.

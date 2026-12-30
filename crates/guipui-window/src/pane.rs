@@ -137,6 +137,9 @@ pub struct Pane<M: Clone> {
     pub desktop_blurs: DesktopBlurs,
     /// The system was told where what's typed goes.
     typing: bool,
+    /// For a dock, which has it only while there's something to type in or for Escape to close.
+    #[cfg(target_os = "macos")]
+    holds_keyboard: bool,
     cursor: Cursor,
     pub cursorless: bool,
     /// Where to save what the next frame shows.
@@ -280,6 +283,8 @@ impl<M: Clone> Pane<M> {
             #[cfg(target_os = "macos")]
             desktop_blurs: DesktopBlurs::default(),
             typing: false,
+            #[cfg(target_os = "macos")]
+            holds_keyboard: false,
             cursor: Cursor::Default,
             cursorless: false,
             shot: None,
@@ -712,15 +717,16 @@ impl<M: Clone> Pane<M> {
             let size = PhysicalSize::new(caret.width * scale, caret.height * scale);
             let place = ImeRequestData::default().with_cursor_area(corner.into(), size.into());
             tell_of_typing(&*open.window, typing, place);
-            #[cfg(target_os = "macos")]
-            if !typing && self.settings.kind != Kind::Usual {
-                dock::take_keyboard(&*open.window);
-            }
         } else if typing {
             open.window.request_ime_update(ImeRequest::Disable).ok();
-            #[cfg(target_os = "macos")]
-            if self.settings.kind != Kind::Usual {
-                dock::return_keyboard(&*open.window);
+        }
+        #[cfg(target_os = "macos")]
+        if self.settings.kind != Kind::Usual {
+            let wants = self.typing || self.ui.is_open();
+            match (std::mem::replace(&mut self.holds_keyboard, wants), wants) {
+                (false, true) => dock::take_keyboard(&*open.window),
+                (true, false) => dock::return_keyboard(&*open.window),
+                _ => {}
             }
         }
         let listed = Instant::now();
