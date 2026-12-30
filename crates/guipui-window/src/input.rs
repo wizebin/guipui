@@ -2,14 +2,14 @@ use guipui::event::{Key, PointerButton};
 use guipui::geometry::Point;
 use guipui::platform::Cursor;
 use guipui_host::LINE_PIXELS;
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::PhysicalKey;
 use winit::keyboard::{Key as WindowKey, NamedKey};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::CursorIcon;
 
-use crate::{RawButton, RawInput, RawKey};
+use crate::{RawButton, RawInput, RawKey, RawTouch};
 
 pub fn named_key(key: &WindowKey) -> Option<Key> {
     let WindowKey::Named(named) = key else { return None };
@@ -184,6 +184,16 @@ pub fn raw_input(event: &WindowEvent, position: Point, scale: f32) -> Option<Raw
                 },
             }
         }
+        WindowEvent::Touch(touch) => RawInput::Touch {
+            finger: touch.id,
+            phase: match touch.phase {
+                TouchPhase::Started => RawTouch::Down,
+                TouchPhase::Moved => RawTouch::Move,
+                TouchPhase::Ended => RawTouch::Up,
+                TouchPhase::Cancelled => RawTouch::Cancel,
+            },
+            position: Point::new(touch.location.x as f32 / scale, touch.location.y as f32 / scale),
+        },
         WindowEvent::Focused(focused) => RawInput::Focus(*focused),
         _ => return None,
     })

@@ -158,6 +158,33 @@ pub enum Frames {
     AtMost(u32),
 }
 
+/// How much larger an interface is than others are on the same screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom {
+    /// As in an application's settings, with 1 as usual.
+    pub by: f32,
+    /// The size of window it was designed for, as a game is. In another it's larger or smaller to match, as well as `by`.
+    pub designed_for: Option<Size>,
+    /// How small and how large that can make it.
+    pub least: f32,
+    pub most: f32,
+}
+
+impl Default for Zoom {
+    fn default() -> Zoom {
+        Zoom { by: 1.0, designed_for: None, least: 0.5, most: 4.0 }
+    }
+}
+
+impl Zoom {
+    /// In a window this large, in logical pixels.
+    fn at(&self, window: Size) -> f32 {
+        let fits = |size: Size| (window.width / size.width.max(1.0)).min(window.height / size.height.max(1.0));
+        let matched = self.designed_for.map_or(1.0, |size| fits(size).max(self.least).min(self.most));
+        (matched * self.by).max(0.1)
+    }
+}
+
 /// How a window opens. Begin with `..Window::default()`.
 pub struct Window {
     /// In the title bar, and on the tab of a browser.
@@ -189,6 +216,7 @@ pub struct Window {
     pub clock: Clock,
     /// How many pixels there are to a logical one, in place of what the screen says.
     pub scale: Option<f32>,
+    pub zoom: Zoom,
     /// Opens filling the screen.
     pub fullscreen: bool,
     /// Has the system's title bar and border.
@@ -349,6 +377,7 @@ impl Default for Window {
             background: Color::BLACK,
             clock: Clock::ByBackground,
             scale: std::env::var("GUIPUI_SCALE").ok().and_then(|scale| scale.parse().ok()),
+            zoom: Zoom::default(),
             fullscreen: std::env::var_os("GUIPUI_FULLSCREEN").is_some(),
             decorated: true,
             resizable: true,
@@ -495,6 +524,8 @@ pub enum Request {
     Clock(Clock),
     /// What `Window::frames` is from now on.
     Frames(Frames),
+    /// What `Window::zoom` is from now on.
+    Zoom(Zoom),
     /// Hides the mouse's pointer and keeps it where it is, as for looking round in a game. How far the mouse moves is told by
     /// `RawInput::Moved`. It's let go of while another window is in front. A browser only does it soon after a press, and
     /// Escape there lets go of it for good, which `RawInput::Held` tells of.
@@ -691,6 +722,12 @@ pub enum RawInput {
         /// `ShiftLeft` or `Numpad1`. Use it for keys that are played with by where they are.
         place: String,
     },
+    /// A finger on a touch screen. Each has a number while it's down.
+    Touch {
+        finger: u64,
+        phase: RawTouch,
+        position: Point,
+    },
     /// How far the mouse went, in logical pixels, while the pointer is held by `Request::HoldPointer`.
     Moved {
         by: Point,
@@ -709,6 +746,15 @@ pub enum RawButton {
     Middle,
     Back,
     Forward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RawTouch {
+    Down,
+    Move,
+    Up,
+    /// The system took it, as for a swipe of its own.
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

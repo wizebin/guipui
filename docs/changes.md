@@ -16,7 +16,10 @@ Any version may break the last. This says what to change for each, then what's n
 - **`Request::HoldPointer`** keeps the pointer where it is and has `App::raw` hear how far the mouse moves, as for looking round in a game.
 - **`Window::frames`** and `Request::Frames` cap how many frames there are, or let go of the screen's pace.
 - **`RawInput::Key`** has the key's `place` on the keyboard as well. Add `..` where you match on it. `RawInput` has `Moved` and `Held`, and
-  `Request` has `HoldPointer` and `Frames`, for those who match on all of them.
+  `Request` has `HoldPointer`, `Frames` and `Zoom`, for those who match on all of them.
+- **`Window::zoom`** and `Request::Zoom` make the whole interface larger or smaller, by as much as you say or to match the window it was
+  designed for.
+- **`RawInput::Touch`** has `App::raw` hear fingers too.
 - **`frame.picture(id, width, height)`** is a texture for a `Viewport` to draw into that `image(id)` shows in the interface.
 - What a `Stage` draws over a see-through background is see-through there. It was black.
 

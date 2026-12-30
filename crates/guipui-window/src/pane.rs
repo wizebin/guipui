@@ -7,7 +7,9 @@ use guipui::element::Element;
 use guipui::event::Modifiers;
 use guipui::file::File;
 #[cfg(any(target_os = "ios", target_os = "android"))]
-use guipui::geometry::{Insets, Rect};
+use guipui::geometry::Insets;
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+use guipui::geometry::Rect;
 use guipui::geometry::{Point, Size};
 use guipui::paint::Color;
 use guipui::paint::display::{DrawCommand, Scrollbars};
@@ -17,6 +19,8 @@ use guipui::platform::Cursor;
 use guipui::profile::{self, Phase};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
+#[cfg(target_arch = "wasm32")]
+use guipui::ui::edit::Typing;
 use guipui_accesskit::window::bridge::Bridge;
 use guipui_gpu::atlas::PACKED_LIMIT;
 use guipui_gpu::mesh::Picture;
@@ -254,8 +258,23 @@ impl<M: Clone> Pane<M> {
     }
 
     pub fn scale(&self) -> f32 {
-        let system = self.open.as_ref().map_or(1.0, |open| open.window.scale_factor() as f32);
-        self.settings.scale.unwrap_or(system)
+        let Some(open) = &self.open else { return self.settings.scale.unwrap_or(1.0) };
+        let logical = self.settings.scale.unwrap_or(open.window.scale_factor() as f32);
+        let Some((width, height)) = open.pixels() else { return logical };
+        logical * self.settings.zoom.at(Size::new(width as f32 / logical, height as f32 / logical))
+    }
+
+    /// How many of what the system counts in there are to a pixel of the interface.
+    pub fn enlarged(&self) -> f32 {
+        self.scale() / self.open.as_ref().map_or(1.0, |open| open.window.scale_factor() as f32)
+    }
+
+    /// What's being typed in, where the page has it.
+    #[cfg(target_arch = "wasm32")]
+    pub fn typing_in_page(&mut self) -> Option<Typing> {
+        let typing = self.ui.typing()?;
+        let (Rect { x, y, width, height }, larger) = (typing.area, self.enlarged());
+        Some(Typing { area: Rect::new(x * larger, y * larger, width * larger, height * larger), ..typing })
     }
 
     pub fn show(
@@ -530,12 +549,16 @@ impl<M: Clone> Pane<M> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let (views, focused) = (self.ui.native_views(), self.ui.focused());
-            self.views.arrange(&views, focused, if cfg!(target_os = "ios") { 1.0 } else { scale });
+            let larger = self.enlarged();
+            self.views.arrange(&views, focused, if cfg!(target_os = "ios") { larger } else { scale });
         }
         self.supply_pictures(&commands);
         let wanted = self.ui.cursor();
         #[cfg(target_arch = "wasm32")]
-        typing::follow(self.ui.typing(), false);
+        {
+            let typing = self.typing_in_page();
+            typing::follow(typing, false);
+        }
         #[cfg(target_os = "android")]
         {
             // Kotlin knows whether that has a use for the keyboard, and puts it away if not.
@@ -670,7 +693,19 @@ impl<M: Clone> Pane<M> {
 mod tests {
     use std::time::{Duration, Instant};
 
+    use guipui::geometry::Size;
+
+    use crate::Zoom;
     use crate::pane::{apart, beat};
+
+    #[test]
+    fn an_interface_is_as_large_as_its_window_lets_it_be() {
+        let zoom = Zoom { designed_for: Some(Size::new(1280.0, 800.0)), least: 0.6, ..Zoom::default() };
+        assert_eq!(zoom.at(Size::new(2560.0, 1600.0)), 2.0);
+        assert_eq!(zoom.at(Size::new(2560.0, 800.0)), 1.0, "what it has least room for counts");
+        assert_eq!(zoom.at(Size::new(320.0, 200.0)), 0.6);
+        assert_eq!(Zoom { by: 1.5, ..Zoom::default() }.at(Size::new(320.0, 200.0)), 1.5);
+    }
 
     #[test]
     fn frames_that_come_late_are_no_fewer() {

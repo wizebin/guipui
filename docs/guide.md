@@ -862,6 +862,9 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
   `App::raw` hears `RawInput::Moved` with how far the mouse went. It hears `Held(true)` once it's so, and `Held(false)` when it's over, as
   after Escape in a browser. Let go of it for a menu, and as Escape is pressed elsewhere.
 - `RawInput::Key` has the `place` of a key on the keyboard, such as `"KeyW"`, which is the same whatever letters are on it.
+- `RawInput::Touch` is a finger before the interface has it. Ask `ui.claims(position)` as it goes down whether it's on a button.
+- An interface laid out for one size of window fits others with `Window::zoom`: `Zoom { designed_for: Some(Size::new(1280.0, 800.0)),
+  ..Zoom::default() }`. `Request::Zoom` changes it, as when a player wants larger letters. All places are told in the interface's pixels.
 - Files that go along with the game, such as models, belong in a folder called `shipped` beside its `Cargo.toml`.
   `handle.load("creatures/crab.glb", Msg::Read)` gets one, on a phone, on a desk and from a page's host alike. A desk looks for the
   folder beside the program, or in a Mac application's `Resources`: put it there as you pack it.

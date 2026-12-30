@@ -977,6 +977,7 @@ impl<M: Clone> Host<M> {
             Request::Background(background) => self.pane(at).set_background(background),
             Request::Clock(clock) => self.pane(at).set_clock(clock),
             Request::Frames(frames) => self.pane(at).settings.frames = frames,
+            Request::Zoom(zoom) => self.pane(at).settings.zoom = zoom,
             Request::HoldPointer(hold) => {
                 self.holding = hold;
                 self.hold_pointer();
@@ -1082,7 +1083,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
     fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: DeviceId, event: DeviceEvent) {
         let (DeviceEvent::MouseMotion { delta: (across, down) }, Some(held)) = (event, self.grabbed) else { return };
         // A browser's are made to be like the screen's, and a mouse's own are taken for logical ones.
-        let scale = if cfg!(target_arch = "wasm32") { self.main.scale() } else { 1.0 };
+        let scale = if cfg!(target_arch = "wasm32") { self.main.scale() / self.main.enlarged() } else { 1.0 };
         let by = Point::new(across as f32 / scale, down as f32 / scale);
         if let Some(raw) = &mut self.raw {
             raw(&mut self.main.ui, &RawInput::Moved { by });
@@ -1111,7 +1112,9 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             #[cfg(any(target_os = "ios", target_os = "android"))]
             Wake::View(saying) => self.view_says(saying),
             #[cfg(target_os = "ios")]
-            Wake::Finger(phase, position) => {
+            Wake::Finger(phase, Point { x, y }) => {
+                let larger = self.main.enlarged();
+                let position = Point::new(x / larger, y / larger);
                 self.touched(MAIN, FROM_VIEW, phase, position);
             }
             #[cfg(target_os = "ios")]
@@ -1318,9 +1321,9 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 }
                 #[cfg(target_arch = "wasm32")]
                 if touch.phase == TouchPhase::Ended
-                    && let Some(field) = self.pane(at).ui.typing().filter(|field| field.area.contains(position))
+                    && self.pane(at).ui.typing().is_some_and(|field| field.area.contains(position))
                 {
-                    follow(Some(field), true);
+                    follow(self.pane(at).typing_in_page(), true);
                 }
             }
             WindowEvent::ModifiersChanged(held) => {
@@ -1352,7 +1355,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 // Letters go through the page's field and other keys don't, and they're to be taken in order.
                 self.typed_in_page();
                 self.typed(at, event);
-                follow(self.main.ui.typing(), false);
+                follow(self.main.typing_in_page(), false);
             }
             #[cfg(not(target_arch = "wasm32"))]
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => self.typed(at, event),
