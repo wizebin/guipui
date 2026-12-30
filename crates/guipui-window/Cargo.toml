@@ -11,7 +11,7 @@ publish.workspace = true
 [features]
 default = ["controllers"]
 # Game controllers, which need libudev on Linux.
-controllers = ["dep:gilrs"]
+controllers = ["dep:gilrs", "dep:objc2-game-controller", "dep:block2"]
 # An icon in the menu bar, taskbar or panel, with a menu.
 tray = ["dep:muda", "dep:tray-icon"]
 # The system's windows for opening and saving files.
@@ -28,11 +28,13 @@ guipui-host = { path = "../guipui-host" }
 guipui-wgpu = { path = "../guipui-wgpu" }
 wgpu = "27"
 winit = "0.30"
-gilrs = { version = "0.11", optional = true }
 log = "0.4"
 pollster = "0.4"
 web-time = "1.1"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+gilrs = { version = "0.11", optional = true }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], optional = true }
@@ -73,11 +75,13 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 
 [target.'cfg(target_os = "ios")'.dependencies]
 metal = "0.32"
+block2 = { version = "0.6", optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFDate", "CFRunLoop"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CADisplayLink", "CAFrameRateRange", "objc2-core-foundation"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSOperation", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSURL", "NSValue", "block2"] }
+objc2-game-controller = { version = "0.3", default-features = false, features = ["std", "GCController", "GCControllerAxisInput", "GCControllerButtonInput", "GCControllerDirectionPad", "GCControllerElement", "GCDevice", "GCExtendedGamepad", "GCPhysicalInputProfile", "block2", "dispatch2"], optional = true }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIAccessibility", "UIAccessibilityConstants", "UIApplication", "UIFeedbackGenerator", "UIGeometry", "UIImpactFeedbackGenerator", "UIInterface", "UINotificationFeedbackGenerator", "UIOpenURLContext", "UIResponder", "UIScene", "UISceneOptions", "UISceneSession", "UIScrollView", "UISelectionFeedbackGenerator", "UITextField", "UITextInput", "UITextInputTraits", "UITextView", "UITraitCollection", "UIView", "UIWindow", "UIWindowScene", "block2", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

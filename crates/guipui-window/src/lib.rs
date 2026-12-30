@@ -265,7 +265,8 @@ pub struct Window {
     pub only_copy: Option<String>,
     /// Shows how things are laid out on F12, and how long they take on Shift and F12.
     pub inspector: bool,
-    /// Lets game controllers move the focus and press things. Looking for them wakes the application twice a second.
+    /// Lets game controllers move the focus and press things. Looking for them wakes the application twice a second,
+    /// except on a phone, which tells of them.
     pub controllers: bool,
     /// What each button of a controller does. `pad::usual` moves the focus with the arrows, presses with the lowest
     /// button and goes back with the rightmost.

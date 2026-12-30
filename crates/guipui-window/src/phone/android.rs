@@ -5,6 +5,8 @@ use android_activity::input::{ImeOptions, InputType, TextInputAction, TextInputS
 use android_activity::ndk::configuration::UiModeNight;
 use android_activity::{AndroidApp, InsetType};
 use android_system_properties::AndroidSystemProperties;
+#[cfg(feature = "controllers")]
+use guipui::geometry::Point;
 use guipui::geometry::{Insets, Rect};
 use guipui::native::Data;
 use guipui::paint::Color;
@@ -12,14 +14,18 @@ use guipui::platform::{Keyboard, Preferences};
 use guipui::ui::edit::Typing;
 use guipui_host::phone::java::{ask, words};
 use jni::errors::LogErrorAndDefault;
-use jni::objects::{JByteArray, JClass, JObject, JString};
+use jni::objects::{JByteArray, JClass, JFloatArray, JObject, JString};
 use jni::refs::LoaderContext;
-use jni::sys::{jint, jlong};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{Env, EnvUnowned, jni_sig, jni_str};
 use winit::window::Window;
 
 use crate::link::Link;
 use crate::native::{NativeError, answered, told};
+#[cfg(feature = "controllers")]
+use crate::pad::reader::{Told, tell as tell_pad};
+#[cfg(feature = "controllers")]
+use crate::pad::{Pad, PadButton};
 use crate::phone::is_light;
 use crate::phone::mirror::{Held, Mirror};
 use crate::phone::views::{self, Tell};
@@ -40,6 +46,28 @@ const BARS_BACK_BY_SWIPE: i32 = 2;
 
 /// `IMPORTANT_FOR_ACCESSIBILITY_NO`.
 const NOT_FOR_READERS: i32 = 2;
+
+/// In the order of their bits in `Guipui.kt`.
+#[cfg(feature = "controllers")]
+const BUTTONS: [PadButton; 17] = [
+    PadButton::South,
+    PadButton::East,
+    PadButton::West,
+    PadButton::North,
+    PadButton::Up,
+    PadButton::Down,
+    PadButton::Left,
+    PadButton::Right,
+    PadButton::LeftShoulder,
+    PadButton::RightShoulder,
+    PadButton::LeftTrigger,
+    PadButton::RightTrigger,
+    PadButton::LeftStick,
+    PadButton::RightStick,
+    PadButton::Select,
+    PadButton::Start,
+    PadButton::Home,
+];
 
 /// `MATCH_PARENT`.
 const FILLING: i32 = -1;
@@ -331,6 +359,57 @@ extern "system" fn Java_com_guipui_Guipui_told(mut env: EnvUnowned, _class: JCla
         Ok(())
     });
     heard.resolve::<LogErrorAndDefault>();
+}
+
+/// A controller as it is now, or without a name as it goes. Says whether anybody listens.
+#[cfg(feature = "controllers")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_guipui_Guipui_padTold(
+    mut env: EnvUnowned,
+    _class: JClass,
+    id: jint,
+    name: JString,
+    buttons: jint,
+    leans: JFloatArray,
+) -> jboolean {
+    let heard = env.with_env(|env| -> Result<jboolean, jni::errors::Error> {
+        let id = id as usize;
+        let name = name.try_to_string(env)?;
+        if name.is_empty() {
+            return Ok(tell_pad(Told::Gone(id)));
+        }
+        let mut leant = [0.0; 6];
+        leans.get_region(env, 0, &mut leant)?;
+        let [left_across, left_down, right_across, right_down, left_trigger, right_trigger] = leant;
+        Ok(tell_pad(Told::Here(Pad {
+            id,
+            name,
+            buttons: BUTTONS
+                .into_iter()
+                .enumerate()
+                .filter(|(at, _)| buttons >> at & 1 == 1)
+                .map(|(_, own)| own)
+                .collect(),
+            left: Point::new(left_across, left_down),
+            right: Point::new(right_across, right_down),
+            left_trigger,
+            right_trigger,
+        })))
+    });
+    heard.resolve::<LogErrorAndDefault>()
+}
+
+#[cfg(not(feature = "controllers"))]
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_guipui_Guipui_padTold(
+    _env: EnvUnowned,
+    _class: JClass,
+    _id: jint,
+    _name: JString,
+    _buttons: jint,
+    _leans: JFloatArray,
+) -> jboolean {
+    false
 }
 
 /// Asks something of `Guipui` in `Guipui.kt`.

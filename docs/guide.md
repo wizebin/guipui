@@ -1059,7 +1059,7 @@ These methods of `App` hear of the rest:
 | `hints: None` | No tooltips. Given a `Hints`, how they look and how long they wait. |
 | `options` | How the interface behaves, as an `Options`: whether Tab moves the focus, for one. |
 | `inspector: true` | F12 outlines what's under the pointer, and Shift with F12 shows how long frames take. Debug builds have them already. |
-| `controllers: false` | Ignores game controllers. Looking for them wakes an idle application twice a second. |
+| `controllers: false` | Ignores game controllers. Looking for them wakes an idle application twice a second, though not on a phone. |
 
 While it's open, change it from any thread with a `Request` through the `Handle`:
 
@@ -1524,8 +1524,10 @@ fn pads(&mut self, pads: &[Pad], _ui: &mut Ui<Msg>) -> bool {
 }
 ```
 
-Returning true keeps controllers from moving the focus. `Window::pad_events` says what each button does otherwise. A browser shows a controller only once something on it is pressed,
-and may do so only over `https` or on `localhost`.
+Returning true keeps controllers from moving the focus. `Window::pad_events` says what each button does otherwise. A browser
+shows a controller only once something on it is pressed, and may do so only over `https` or on `localhost`.
+
+A phone's controllers are heard too. On Android the button that goes back does all that the phone's own Back does.
 
 ## Sound
 

@@ -2,6 +2,11 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- **Game controllers work on phones**, as they do elsewhere. For Android, run `cargo guipui update` in a project made earlier. Until
+  then a stick can be taken for a finger.
+
 ## 0.7.0
 
 - A press exactly on the line between two cells of a table selects the one it lights up. It took the one before.

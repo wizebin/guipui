@@ -12,6 +12,8 @@ pub(crate) mod layer;
 mod mirror;
 #[cfg(target_os = "ios")]
 pub(crate) mod native;
+#[cfg(all(target_os = "ios", feature = "controllers"))]
+pub(crate) mod pads;
 #[cfg(target_os = "ios")]
 pub(crate) mod reader;
 #[cfg(any(target_os = "ios", target_os = "android"))]

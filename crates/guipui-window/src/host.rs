@@ -160,6 +160,8 @@ pub struct Host<M: Clone> {
     #[cfg(target_os = "macos")]
     reopened: Option<Retained<Reopened>>,
     pads_kept: bool,
+    /// Something on a controller is held that goes on doing what it does.
+    pads_going: bool,
     #[cfg(any(target_os = "ios", target_os = "android"))]
     edges: (Insets, Vec<Rect>, f32),
     #[cfg(target_os = "linux")]
@@ -184,9 +186,7 @@ impl<M: Clone> Host<M> {
         hooks: Hooks<M>,
         proxy: EventLoopProxy<Wake>,
     ) -> Host<M> {
-        // Looking for them keeps a phone from resting.
-        let looks = settings.controllers && !cfg!(any(target_os = "ios", target_os = "android"));
-        let pads = looks.then(Pads::open).flatten();
+        let pads = settings.controllers.then(Pads::open).flatten();
         #[cfg(any(target_os = "ios", target_os = "android"))]
         let natives = phone::has_views();
         // They're behind what's drawn, which has to let them through.
@@ -243,6 +243,7 @@ impl<M: Clone> Host<M> {
             #[cfg(target_os = "macos")]
             reopened: None,
             pads_kept: false,
+            pads_going: false,
             #[cfg(any(target_os = "ios", target_os = "android"))]
             edges: (Insets::ZERO, Vec::new(), 0.0),
             #[cfg(target_os = "linux")]
@@ -817,6 +818,7 @@ impl<M: Clone> Host<M> {
                 self.told_pads = now;
             }
         }
+        self.pads_going = false;
         if self.pads_kept {
             self.held = Held::default();
             return;
@@ -833,6 +835,11 @@ impl<M: Clone> Host<M> {
             if let Event::Nav(direction) = &event {
                 self.held.press(*direction);
                 self.pane(at).cursorless = true;
+            }
+            #[cfg(target_os = "android")]
+            if matches!(event, Event::Back) {
+                self.go_back();
+                continue;
             }
             let taken = self.handle(at, event.clone());
             if log::log_enabled!(log::Level::Debug) {
@@ -858,6 +865,7 @@ impl<M: Clone> Host<M> {
         let pad = on_pad.into_iter().find(|(button, _)| down(*button)).map(|(_, direction)| direction);
         let leant = pad.or_else(|| leaning(lean(Lean::LeftAcross), lean(Lean::LeftUp)));
         let scroll = Point::new(lean(Lean::RightAcross), -lean(Lean::RightUp));
+        self.pads_going = leant.is_some() || scroll.length() > STICK_SLACK;
         if leant.is_some() {
             self.pane(at).cursorless = true;
         }
@@ -1391,7 +1399,8 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // A controller doesn't wake the window, so it wakes itself to look, less often when none is connected.
+        // A controller doesn't wake the window, so it wakes itself to look, less often when none is connected. On a phone it
+        // does, and what's held is all there is to look after.
         let now = Instant::now();
         let since = now.duration_since(self.last_pads).as_secs_f32();
         self.last_pads = now;
@@ -1399,7 +1408,11 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         let connected = self.in_front() && self.pads.as_ref().is_some_and(Pads::any);
         let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
         let blinks = panes.filter(|pane| pane.open.is_some()).filter_map(|pane| pane.ui.blink(since));
-        let pads = self.pads.as_ref().map(|_| if connected { PAD_POLL } else { PAD_WATCH });
+        let pads = if cfg!(any(target_os = "ios", target_os = "android")) {
+            self.pads_going.then_some(PAD_POLL)
+        } else {
+            self.pads.as_ref().map(|_| if connected { PAD_POLL } else { PAD_WATCH })
+        };
         let mut waits: Vec<Duration> = blinks.map(Duration::from_secs_f32).chain(pads).collect();
         std::iter::once(&mut self.main).chain(&mut self.windows.panes).for_each(Pane::take_fetched);
         let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);

@@ -272,5 +272,4 @@ more updates.
 - There's one window. `App::windows`, the tray, native menus and `Window`'s sizes and places do nothing.
 - `Dialog` can't ask for a file yet: it answers that nothing was chosen.
 - The clipboard holds text. An iPhone may ask before it's read.
-- Game controllers aren't looked for.
 - An Android emulator, and a phone without Vulkan, are drawn on by the CPU. What's in a `viewport` doesn't show there.

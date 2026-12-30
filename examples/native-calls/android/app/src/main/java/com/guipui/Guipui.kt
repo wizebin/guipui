@@ -10,10 +10,13 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.hardware.input.InputManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -113,18 +116,37 @@ object Guipui {
     @JvmStatic
     external fun answered(id: Long, state: Int, data: ByteArray)
 
+    /** A controller as it is now, or without a name as it goes. False if nobody listens. */
+    @JvmStatic
+    external fun padTold(id: Int, name: String, buttons: Int, leans: FloatArray): Boolean
+
     @JvmStatic
     private external fun told(name: String, data: ByteArray)
 }
 
 /** What `MainActivity` is made from. Whatever that has for the window or for Rust goes before `super.onCreate`. */
 open class GuipuiActivity : GameActivity() {
+    private var pads: Pads? = null
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         Guipui.ready()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Used with keys, Android would tint all of it as the one thing that has the focus.
         mSurfaceView.defaultFocusHighlightEnabled = false
+        pads = Pads(getSystemService(Context.INPUT_SERVICE) as InputManager)
+    }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent) = pads?.pressed(event) == true || super.dispatchKeyEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent) =
+        pads?.leant(event) == true || super.dispatchGenericMotionEvent(event)
+
+    // What's let go of elsewhere is never heard of here.
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        if (!focused) pads?.letGo()
     }
 
     override fun onCreateSurfaceView() {
@@ -142,6 +164,97 @@ open class GuipuiActivity : GameActivity() {
     override fun onDestroy() {
         Process.killProcess(Process.myPid())
         super.onDestroy()
+    }
+}
+
+/** The controllers there are. Each is told of whole, as anything on it changes. */
+internal class Pads(private val devices: InputManager) : InputManager.InputDeviceListener {
+    private class Pad(val name: String) {
+        var pressed = 0
+        var pulled = 0
+        val leans = FloatArray(6)
+    }
+
+    private val known = mutableMapOf<Int, Pad>()
+
+    init {
+        devices.registerInputDeviceListener(this, null)
+        devices.inputDeviceIds.forEach(::onInputDeviceAdded)
+    }
+
+    override fun onInputDeviceAdded(id: Int) {
+        val device = devices.getInputDevice(id) ?: return
+        if (!device.supportsSource(InputDevice.SOURCE_GAMEPAD) && !device.supportsSource(InputDevice.SOURCE_JOYSTICK)) return
+        known[id] = Pad(device.name.ifEmpty { "Controller" })
+        tell(id)
+    }
+
+    override fun onInputDeviceRemoved(id: Int) {
+        if (known.remove(id) != null) Guipui.padTold(id, "", 0, FloatArray(0))
+    }
+
+    override fun onInputDeviceChanged(id: Int) {
+        if (id !in known) onInputDeviceAdded(id)
+    }
+
+    private fun tell(id: Int): Boolean {
+        val pad = known[id] ?: return false
+        return Guipui.padTold(id, pad.name, pad.pressed or pad.pulled, pad.leans)
+    }
+
+    fun letGo() = known.forEach { (id, pad) ->
+        pad.pressed = 0
+        pad.pulled = 0
+        pad.leans.fill(0f)
+        tell(id)
+    }
+
+    fun pressed(event: KeyEvent): Boolean {
+        val pad = known[event.deviceId] ?: return false
+        val bit = BITS[event.keyCode] ?: return false
+        pad.pressed = if (event.action == KeyEvent.ACTION_DOWN) pad.pressed or (1 shl bit) else pad.pressed and (1 shl bit).inv()
+        return tell(event.deviceId)
+    }
+
+    fun leant(event: MotionEvent): Boolean {
+        val pad = known[event.deviceId] ?: return false
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE) return false
+        fun at(vararg axes: Int) = axes.maxOf { event.getAxisValue(it) }
+        val across = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val down = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+        val (left, right) = at(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE) to at(MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS)
+        pad.leans[0] = event.getAxisValue(MotionEvent.AXIS_X)
+        pad.leans[1] = event.getAxisValue(MotionEvent.AXIS_Y)
+        pad.leans[2] = event.getAxisValue(MotionEvent.AXIS_Z)
+        pad.leans[3] = event.getAxisValue(MotionEvent.AXIS_RZ)
+        pad.leans[4] = left
+        pad.leans[5] = right
+        val pulls = listOf(4 to (down < -0.5f), 5 to (down > 0.5f), 6 to (across < -0.5f), 7 to (across > 0.5f), 10 to (left > 0.5f), 11 to (right > 0.5f))
+        pad.pulled = pulls.filter { it.second }.fold(0) { bits, (bit, _) -> bits or (1 shl bit) }
+        return tell(event.deviceId)
+    }
+
+    private companion object {
+        /** The bit of each button, in the order guipui-window has them. */
+        val BITS = mapOf(
+            KeyEvent.KEYCODE_BUTTON_A to 0,
+            KeyEvent.KEYCODE_BUTTON_B to 1,
+            KeyEvent.KEYCODE_BUTTON_X to 2,
+            KeyEvent.KEYCODE_BUTTON_Y to 3,
+            KeyEvent.KEYCODE_DPAD_UP to 4,
+            KeyEvent.KEYCODE_DPAD_DOWN to 5,
+            KeyEvent.KEYCODE_DPAD_LEFT to 6,
+            KeyEvent.KEYCODE_DPAD_RIGHT to 7,
+            KeyEvent.KEYCODE_BUTTON_L1 to 8,
+            KeyEvent.KEYCODE_BUTTON_R1 to 9,
+            KeyEvent.KEYCODE_BUTTON_L2 to 10,
+            KeyEvent.KEYCODE_BUTTON_R2 to 11,
+            KeyEvent.KEYCODE_BUTTON_THUMBL to 12,
+            KeyEvent.KEYCODE_BUTTON_THUMBR to 13,
+            KeyEvent.KEYCODE_BUTTON_SELECT to 14,
+            KeyEvent.KEYCODE_BUTTON_START to 15,
+            KeyEvent.KEYCODE_BUTTON_MODE to 16,
+        )
     }
 }
 
