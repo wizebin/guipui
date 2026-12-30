@@ -765,10 +765,18 @@ impl<M: Clone> Ui<M> {
         self.layout.nodes[index].handlers.as_ref()?.carry.as_ref().map(|files| files())
     }
 
-    /// Whether something at this point would take a press, or it belongs to what's behind the interface.
+    /// Whether something at this point would take a press, or it belongs to what's behind the interface. While something is
+    /// open that a press outside of it closes, that's everywhere.
     pub fn claims(&mut self, point: Point) -> bool {
         self.refresh();
-        self.hit(point, Node::claims_pointer).is_some()
+        let closes = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.dismiss.is_some());
+        self.layout.nodes.iter().any(closes) || self.hit(point, Node::claims_pointer).is_some()
+    }
+
+    /// Whether files dropped at this point would be taken.
+    pub fn takes_files(&mut self, point: Point) -> bool {
+        self.refresh();
+        self.file_place(Some(point), |handlers| handlers.drop.is_some() || handlers.files_over.is_some()).is_some()
     }
 
     pub fn key_at(&mut self, point: Point) -> Option<String> {

@@ -2,7 +2,7 @@ use std::iter::successors;
 use std::sync::Arc;
 
 use crate::component::Action;
-use crate::event::{ItemOver, PointerId, Response};
+use crate::event::{ItemEnd, ItemOver, PointerId, Response};
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{DrawCommand, Interaction, display_list};
@@ -178,11 +178,15 @@ impl<M: Clone> Ui<M> {
             Some(receive(&self.item_over(index)?)).filter(|action| !matches!(action, Action::Nothing))
         };
         let taken = takers.into_iter().find_map(receive);
+        let from = self.lifted.as_ref().and_then(|lifted| self.layout.get(lifted.id));
+        let told = from.and_then(|node| node.handlers.as_ref()?.item_let_go.as_ref());
+        let end = ItemEnd { position: at, taken: taken.is_some() };
+        let heard = told.map(|told| told(&end)).filter(|action| !matches!(action, Action::Nothing));
         let mut response = self.put_back();
-        if taken.is_some() {
+        if taken.is_some() || heard.is_some() {
             self.returning = None;
         }
-        if let Some(action) = taken {
+        for action in [taken, heard].into_iter().flatten() {
             self.act(action, &mut response.messages);
         }
         response

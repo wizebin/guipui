@@ -235,6 +235,16 @@ impl ItemOver {
     }
 }
 
+/// Where something that was dragged was let go of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ItemEnd {
+    /// In the window, or outside of it if it was let go of there.
+    pub position: Point,
+    /// Whether an element took it.
+    pub taken: bool,
+}
+
 /// Two fingers moving apart or together, on a screen or a trackpad, or a wheel turned with Control held.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pinch {

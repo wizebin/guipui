@@ -568,6 +568,8 @@ row()
   Escape puts it back. One that nothing takes goes back by itself.
 - `.on_item_lifted(|lifted| ..)` beside `.drag_item(..)` hears true as it's picked up and false as it's let go of. It's for showing what
   takes it only meanwhile, such as somewhere to throw it away.
+- `.on_item_let_go(|end| ..)` beside `.drag_item(..)` hears where it was let go of, and whether something took it, for taking a thing away by
+  dragging it out. Return a message and it doesn't fly back to its place.
 - Going from one element to another, the first hears `None` and then the next hears where it is. So one "where it would land" in the
   application is always right.
 - The same element can be pressed, and can have others in it that are dragged by themselves. Its list may scroll it out of view
@@ -1079,6 +1081,8 @@ These methods of `App` hear of the rest:
 | `display` | The screen to open in the middle of, by its id in `windows.displays()`. |
 | `cover: true` | Covers that screen, menu bar and all. |
 | `on_top: true` | Stays over other windows. |
+| `kind` | `Kind::Dock { above, over_full_screen }` makes it part of a Mac's desktop. See [below](#a-window-thats-part-of-the-desktop). |
+| `passes_through: true` | What's behind gets the presses, scrolling and dragged files that nothing in the interface takes. Only on a Mac. |
 | `visible: false` | Opens hidden, to show later. |
 | `in_dock: false` | Stays out of the Dock or taskbar. |
 | `icon` | An `Icon` of RGBA pixels, for Windows and Linux. macOS uses the bundle's. |
@@ -1103,6 +1107,33 @@ or to stay in the tray. `Request::Close` closes it without asking. The others ar
 `Maximize`, `Move`, `Resize`, `Fullscreen`, `Cover` (over the whole screen, with no space of its own on macOS), `OnTop`,
 `ClickThrough` (the pointer goes to what's behind), `ShowFile` (in the file manager) and `Drag` (from a press on your own title bar, moves the window with the
 pointer). `Visit` opens a web page in the user's browser.
+
+### A window that's part of the desktop
+
+A dock, a shelf or a pet that walks about is a clear window with something in it:
+
+```rust
+let window = Window {
+    background: Color::TRANSPARENT,
+    transparent: true,
+    decorated: false,
+    in_dock: false,
+    kind: Kind::Dock { above: 1, over_full_screen: false },
+    passes_through: true,
+    ..Window::default()
+};
+```
+
+- `Kind::Dock` is over other windows and on every space, and Mission Control leaves it out. `above` counts from the system's own Dock.
+  Whatever application is in front stays there as this is shown and pressed. A field in it can still be typed in, and takes the
+  keyboard only while it has the focus.
+- `passes_through` looks at what's under the pointer after everything has moved. Something takes the pointer if it hears of presses,
+  hovering, scrolling or the like, or has `blocks_pointer`. While anything with `on_dismiss` is open, all of the window does.
+- `.desktop_blur(Material::Menu)` on an element blurs the desktop behind it, in its own rounded shape. Give it a background that's partly
+  clear.
+- `free` of a display in `windows.displays()` is what the menu bar and the Dock leave of it. `App::windows` is called again as displays change.
+
+On other systems it's a usual window, and nothing passes through it.
 
 ### Links into it
 

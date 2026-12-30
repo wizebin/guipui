@@ -7,8 +7,6 @@ pub mod android;
 pub(crate) mod clock;
 #[cfg(target_os = "ios")]
 pub(crate) mod ios;
-#[cfg(target_os = "ios")]
-pub(crate) mod layer;
 mod mirror;
 #[cfg(target_os = "ios")]
 pub(crate) mod native;

@@ -1,5 +1,7 @@
 pub(crate) mod carry;
 pub(crate) mod carry_out;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod layer;
 #[cfg(target_os = "macos")]
 pub(crate) mod links;
 #[cfg(target_os = "macos")]

@@ -1,14 +1,23 @@
 //! Windows beside the main one.
 
+#[cfg(windows)]
+use std::mem;
+
 use guipui::element::Element;
+#[cfg(not(target_arch = "wasm32"))]
+use guipui::geometry::Insets;
 use guipui::geometry::{Rect, Size};
 use guipui::paint::image::ImageId;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
+#[cfg(windows)]
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
 
 use crate::pane::Pane;
+#[cfg(target_os = "macos")]
+use crate::system::macos::screens;
 use crate::viewport::Shown;
 use crate::{Request, Viewport, Window};
 
@@ -17,6 +26,8 @@ pub struct Display {
     pub id: u32,
     pub name: Option<String>,
     pub bounds: Rect,
+    /// What the menu bar, the Dock or a taskbar leave of it. Linux doesn't say, and it's all of it there.
+    pub free: Rect,
     pub scale: f32,
     pub primary: bool,
 }
@@ -24,6 +35,32 @@ pub struct Display {
 /// The system's own, which all fit.
 fn id_of(monitor: &MonitorHandle) -> u32 {
     monitor.native_id() as u32
+}
+
+#[cfg(target_os = "macos")]
+fn kept(monitor: &MonitorHandle, _scale: f32) -> Insets {
+    screens::kept(monitor)
+}
+
+#[cfg(windows)]
+fn kept(monitor: &MonitorHandle, scale: f32) -> Insets {
+    let mut about = MONITORINFO { cbSize: mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: winit's own handle, and `about` says how large it is.
+    if unsafe { GetMonitorInfoW(monitor.native_id() as *mut _, &mut about) } == 0 {
+        return Insets::ZERO;
+    }
+    let (all, free) = (about.rcMonitor, about.rcWork);
+    Insets {
+        left: (free.left - all.left) as f32 / scale,
+        top: (free.top - all.top) as f32 / scale,
+        right: (all.right - free.right) as f32 / scale,
+        bottom: (all.bottom - free.bottom) as f32 / scale,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_arch = "wasm32")))]
+fn kept(_monitor: &MonitorHandle, _scale: f32) -> Insets {
+    Insets::ZERO
 }
 
 pub(crate) fn find(event_loop: &dyn ActiveEventLoop, id: u32) -> Option<MonitorHandle> {
@@ -39,10 +76,14 @@ pub(crate) fn displays(event_loop: &dyn ActiveEventLoop) -> Vec<Display> {
         let size = monitor.current_video_mode().map(|mode| mode.size()).unwrap_or_default();
         let [x, y] = [corner.x, corner.y].map(|edge| edge as f32 / scale);
         let [width, height] = [size.width, size.height].map(|edge| edge as f32 / scale);
+        let (bounds, kept) = (Rect::new(x, y, width, height), kept(&monitor, scale));
+        let free =
+            Rect::new(x + kept.left, y + kept.top, width - kept.left - kept.right, height - kept.top - kept.bottom);
         Display {
             id: id_of(&monitor),
             name: monitor.name().map(Into::into),
-            bounds: Rect::new(x, y, width, height),
+            bounds,
+            free,
             scale,
             primary: primary.as_ref() == Some(&monitor),
         }

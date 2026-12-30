@@ -1,9 +1,9 @@
-use guipui::element::{Element, column, text};
-use guipui::geometry::{Rect, Size};
+use guipui::element::{Element, column, row, text};
+use guipui::geometry::{Point, Rect, Size};
 use guipui::paint::display::{DrawCommand, Layered};
 use guipui::paint::image::Textures;
 use guipui::paint::layers::flattened;
-use guipui::paint::{Blend, Color, Transform};
+use guipui::paint::{Blend, Color, Corners, Material, Transform};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 
@@ -104,4 +104,22 @@ fn a_flattened_list_has_no_layers() {
     assert!(layers(&flat).is_empty());
     assert!(!flat.iter().any(|command| matches!(command, DrawCommand::Backdrop { .. })));
     assert_eq!(balance(&flat), 0);
+}
+
+#[test]
+fn the_desktop_is_blurred_where_an_element_is_shown() {
+    let bar = row().size(100, 40).radius(30).desktop_blur(Material::Popover);
+    let moved = bar.transform(Transform { translate: Point::new(20.0, 10.0), ..Transform::default() });
+    let mut ui: Ui<()> = Ui::new(Size::new(200.0, 100.0), column().child(moved));
+    let blurs = ui.desktop_blurs();
+    let [blur] = &blurs[..] else { panic!("{blurs:?}") };
+    assert_eq!((blur.material, blur.rect), (Material::Popover, Rect::new(20.0, 10.0, 100.0, 40.0)));
+    assert_eq!(blur.corners, Corners::all(20.0), "as round as it can be");
+}
+
+#[test]
+fn a_blurred_desktop_is_cut_off_where_the_element_is() {
+    let bar = row().size(100, 40).desktop_blur(Material::Menu);
+    let mut ui: Ui<()> = Ui::new(Size::new(200.0, 100.0), column().child(column().size(60, 40).clip().child(bar)));
+    assert_eq!(ui.desktop_blurs()[0].seen, Rect::new(0.0, 0.0, 60.0, 40.0));
 }

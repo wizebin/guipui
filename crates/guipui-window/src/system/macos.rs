@@ -1,9 +1,14 @@
+pub mod desktop_blur;
+pub mod dock;
+pub mod screens;
+
 use std::collections::HashSet;
 use std::time::Duration;
 
 use guipui::paint::Color;
 use guipui::platform::Preferences;
 use objc2::MainThreadMarker;
+use objc2::rc::Retained;
 use objc2_app_kit::{
     NSApplication, NSApplicationPresentationOptions, NSEvent, NSEventSubtype, NSEventType, NSView, NSWorkspace,
 };
@@ -13,11 +18,14 @@ use winit::platform::macos::WindowExtMacOS;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
+pub fn view(window: &dyn Window) -> Option<Retained<NSView>> {
+    let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
+    // SAFETY: winit hands out a live `NSView`, on the main thread.
+    unsafe { Retained::retain(handle.ns_view.as_ptr().cast()) }
+}
+
 pub fn keep_frames_unstretched(window: &dyn Window, background: Color) {
-    let Ok(handle) = window.window_handle() else { return };
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
-    // SAFETY: winit hands out a live `NSView`, on the main thread, and the window outlives this call.
-    let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    let Some(view) = view(window) else { return };
     // SAFETY: wgpu has added its layer by now, and nothing changes the layers while they're gone through.
     let Some(layers) = view.layer().and_then(|root| unsafe { root.sublayers() }) else { return };
     let [red, green, blue] = [background.red, background.green, background.blue].map(f64::from);

@@ -202,6 +202,20 @@ pub struct Paint {
     pub blend: Blend,
     /// How far what's behind it is blurred, in logical pixels, as `blur()` in CSS counts them.
     pub backdrop_blur: f32,
+    pub desktop_blur: Option<Material>,
+}
+
+/// What the system blurs the desktop with, which it makes light or dark as the user prefers but for `Dark`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Material {
+    /// As its menus have it.
+    #[default]
+    Menu,
+    Popover,
+    Sidebar,
+    /// Dark whatever the user prefers.
+    Dark,
 }
 
 /// How something is put over what's under it. All but the first need something solid there, and to be drawn by wgpu or on
@@ -243,6 +257,7 @@ impl Default for Paint {
             opacity: 1.0,
             blend: Blend::Normal,
             backdrop_blur: 0.0,
+            desktop_blur: None,
         }
     }
 }
@@ -361,6 +376,7 @@ impl Paint {
             opacity: blend(self.opacity, other.opacity, amount),
             blend: other.blend,
             backdrop_blur: blend(self.backdrop_blur, other.backdrop_blur, amount),
+            desktop_blur: other.desktop_blur,
         }
     }
 }
@@ -415,6 +431,7 @@ impl Look {
             opacity: pick(from.opacity, to.opacity, paint.opacity),
             blend: pick(from.blend, to.blend, paint.blend),
             backdrop_blur: pick(from.backdrop_blur, to.backdrop_blur, paint.backdrop_blur),
+            desktop_blur: pick(from.desktop_blur, to.desktop_blur, paint.desktop_blur),
         }
     }
 }

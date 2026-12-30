@@ -1,5 +1,5 @@
 use guipui::element::{Element, column, row, scroll, text};
-use guipui::event::{Event, ItemOver, Key, Modifiers, Pinch, PointerId, PointerKind, Response};
+use guipui::event::{Event, ItemEnd, ItemOver, Key, Modifiers, Pinch, PointerId, PointerKind, Response};
 use guipui::geometry::{Axis, Point, Size};
 use guipui::paint::display::DrawCommand;
 use guipui::paint::projection::Projection;
@@ -177,7 +177,7 @@ fn a_trackpad_and_a_wheel_with_control_pinch_too() {
     assert_eq!(ui.handle(Event::Scroll { position, delta: Point::new(0.0, 40.0) }).messages, [], "it scrolls");
 }
 
-fn carried(ui: &mut Ui<Msg>) -> Option<Projection> {
+fn carried<Any: Clone>(ui: &mut Ui<Any>) -> Option<Projection> {
     ui.display_list().iter().rev().find_map(|command| match command {
         DrawCommand::PushTransform { transform, still: false, .. } => Some(*transform),
         _ => None,
@@ -234,8 +234,37 @@ fn it_hears_when_it_is_picked_up_and_let_go_of() {
     assert_eq!(heard, [Told::Lifted(true), Told::Lifted(false), Told::Dropped]);
 }
 
+#[test]
+fn it_hears_where_it_was_let_go_of() {
+    let item = |stays: bool| {
+        let told = move |end: &ItemEnd| (!stays).then_some(Told::LetGo(end.position, end.taken));
+        let to = row().key("to").size(100, 40).on_item_drop(|_| Told::Dropped);
+        let item = row().key("item").size(100, 40).drag_item("item").on_item_let_go(told);
+        Ui::new(Size::new(400.0, 300.0), row().child(item).child(to))
+    };
+    let (from, onto, off) = (Point::new(10.0, 10.0), Point::new(150.0, 10.0), Point::new(350.0, -50.0));
+    let mut ui = item(false);
+    assert_eq!(ui.drag_mouse(from, onto, 2).messages, [Told::Dropped, Told::LetGo(onto, true)]);
+    assert_eq!(ui.drag_mouse(from, off, 2).messages, [Told::LetGo(off, false)]);
+    assert!(carried(&mut ui).is_none(), "it doesn't fly back, as it was heard");
+
+    mouse_on(&mut ui, from, off);
+    assert_eq!(ui.handle(Event::Back).messages, [], "it was put back and not let go of");
+
+    let mut ui = item(true);
+    assert_eq!(ui.drag_mouse(from, off, 2).messages, []);
+    assert!(carried(&mut ui).is_some(), "it flies back");
+}
+
+fn mouse_on(ui: &mut Ui<Told>, from: Point, to: Point) {
+    let (pointer, kind) = (PointerId::MOUSE, PointerKind::Mouse);
+    ui.handle(Event::PointerDown { pointer, position: from, kind });
+    ui.handle(Event::PointerMove { pointer, position: to, kind });
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Told {
+    LetGo(Point, bool),
     Lifted(bool),
     Dropped,
 }

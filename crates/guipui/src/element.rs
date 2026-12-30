@@ -10,8 +10,8 @@ use crate::access::{Live, Range, Role, Semantics};
 use crate::command::Command;
 use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
 use crate::event::{
-    CellEvent, Direction, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent, ScrollEvent, Shortcut, Swipe,
-    SwipeWay,
+    CellEvent, Direction, ItemEnd, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent, ScrollEvent, Shortcut,
+    Swipe, SwipeWay,
 };
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
@@ -22,7 +22,7 @@ use crate::paint::image::{ImageId, ImageSource, Svg};
 use crate::paint::shader::Effect;
 use crate::paint::stroke::{Stroke, Strokes};
 use crate::paint::{
-    Blend, Border, Color, Corners, Gradient, Look, Outline, Paint, Pose, Shadow, Sides, StatePaint, Transform,
+    Blend, Border, Color, Corners, Gradient, Look, Material, Outline, Paint, Pose, Shadow, Sides, StatePaint, Transform,
 };
 use crate::platform::{Cursor, Keyboard};
 use crate::style::{Align, Float, Justify, Length, Number, Style, TextAlign};
@@ -310,6 +310,7 @@ pub struct Handlers<M> {
     pub(crate) item: Option<Arc<str>>,
     pub(crate) cells: Option<Told<CellEvent, M>>,
     pub(crate) item_lifted: Option<Told<bool, M>>,
+    pub(crate) item_let_go: Option<Told<ItemEnd, M>>,
     pub(crate) item_over: Option<ItemMoved<M>>,
     pub(crate) item_drop: Option<Told<ItemOver, M>>,
     pub(crate) pinch: Option<Told<Pinch, M>>,
@@ -442,6 +443,7 @@ impl<M: Clone> Handlers<M> {
             item: self.item.clone().or_else(|| inner.item.clone()),
             cells: self.cells.clone().or_else(|| inner.cells.clone()),
             item_lifted: self.item_lifted.clone().or_else(|| inner.item_lifted.clone()),
+            item_let_go: self.item_let_go.clone().or_else(|| inner.item_let_go.clone()),
             item_over: self.item_over.clone().or_else(|| inner.item_over.clone()),
             item_drop: self.item_drop.clone().or_else(|| inner.item_drop.clone()),
             pinch: self.pinch.clone().or_else(|| inner.pinch.clone()),
@@ -499,6 +501,7 @@ impl<M> Default for Handlers<M> {
             item: None,
             cells: None,
             item_lifted: None,
+            item_let_go: None,
             item_over: None,
             item_drop: None,
             pinch: None,
@@ -1281,6 +1284,16 @@ impl<M> Element<M> {
         self
     }
 
+    /// Told where this was let go of, after whatever took it, and not when Escape puts it back. For taking something away
+    /// by dragging it out. It flies back to its place unless something took it or this returns something.
+    pub fn on_item_let_go<Marker, Done: IntoAction<M, Marker>>(
+        mut self,
+        told: impl Fn(&ItemEnd) -> Done + Send + Sync + 'static,
+    ) -> Self {
+        self.handlers_mut().item_let_go = Some(Arc::new(move |end: &ItemEnd| told(end).into_action()));
+        self
+    }
+
     /// Told as an item is dragged over this, and with None once it has gone or been dropped. For showing where it would
     /// land.
     pub fn on_item_over<Marker, Done: IntoAction<M, Marker>>(
@@ -1850,6 +1863,14 @@ impl<M> Element<M> {
         self
     }
 
+    /// Blurs the desktop and the windows behind this one, in the element's own shape and wherever it moves. It shows
+    /// through a `transparent` window that's drawn on the GPU, on a Mac. Elsewhere there's only the element's background,
+    /// so give it one that does alone.
+    pub fn desktop_blur(mut self, material: Material) -> Self {
+        self.paint.desktop_blur = Some(material);
+        self
+    }
+
     /// Cuts what's in it to its own shape, rounded corners and all.
     pub fn clip(mut self) -> Self {
         self.clips = true;
@@ -2192,6 +2213,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 item,
                 cells,
                 item_lifted,
+                item_let_go,
                 item_over,
                 item_drop,
                 pinch,
@@ -2257,6 +2279,8 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                     .map(|told| carrying!(map, Told<CellEvent, N>, move |over: &CellEvent| told(over).mapped(&map))),
                 item_lifted: item_lifted
                     .map(|told| carrying!(map, Told<bool, N>, move |lifted: &bool| told(lifted).mapped(&map))),
+                item_let_go: item_let_go
+                    .map(|told| carrying!(map, Told<ItemEnd, N>, move |end: &ItemEnd| told(end).mapped(&map))),
                 item_over: item_over
                     .map(|told| carrying!(map, ItemMoved<N>, move |over: Option<&ItemOver>| told(over).mapped(&map))),
                 item_drop: item_drop

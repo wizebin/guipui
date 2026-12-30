@@ -18,12 +18,12 @@ use crate::Frames;
 use crate::phone::android::{has_views, is_emulator, tell};
 #[cfg(target_os = "ios")]
 use crate::phone::clock;
-#[cfg(target_os = "ios")]
-use crate::phone::ios::has_views;
-#[cfg(target_os = "ios")]
-use crate::phone::layer::Drawable;
 #[cfg(target_os = "android")]
 use crate::phone::views::Tell;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use crate::system::layer::Drawable;
+#[cfg(target_os = "macos")]
+use crate::system::layer::show_alone;
 #[cfg(target_arch = "wasm32")]
 use crate::web::Making;
 
@@ -57,38 +57,42 @@ pub enum Screen {
 /// What a frame is drawn on.
 pub enum Frame {
     Surface(wgpu::SurfaceTexture),
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     Drawable(Drawable),
 }
 
 impl Frame {
+    /// `together` is to show it at the same moment as the system's own views that move with it.
     pub fn next(
         surface: &wgpu::Surface,
-        #[cfg_attr(not(target_os = "ios"), expect(unused_variables))] (window, config, device): (
-            &dyn Window,
-            &wgpu::SurfaceConfiguration,
-            &wgpu::Device,
-        ),
+        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), expect(unused_variables))]
+        (window, config, device): (&dyn Window, &wgpu::SurfaceConfiguration, &wgpu::Device),
+        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), expect(unused_variables))] together: bool,
     ) -> Result<Frame, wgpu::SurfaceError> {
-        #[cfg(target_os = "ios")]
-        if has_views() {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if together {
             return Drawable::next(window, config, device).map(Frame::Drawable).ok_or(wgpu::SurfaceError::Timeout);
         }
+        #[cfg(target_os = "macos")]
+        show_alone(window);
         surface.get_current_texture().map(Frame::Surface)
     }
 
     pub fn texture(&self) -> &wgpu::Texture {
         match self {
             Frame::Surface(frame) => &frame.texture,
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             Frame::Drawable(drawable) => &drawable.texture,
         }
     }
 
-    pub fn present(self, #[cfg_attr(not(target_os = "ios"), expect(unused_variables))] queue: &wgpu::Queue) {
+    pub fn present(
+        self,
+        #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), expect(unused_variables))] queue: &wgpu::Queue,
+    ) {
         match self {
             Frame::Surface(frame) => frame.present(),
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             Frame::Drawable(drawable) => drawable.present(queue),
         }
     }

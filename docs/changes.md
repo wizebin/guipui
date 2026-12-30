@@ -2,6 +2,17 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.9.0
+
+- **`kind: Kind::Dock { above: 1, over_full_screen: false }`** makes a window part of a Mac's desktop, as its Dock is. Showing and pressing
+  it leaves the application that's in front there.
+- **`passes_through: true`** on a `Window` gives what's behind it the presses, scrolling and dragged files that nothing in it takes.
+- **`.desktop_blur(Material::Menu)`** blurs the desktop behind an element, on a Mac.
+- **`.on_item_let_go(..)`** hears where something that's dragged was let go of, and whether anything took it.
+- **`Display::free`** is what the menu bar and the Dock or taskbar leave of a screen. Add it where you make a `Display` yourself.
+- **Pointing at a window** that isn't in front works on a Mac: what's hovered lights up, and files dragged over it say where they are.
+- `ui.claims(..)` is true everywhere while something with `on_dismiss` is open, as a press outside of it closes it.
+
 ## 0.8.0
 
 - **Game controllers work on phones**, as they do elsewhere. For Android, run `cargo guipui update` in a project made earlier. Until

@@ -4,6 +4,7 @@ mod act;
 mod cells;
 mod code;
 mod cursors;
+pub mod desktop;
 mod draw;
 #[cfg(feature = "testing")]
 pub mod driver;

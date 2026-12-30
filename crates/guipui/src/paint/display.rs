@@ -236,7 +236,7 @@ pub fn settled_paint<M>(
         .map_or(node.paint, |look| look.over(&node.paint))
 }
 
-fn paint_of<M>(node: &Node<M>, interaction: &Interaction) -> Paint {
+pub(crate) fn paint_of<M>(node: &Node<M>, interaction: &Interaction) -> Paint {
     let easing = node.transition.and_then(|_| (interaction.easing)(node.id));
     easing.unwrap_or_else(|| settled_paint(node, interaction.focused, interaction.hovered, interaction.pressed))
 }

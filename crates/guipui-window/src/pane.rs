@@ -32,6 +32,8 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::icon::RgbaIcon;
 use winit::monitor::{Fullscreen, MonitorHandle};
+#[cfg(target_os = "macos")]
+use winit::platform::macos::WindowAttributesMacOS;
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::WindowAttributesWeb;
 #[cfg(windows)]
@@ -60,7 +62,9 @@ use crate::screen::{cpu_screen, gpu_screen};
 use crate::steps::Steps;
 use crate::store::check;
 #[cfg(target_os = "macos")]
-use crate::system::macos;
+use crate::system::macos::desktop_blur::DesktopBlurs;
+#[cfg(target_os = "macos")]
+use crate::system::macos::{self, dock};
 use crate::viewport::Shown;
 #[cfg(target_arch = "wasm32")]
 use crate::web::reader::Adapter;
@@ -68,7 +72,7 @@ use crate::web::reader::Adapter;
 use crate::web::typing;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
-use crate::{Clock, Frames, Request, Waker, Wakes, Window};
+use crate::{Clock, Frames, Kind, Request, Waker, Wakes, Window};
 
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
@@ -124,6 +128,13 @@ pub struct Pane<M: Clone> {
     pub dropping: Option<DataTransferId>,
     /// The fingers that are down.
     pub fingers: HashSet<u64>,
+    /// A button of the mouse went down on it, and it hasn't come up.
+    pub pressing: bool,
+    /// The pointer goes to what's behind it for now.
+    #[cfg(target_os = "macos")]
+    pub let_through: bool,
+    #[cfg(target_os = "macos")]
+    pub desktop_blurs: DesktopBlurs,
     /// The system was told where what's typed goes.
     typing: bool,
     cursor: Cursor,
@@ -193,6 +204,14 @@ fn placed(attributes: WindowAttributes, settings: &Window, display: Option<&Moni
 }
 
 impl Window {
+    pub(crate) fn reveal(&self, window: &dyn WinitWindow, visible: bool) {
+        #[cfg(target_os = "macos")]
+        if visible && self.kind != Kind::Usual {
+            return dock::show(window);
+        }
+        window.set_visible(visible);
+    }
+
     /// An interface with what this says of how it works.
     pub(crate) fn shows<M: Clone>(&self, ui: Ui<M>) -> Ui<M> {
         let mut ui = ui.with_options(self.options);
@@ -255,6 +274,11 @@ impl<M: Clone> Pane<M> {
             carrying: None,
             dropping: None,
             fingers: HashSet::new(),
+            pressing: false,
+            #[cfg(target_os = "macos")]
+            let_through: false,
+            #[cfg(target_os = "macos")]
+            desktop_blurs: DesktopBlurs::default(),
             typing: false,
             cursor: Cursor::Default,
             cursorless: false,
@@ -340,6 +364,11 @@ impl<M: Clone> Pane<M> {
             .with_transparent(settings.transparent)
             .with_visible(settings.visible && !settings.accessible && !settings.cover)
             .with_window_level(level(settings.on_top));
+        #[cfg(target_os = "macos")]
+        if settings.kind != Kind::Usual {
+            let own = WindowAttributesMacOS::default().with_panel(true).with_has_shadow(false);
+            attributes = attributes.with_platform_attributes(Box::new(own)).with_visible(false);
+        }
         #[cfg(windows)]
         {
             let own = WindowAttributesWindows::default().with_skip_taskbar(!settings.in_dock);
@@ -374,6 +403,10 @@ impl<M: Clone> Pane<M> {
             attributes = attributes.with_window_icon(picture.ok().map(Into::into));
         }
         let window: Shared = Arc::from(event_loop.create_window(attributes).map_err(|why| why.to_string())?);
+        #[cfg(target_os = "macos")]
+        if let Kind::Dock { above, over_full_screen } = settings.kind {
+            dock::settle(&*window, above, over_full_screen);
+        }
         // Screen readers have to be told of a window before it's first shown.
         let access = settings.accessible.then(|| {
             #[cfg(target_arch = "wasm32")]
@@ -381,7 +414,7 @@ impl<M: Clone> Pane<M> {
             #[cfg(not(target_arch = "wasm32"))]
             let adapter = Adapter::new(event_loop, &*window, &Asks::new(window.id(), proxy.clone()));
             if !settings.cover {
-                window.set_visible(settings.visible);
+                settings.reveal(&*window, settings.visible);
             }
             if fullscreen.is_some() {
                 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -392,6 +425,9 @@ impl<M: Clone> Pane<M> {
             adapter.map(|adapter| Access { adapter, bridge: Bridge::new(WINDOW_NODE), listening: false })
         });
         let access = access.flatten();
+        if !settings.accessible && settings.kind != Kind::Usual && !settings.cover {
+            settings.reveal(&*window, settings.visible);
+        }
         #[cfg(target_arch = "wasm32")]
         let screen = Screen::Waiting(make_graphics(window.clone(), proxy.clone()));
         #[cfg(not(target_arch = "wasm32"))]
@@ -658,6 +694,8 @@ impl<M: Clone> Pane<M> {
         #[cfg(target_os = "ios")]
         let typing = self.ui.typing();
         let caret = self.ui.caret_area();
+        #[cfg(target_os = "macos")]
+        let blurs = self.ui.desktop_blurs();
         let Some(open) = &mut self.open else { return };
         #[cfg(target_os = "ios")]
         ios::follow(&*open.window, typing);
@@ -674,8 +712,16 @@ impl<M: Clone> Pane<M> {
             let size = PhysicalSize::new(caret.width * scale, caret.height * scale);
             let place = ImeRequestData::default().with_cursor_area(corner.into(), size.into());
             tell_of_typing(&*open.window, typing, place);
+            #[cfg(target_os = "macos")]
+            if !typing && self.settings.kind != Kind::Usual {
+                dock::take_keyboard(&*open.window);
+            }
         } else if typing {
             open.window.request_ime_update(ImeRequest::Disable).ok();
+            #[cfg(target_os = "macos")]
+            if self.settings.kind != Kind::Usual {
+                dock::return_keyboard(&*open.window);
+            }
         }
         let listed = Instant::now();
         // `GUIPUI_SHOT=<png>` saves what the window shows once it has settled.
@@ -697,7 +743,15 @@ impl<M: Clone> Pane<M> {
                     config.present_mode = wanted;
                     surface.configure(renderer.device(), config);
                 }
-                let frame = match Frame::next(surface, (&*open.window, config, renderer.device())) {
+                #[cfg(target_os = "macos")]
+                self.desktop_blurs.show(&*open.window, &blurs);
+                #[cfg(target_os = "macos")]
+                let together = !self.desktop_blurs.is_empty();
+                #[cfg(target_os = "ios")]
+                let together = ios::has_views();
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+                let together = false;
+                let frame = match Frame::next(surface, (&*open.window, config, renderer.device()), together) {
                     Ok(frame) => {
                         self.misses = 0;
                         frame

@@ -35,8 +35,8 @@ use winit::data_transfer::TypedData;
 use winit::data_transfer::{DataTransferId, TypeHint};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{
-    DeviceEvent, DeviceId, ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, PointerKind as Kind, TouchPhase,
-    WindowEvent,
+    DeviceEvent, DeviceId, ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, PointerKind as Pointed,
+    TouchPhase, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, DndAction};
 use winit::keyboard::{Key as WindowKey, NamedKey};
@@ -86,6 +86,10 @@ use crate::system::carry::{Carried, TAKES};
 use crate::system::carry_out::carry_out;
 #[cfg(target_os = "macos")]
 use crate::system::macos::Covers;
+#[cfg(target_os = "macos")]
+use crate::system::macos::dock::{self, Watch};
+#[cfg(target_os = "macos")]
+use crate::system::macos::screens::Changes;
 use crate::system::pen::pen_pressure;
 #[cfg(target_os = "linux")]
 use crate::system::portal;
@@ -107,13 +111,17 @@ use crate::web::typing::{follow, typed};
 #[cfg(target_arch = "wasm32")]
 use crate::web::{name_page, page_showing};
 use crate::{
-    Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
-    OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick, Wake, Window,
+    Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, Kind, OnLink, OnMessage, OnPads,
+    OnPreferences, OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick, Wake,
+    Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
 const PAD_POLL: Duration = Duration::from_millis(16);
 const SOONEST: Duration = Duration::from_millis(1);
+/// The system tells of no moves while something is dragged between applications.
+#[cfg(target_os = "macos")]
+const DRAG_POLL: Duration = Duration::from_millis(30);
 const PAD_WATCH: Duration = Duration::from_millis(500);
 const MAIN: usize = 0;
 /// Apart from any that the system gives a finger of its own.
@@ -177,6 +185,10 @@ pub struct Host<M: Clone> {
     seeing: bool,
     #[cfg(target_os = "macos")]
     reopened: Option<Retained<Reopened>>,
+    #[cfg(target_os = "macos")]
+    watch: Option<Watch>,
+    #[cfg(target_os = "macos")]
+    screens: Option<Changes>,
     pads_kept: bool,
     /// Something on a controller is held that goes on doing what it does.
     pads_going: bool,
@@ -262,6 +274,10 @@ impl<M: Clone> Host<M> {
             seeing: true,
             #[cfg(target_os = "macos")]
             reopened: None,
+            #[cfg(target_os = "macos")]
+            watch: None,
+            #[cfg(target_os = "macos")]
+            screens: None,
             pads_kept: false,
             pads_going: false,
             #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -558,6 +574,48 @@ impl<M: Clone> Host<M> {
         }
     }
 
+    /// Has the pointer go to what's behind the windows that let it, wherever nothing in them wants it. The system asks a
+    /// window as a whole, so this keeps up with the pointer and with what moves under it. Returns when to look again.
+    #[cfg(target_os = "macos")]
+    fn let_through(&mut self) -> Option<Duration> {
+        let panes = || std::iter::once(&self.main).chain(&self.windows.panes);
+        if !panes().any(|pane| pane.settings.passes_through && pane.open.is_some()) {
+            self.watch = None;
+            return None;
+        }
+        dock::watch(
+            panes()
+                .filter(|pane| pane.settings.passes_through)
+                .filter_map(|pane| pane.open.as_ref().map(|open| &*open.window)),
+        );
+        self.watch.get_or_insert_with(|| Watch::new(self.proxy.clone()));
+        let pressing = dock::is_pressing();
+        for at in 0..=self.windows.panes.len() {
+            let pane = self.pane(at);
+            let Some(window) = pane.open.as_ref().map(|open| open.window.clone()) else { continue };
+            if !pane.settings.passes_through {
+                continue;
+            }
+            let scale = pane.scale();
+            let place = dock::pointer_in(&*window).map(|at| Point::new(at.x / scale, at.y / scale));
+            pane.pressing &= pressing;
+            let wanted = pane.pressing
+                || place.is_some_and(|place| pane.ui.claims(place) || pressing && pane.ui.takes_files(place));
+            if pane.let_through != wanted {
+                continue;
+            }
+            pane.let_through = !wanted;
+            window.set_cursor_hittest(wanted).ok();
+            if !wanted {
+                self.handle(at, Event::PointerLeave);
+            } else if let Some(position) = place.filter(|_| !pressing) {
+                pane.pointer = position;
+                self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse });
+            }
+        }
+        (pressing && dock::is_near()).then_some(DRAG_POLL)
+    }
+
     fn close(&mut self, event_loop: &dyn ActiveEventLoop, why: Closing) {
         if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui, why)) {
             event_loop.exit();
@@ -625,7 +683,7 @@ impl<M: Clone> Host<M> {
         if pane.settings.cover {
             #[cfg(target_os = "macos")]
             self.covers.cover(&*window, true);
-            window.set_visible(pane.settings.visible);
+            pane.settings.reveal(&*window, pane.settings.visible);
         }
         draw_next(&*window);
         self.see_preferences(at);
@@ -994,7 +1052,9 @@ impl<M: Clone> Host<M> {
                 name_page(&title);
                 window.set_title(&title);
             }
-            Request::Visible(visible) => window.set_visible(visible),
+            Request::Visible(visible) => pane.settings.reveal(&**window, visible),
+            #[cfg(target_os = "macos")]
+            Request::Focus if pane.settings.kind != Kind::Usual => dock::take_keyboard(&**window),
             Request::Focus => {
                 window.set_minimized(false);
                 window.focus_window();
@@ -1025,6 +1085,8 @@ impl<M: Clone> Host<M> {
             }
             #[cfg(not(target_os = "macos"))]
             Request::Cover(cover) => window.set_fullscreen(cover.then_some(Fullscreen::Borderless(None))),
+            // What it is says how high it is.
+            Request::OnTop(_) if pane.settings.kind != Kind::Usual && cfg!(target_os = "macos") => {}
             Request::OnTop(on_top) => window.set_window_level(level(on_top)),
             Request::ClickThrough(through) => {
                 window.set_cursor_hittest(!through).ok();
@@ -1246,6 +1308,7 @@ impl<M: Clone> ApplicationHandler for Host<M> {
         #[cfg(target_os = "macos")]
         {
             self.reopened = Reopened::hear(self.proxy.clone());
+            self.screens = Some(Changes::hear(self.proxy.clone()));
         }
         #[cfg(feature = "tray")]
         {
@@ -1389,10 +1452,10 @@ impl<M: Clone> ApplicationHandler for Host<M> {
             // It's brought back to where it was held, and only what the mouse itself says counts.
             WindowEvent::PointerMoved { source, .. }
                 if held_still && !matches!(moved_by(&source), By::Finger { .. }) => {}
-            WindowEvent::PointerEntered { position, kind, .. } if !matches!(kind, Kind::Touch(_)) && !held_still => {
+            WindowEvent::PointerEntered { position, kind, .. } if !matches!(kind, Pointed::Touch(_)) && !held_still => {
                 let position = pane.within(position);
                 (pane.pointer, pane.cursorless) = (position, false);
-                let kind = if matches!(kind, Kind::TabletTool(_)) { PointerKind::Pen } else { PointerKind::Mouse };
+                let kind = if matches!(kind, Pointed::TabletTool(_)) { PointerKind::Pen } else { PointerKind::Mouse };
                 self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind });
             }
             WindowEvent::PointerMoved { position, source, .. } => {
@@ -1414,7 +1477,7 @@ impl<M: Clone> ApplicationHandler for Host<M> {
                     let position = position.map_or(pointer, |position| pane.within(position));
                     self.finger(at, finger, TouchPhase::Cancelled, position, None);
                 }
-                None if matches!(kind, Kind::Touch(_)) => {}
+                None if matches!(kind, Pointed::Touch(_)) => {}
                 None => {
                     self.handle(at, Event::PointerLeave);
                 }
@@ -1422,6 +1485,7 @@ impl<M: Clone> ApplicationHandler for Host<M> {
             WindowEvent::PointerButton { state, button, position, .. } => {
                 let (position, down) = (pane.within(position), state == ElementState::Pressed);
                 let by = pressed_by(&button);
+                pane.pressing = down && !matches!(by, By::Finger { .. });
                 let (kind, pressure) = mouse(by);
                 match by {
                     By::Finger { finger, pressure } => {
@@ -1518,6 +1582,8 @@ impl<M: Clone> ApplicationHandler for Host<M> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         self.look_at_phone();
         self.tell_showing();
+        #[cfg(target_os = "macos")]
+        waits.extend(self.let_through());
         if let Some(idle) = &mut self.idle {
             idle(&mut self.main.ui);
         }
