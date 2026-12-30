@@ -2,6 +2,7 @@ mod compare;
 pub(crate) mod gather;
 mod measure;
 mod place;
+mod scopes;
 mod sizing;
 mod snapshot;
 mod uneven;
@@ -21,6 +22,7 @@ use crate::profile::{self, Phase, component_name};
 use crate::style::{Align, Justify, Style};
 use crate::text::TextMeasure;
 use crate::ui::layout::{Components, Content, Node, Props};
+use crate::ui::tree::scopes::Scopes;
 use crate::ui::tree::sizing::{pitch, tiles_across};
 use crate::ui::tree::uneven::Uneven;
 
@@ -105,7 +107,7 @@ impl<M> PartialEq for Instance<M> {
 
 struct Retained<M> {
     id: NodeId,
-    scope: NodeId,
+    scope: Scopes,
     parent: Option<usize>,
     children: Vec<usize>,
     kind: Kind<M>,
@@ -153,6 +155,8 @@ pub(crate) struct Tree<M> {
     screen: Option<Provided>,
     preferences: Option<Provided>,
     moved: Vec<(NodeId, Axis, f64)>,
+    /// The element of the one component that's being rendered again.
+    redone: Option<usize>,
     /// Whether the host has the views of `native`, which are then shown and not what stands in for them.
     pub(crate) natives: bool,
 }
@@ -177,19 +181,20 @@ impl<M> Default for Tree<M> {
             screen: None,
             preferences: None,
             moved: Vec::new(),
+            redone: None,
             natives: false,
         }
     }
 }
 
 /// Keys mean something among the elements one component made, or that are in one list.
-fn child_id<M>(parent: NodeId, scope: NodeId, child: &Element<M>, index: usize) -> (NodeId, NodeId) {
+fn child_id<M>(parent: NodeId, scope: &Scopes, child: &Element<M>, index: usize) -> (NodeId, Scopes) {
     match child.key.as_deref() {
         Some(key) => {
-            let id = scope.keyed(key);
-            (id, id)
+            let id = scope.of(child.maker).keyed(key);
+            (id, scope.keyed(child.maker, id))
         }
-        None => (parent.indexed(index), scope),
+        None => (parent.indexed(index), scope.clone()),
     }
 }
 
@@ -258,7 +263,7 @@ impl<M: Clone> Tree<M> {
     pub(crate) fn reconcile_root(&mut self, root: &Element<M>) {
         self.reclaim();
         self.epoch += 1;
-        let index = self.reconcile(None, root, NodeId::ROOT, NodeId::ROOT);
+        let index = self.reconcile(None, root, NodeId::ROOT, &Scopes::root(NodeId::ROOT));
         if let Some(old) = self.root.filter(|old| *old != index) {
             self.orphans.push(old);
         }
@@ -270,7 +275,7 @@ impl<M: Clone> Tree<M> {
         self.reclaim();
         self.epoch += 1;
         let id = NodeId::ROOT.keyed(OVER);
-        let index = over.map(|over| self.reconcile(None, over, id, id));
+        let index = over.map(|over| self.reconcile(None, over, id, &Scopes::root(id)));
         if let Some(old) = self.over.filter(|old| Some(*old) != index) {
             self.orphans.push(old);
         }
@@ -311,7 +316,7 @@ impl<M: Clone> Tree<M> {
         let node = self.at(index);
         let depth = node.instances.iter().position(|instance| instance.owner == owner).unwrap_or(0);
         let instance = node.instances.get(depth).cloned();
-        let (parent, scope) = (node.parent, node.scope);
+        let (parent, scope) = (node.parent, node.scope.around(owner));
         let mut instances = node.instances[..depth].to_vec();
         self.epoch += 1;
         let joins = render.joins();
@@ -325,8 +330,10 @@ impl<M: Clone> Tree<M> {
         }
         let handed_down = self.context_at(index, false);
         let outside = std::mem::replace(&mut self.context, handed_down);
-        let rendered = self.reconcile_chain(parent, &element, owner, scope, &mut instances, false);
+        self.redone = Some(index);
+        let rendered = self.reconcile_chain(parent, &element, owner, &scope, &mut instances, false);
         self.context = outside;
+        self.redone = None;
         if rendered != index {
             match parent {
                 Some(parent) => {
@@ -357,7 +364,15 @@ impl<M: Clone> Tree<M> {
 
     fn is_taken(&self, id: NodeId) -> bool {
         let holders = [self.index.get(&id), self.owners.get(&id)];
-        holders.into_iter().flatten().any(|index| self.at(*index).seen == self.epoch)
+        holders.into_iter().flatten().any(|index| self.at(*index).seen == self.epoch || self.is_left_alone(*index))
+    }
+
+    /// While one component is rendered again, what's outside of it is still shown.
+    fn is_left_alone(&self, index: usize) -> bool {
+        let Some(redone) = self.redone else { return false };
+        let mut outward = std::iter::successors(Some(index), |at| self.at(*at).parent);
+        // What has moved already is under something seen this time.
+        !outward.any(|at| at == redone || self.at(at).seen == self.epoch)
     }
 
     /// The rows already there are met before any new one, which could use a key that one of them does.
@@ -367,13 +382,13 @@ impl<M: Clone> Tree<M> {
         while let Some(at) = waiting.pop() {
             let node = self.at_mut(at);
             node.seen = epoch;
-            if node.scope == list {
+            if node.scope.id() == list {
                 waiting.extend(&node.children);
             }
         }
     }
 
-    fn reconcile(&mut self, parent: Option<usize>, element: &Element<M>, id: NodeId, scope: NodeId) -> usize {
+    fn reconcile(&mut self, parent: Option<usize>, element: &Element<M>, id: NodeId, scope: &Scopes) -> usize {
         let mut instances = Vec::new();
         if !self.is_taken(id) {
             return self.reconcile_chain(parent, element, id, scope, &mut instances, true);
@@ -383,8 +398,8 @@ impl<M: Clone> Tree<M> {
         while self.is_taken(own) {
             own = own.keyed("guipui-again");
         }
-        let scope = if scope == id { own } else { scope };
-        self.reconcile_chain(parent, element, own, scope, &mut instances, true)
+        let scope = if scope.id() == id { scope.keyed(element.maker, own) } else { scope.clone() };
+        self.reconcile_chain(parent, element, own, &scope, &mut instances, true)
     }
 
     fn reconcile_chain(
@@ -392,7 +407,7 @@ impl<M: Clone> Tree<M> {
         parent: Option<usize>,
         element: &Element<M>,
         id: NodeId,
-        scope: NodeId,
+        scope: &Scopes,
         instances: &mut Vec<Instance<M>>,
         unchanged: bool,
     ) -> usize {
@@ -410,7 +425,14 @@ impl<M: Clone> Tree<M> {
             instances.push(Instance { owner: id, key, said, asked: asked.clone() });
             let output_id = output_id(&output, id);
             if element.semantics.is_none() && asked.is_none() {
-                return self.reconcile_chain(parent, &output, output_id, id, instances, unchanged && !fresh);
+                return self.reconcile_chain(
+                    parent,
+                    &output,
+                    output_id,
+                    &scope.component(id),
+                    instances,
+                    unchanged && !fresh,
+                );
             }
             let mut output = Element::clone(&output);
             if let Some(said) = &element.semantics {
@@ -419,7 +441,14 @@ impl<M: Clone> Tree<M> {
             if let Some(asked) = asked {
                 output = output.within(&asked, &render.joins());
             }
-            return self.reconcile_chain(parent, &output, output_id, id, instances, unchanged && !fresh);
+            return self.reconcile_chain(
+                parent,
+                &output,
+                output_id,
+                &scope.component(id),
+                instances,
+                unchanged && !fresh,
+            );
         }
         let epoch = self.epoch;
         let Some(index) = self.index.get(&id).copied() else {
@@ -427,7 +456,7 @@ impl<M: Clone> Tree<M> {
         };
         self.adopt(index, parent);
         let node = self.at_mut(index);
-        (node.seen, node.scope) = (epoch, scope);
+        (node.seen, node.scope) = (epoch, scope.clone());
         if unchanged && !instances.is_empty() && self.at(index).instances == *instances {
             return index;
         }
@@ -441,12 +470,12 @@ impl<M: Clone> Tree<M> {
         parent: Option<usize>,
         element: &Element<M>,
         id: NodeId,
-        scope: NodeId,
+        scope: &Scopes,
         instances: &[Instance<M>],
     ) -> usize {
         let node = Retained {
             id,
-            scope,
+            scope: scope.clone(),
             parent,
             children: Vec::new(),
             kind: element.kind.clone(),
@@ -549,7 +578,7 @@ impl<M: Clone> Tree<M> {
         }
     }
 
-    fn reconcile_children(&mut self, index: usize, element: &Element<M>, id: NodeId, scope: NodeId) -> Vec<usize> {
+    fn reconcile_children(&mut self, index: usize, element: &Element<M>, id: NodeId, scope: &Scopes) -> Vec<usize> {
         let mut children = Vec::with_capacity(element.children.len());
         if self.natives && element.native.is_some() {
             return children;
@@ -560,7 +589,7 @@ impl<M: Clone> Tree<M> {
                 continue;
             }
             let (child_id, child_scope) = child_id(id, scope, child, position);
-            children.push(self.reconcile(Some(index), child, child_id, child_scope));
+            children.push(self.reconcile(Some(index), child, child_id, &child_scope));
         }
         if let (Kind::Text(content), Some(handlers)) = (&element.kind, &element.handlers)
             && let (Some(spans), Some(follow)) = (&content.spans, &handlers.link)
@@ -612,12 +641,12 @@ impl<M: Clone> Tree<M> {
             node.across = None;
         }
         node.rows_stale |= lists;
-        let (id, scope) = (node.id, node.scope);
+        let (id, scope) = (node.id, node.scope.clone());
         self.provide(index, &element.provides);
         let children = if holds_children(&element.kind) {
             let outside = self.context.len();
             self.context.extend(element.provides.iter().cloned());
-            let children = self.reconcile_children(index, element, id, scope);
+            let children = self.reconcile_children(index, element, id, &scope);
             self.context.truncate(outside);
             children
         } else if rows_kept {

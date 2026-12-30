@@ -139,8 +139,9 @@ impl<M: Clone> Tree<M> {
         if !making.made.contains_key(&row) {
             let child = making.known.get(&row).copied().unwrap_or_else(|| {
                 let element = making.waiting.remove(&row).unwrap_or_else(|| (making.build)(row));
-                let (row_id, row_scope) = child_id(making.id, making.id, &element, row);
-                self.reconcile(Some(making.list), &element, row_id, row_scope)
+                let (row_id, row_scope) =
+                    child_id(making.id, &self.at(making.list).scope.rows(making.id), &element, row);
+                self.reconcile(Some(making.list), &element, row_id, &row_scope)
             });
             let size = self.measure(child, making.axis.size(f32::INFINITY, making.across), pass);
             heights.set(row, making.axis.main(size));
@@ -158,13 +159,14 @@ impl<M: Clone> Tree<M> {
         let near =
             (1..=LOOKED_THROUGH).flat_map(|far| [same.checked_sub(far), Some(same + far), after.checked_sub(far)]);
         let places = [Some(same), Some(after)].into_iter().chain(near).flatten().filter(|row| *row <= last);
+        let scope = self.at(making.list).scope.rows(making.id);
         for row in places {
             let element = making.waiting.entry(row).or_insert_with(|| (making.build)(row));
             // One without a key is only known by its place.
             if element.key.is_none() {
                 return same;
             }
-            if child_id(making.id, making.id, element, row).0 == id {
+            if child_id(making.id, &scope, element, row).0 == id {
                 return row;
             }
         }

@@ -1,5 +1,5 @@
 use guipui::component::{Cx, Function, component};
-use guipui::element::{Element, column, row, text};
+use guipui::element::{Element, column, list, row, text};
 use guipui::geometry::{Point, Size};
 use guipui::paint::{Color, Transform};
 use guipui::style::Align;
@@ -215,4 +215,75 @@ fn a_component_has_what_is_provided_to_it() {
     assert_eq!(ui.rect("plate").width, 50.0);
     ui.set_root(around(70.0));
     assert_eq!(ui.rect("plate").width, 70.0);
+}
+
+struct Frame(&'static str, Vec<Element<Msg>>);
+
+impl PartialEq for Frame {
+    fn eq(&self, _other: &Frame) -> bool {
+        false
+    }
+}
+
+fn frame(cx: &mut Cx, props: &Frame) -> Element<Msg> {
+    let taps = cx.state("taps", || 0);
+    column().child(column().key(props.0).size(100, 20).on_press(taps.update(|taps| *taps += 1))).child(props.1.clone())
+}
+
+fn framed(name: &'static str, shown: Vec<Element<Msg>>) -> Element<Msg> {
+    component(frame, Frame(name, shown))
+}
+
+fn page() -> Element<Msg> {
+    column().key("page").child(component(toggle, ()))
+}
+
+fn either(cx: &mut Cx, _props: &()) -> Element<Msg> {
+    if cx.screen().width < 300.0 {
+        framed("drawer", vec![framed("bars", vec![page()])])
+    } else {
+        row().child(column().child(page()))
+    }
+}
+
+#[test]
+fn a_page_laid_out_in_another_way_keeps_its_state() {
+    let mut ui = ui(component(either, ()));
+    ui.click_key("toggle");
+    for width in [200.0, 400.0, 200.0] {
+        ui.resize(Size::new(width, 300.0));
+        assert_eq!(ui.visible_texts(), ["open=true"], "at {width}");
+    }
+}
+
+#[test]
+fn what_no_component_made_keeps_its_state_too() {
+    let mut ui = ui(framed("bars", vec![page()]));
+    ui.click_key("toggle");
+    ui.set_root(row().child(column().child(page())));
+    assert_eq!(ui.visible_texts(), ["open=true"]);
+}
+
+fn twice(_cx: &mut Cx, _props: &()) -> Element<Msg> {
+    column().child(framed("first", vec![page()])).child(framed("second", vec![page()]))
+}
+
+#[test]
+fn one_key_shown_by_two_components_stays_with_each_as_they_render_again() {
+    let mut ui = ui(component(twice, ()));
+    ui.click_key("toggle");
+    assert_eq!(ui.visible_texts(), ["open=true", "open=false"]);
+    for name in ["second", "first", "second"] {
+        ui.click_key(name);
+        assert_eq!(ui.visible_texts(), ["open=true", "open=false"], "after {name}");
+    }
+}
+
+#[test]
+fn rows_may_hand_the_same_key_to_what_each_of_them_shows() {
+    let mut ui = ui(list(4, 60, |_| framed("bars", vec![page()])).size(200, 240));
+    ui.click_key("toggle");
+    assert_eq!(ui.visible_texts(), ["open=true", "open=false", "open=false", "open=false"]);
+    ui.click_key("bars");
+    assert_eq!(ui.visible_texts(), ["open=true", "open=false", "open=false", "open=false"]);
 }

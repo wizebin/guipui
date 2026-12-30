@@ -9,7 +9,7 @@ use crate::component::{Cx, Provided, Render, Screen, States};
 use crate::element::{Element, Handlers, InputContent, Motion, Shading, TextContent, TextEntry};
 use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::group::Group;
-use crate::id::{IdMap, NodeId};
+use crate::id::{IdMap, NodeId, made_by};
 use crate::native::Native;
 use crate::paint::image::ImageSource;
 use crate::paint::stroke::Strokes;
@@ -347,7 +347,7 @@ impl<M> Components<M> {
         }
         self.states.renders(id);
         let mut cx = Cx::new(id, &mut self.states, contexts);
-        let output = Arc::new(render.render(&mut cx));
+        let output = Arc::new(made_by(id, || render.render(&mut cx)));
         let used = cx.into_used();
         self.states.clean(id);
         self.cache.insert(id, (render.clone(), output.clone(), used));

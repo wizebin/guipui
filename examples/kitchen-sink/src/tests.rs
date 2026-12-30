@@ -913,3 +913,16 @@ fn a_plucked_string_begins_and_ends_quietly() {
     assert!(loudest(&taken[..20]) < 0.1 && loudest(&taken) > 0.3 && loudest(&taken[60_000..]) < 0.02);
     assert!(playing.is_over());
 }
+
+#[test]
+fn a_page_keeps_what_was_typed_as_the_window_grows_and_shrinks() {
+    let mut driven = Driven::on("code_editing");
+    driven.click("editor");
+    let typed = driven.ui.type_text("ZEBRA").messages;
+    driven.send(typed);
+    for width in [440.0, 1120.0, 440.0] {
+        driven.ui.resize(Size::new(width, 1400.0));
+        driven.run(0.5);
+        assert!(driven.ui.visible_texts().iter().any(|text| text.contains("ZEBRA")), "lost at {width}");
+    }
+}

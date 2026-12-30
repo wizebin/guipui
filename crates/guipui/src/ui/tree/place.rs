@@ -426,13 +426,14 @@ impl<M: Clone> Tree<M> {
         let outside = std::mem::replace(&mut self.context, handed_down);
         self.epoch += 1;
         let mut rows = Vec::with_capacity(wanted.len());
+        let scope = self.at(index).scope.rows(id);
         let kept = |row_index: usize| place_of(row_index).filter(|_| !stale).and_then(|place| old.get(place).copied());
         self.keep_seen(id, wanted.iter().copied().filter_map(kept));
         for row_index in wanted.iter().copied() {
             rows.push(kept(row_index).unwrap_or_else(|| {
                 let row = build(row_index);
-                let (row_id, row_scope) = child_id(id, id, &row, row_index);
-                self.reconcile(Some(index), &row, row_id, row_scope)
+                let (row_id, row_scope) = child_id(id, &scope, &row, row_index);
+                self.reconcile(Some(index), &row, row_id, &row_scope)
             }));
         }
         for child in old {
@@ -509,12 +510,13 @@ impl<M: Clone> Tree<M> {
         let outside = std::mem::replace(&mut self.context, handed_down);
         self.epoch += 1;
         let mut children = Vec::with_capacity(wanted.len());
+        let scope = self.at(index).scope.rows(id);
         self.keep_seen(id, wanted.iter().filter_map(|cell| built.get(cell).copied()));
         for (row, column) in &wanted {
             children.push(built.get(&(*row, *column)).copied().unwrap_or_else(|| {
                 let cell = build(*row, *column);
-                let (cell_id, cell_scope) = child_id(id, id, &cell, row * columns.count() + column);
-                self.reconcile(Some(index), &cell, cell_id, cell_scope)
+                let (cell_id, cell_scope) = child_id(id, &scope, &cell, row * columns.count() + column);
+                self.reconcile(Some(index), &cell, cell_id, &cell_scope)
             }));
         }
         self.context = outside;

@@ -224,7 +224,7 @@ impl<M: Clone> Tree<M> {
         let (first_shown, fresh) = (node.rows.0, !node.rows_stale);
         let row = build(0);
         let list = node.id;
-        let (row_id, row_scope) = child_id(list, list, &row, 0);
+        let (row_id, row_scope) = child_id(list, &node.scope.rows(list), &row, 0);
         let outer = self.boundary.replace(index);
         let handed_down = self.context_at(index, true);
         let outside = std::mem::replace(&mut self.context, handed_down);
@@ -235,7 +235,7 @@ impl<M: Clone> Tree<M> {
             let others = kept.len() - usize::from(held_first && first_shown > 0);
             self.keep_seen(list, kept[..others].iter().copied());
         }
-        let built = self.reconcile(Some(index), &row, row_id, row_scope);
+        let built = self.reconcile(Some(index), &row, row_id, &row_scope);
         let cross = axis.cross(self.measure(built, available, pass));
         // A row that's scrolled away stays while it has the focus.
         if !kept.contains(&built) {

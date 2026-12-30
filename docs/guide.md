@@ -158,6 +158,8 @@ mod tests;
   `ui.set_root(view(&app))`. Only what differs is laid out and drawn again.
 - **Give a `.key(..)` to whatever repeats, moves or is tested.** Focus, scrolling and component state follow the key. If
   rows can be removed or reordered, key them by an id of their own and not by their place in the list.
+  A page that's laid out in another way when there's little room keeps what was typed in it if it has a key, whichever component shows it.
+  An iPhone that folds lays an application out both ways each time it's left.
 - **The application holds the text of a field.** `on_change` says what it would become; it changes when the next `view`
   shows it.
 - **The look is a `Theme` you hand on.** `THEME` here is a constant, so `view` can use it anywhere. One people can change

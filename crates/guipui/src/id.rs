@@ -1,5 +1,7 @@
 //! What each element of a tree is known by from one frame to the next.
 
+use std::cell::Cell;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u64);
 
@@ -26,6 +28,28 @@ impl NodeId {
         }
         NodeId(hash)
     }
+}
+
+thread_local! {
+    static MAKER: Cell<NodeId> = const { Cell::new(NodeId::ROOT) };
+}
+
+/// The component that's rendering, or `ROOT` outside of any.
+pub(crate) fn maker() -> NodeId {
+    MAKER.get()
+}
+
+struct Restored(NodeId);
+
+impl Drop for Restored {
+    fn drop(&mut self) {
+        MAKER.set(self.0);
+    }
+}
+
+pub(crate) fn made_by<Made>(component: NodeId, make: impl FnOnce() -> Made) -> Made {
+    let _restored = Restored(MAKER.replace(component));
+    make()
 }
 
 #[derive(Default)]

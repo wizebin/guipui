@@ -4,6 +4,9 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## 0.9.0
 
+- **A key belongs to the component that writes it**, also when another is given the element to show. So a page with a key keeps its state
+  as it moves from beside a sidebar to under a bar. Two elements that one component gives the same key now clash even if
+  different components show them, and the log says so. In a row of a list, keys are as they were.
 - **Mac applications**: `cargo guipui add mac`, `run mac` and `build mac` put together a `.app` with its icon and files, and can sign and
   notarize it. [mac.md](mac.md) has all of it.
 - **Bevy is apart from the rest**, in `bevy/` with a `Cargo.lock` of its own. By git nothing changes for you. By path, it's

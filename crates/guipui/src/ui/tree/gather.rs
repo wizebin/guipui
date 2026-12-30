@@ -152,8 +152,8 @@ impl<M: Clone> Tree<M> {
         let outside = std::mem::replace(&mut self.context, handed_down);
         self.epoch += 1;
         self.keep_seen(id, shown);
-        let (own, scope) = child_id(id, id, &element, place);
-        let child = self.reconcile(Some(index), &element, own, scope);
+        let (own, scope) = child_id(id, &self.at(index).scope.rows(id), &element, place);
+        let child = self.reconcile(Some(index), &element, own, &scope);
         self.gather_from(child, way, gathered);
         self.unmount(child);
         self.reclaim();

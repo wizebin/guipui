@@ -16,6 +16,7 @@ use crate::event::{
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::group::Group;
+use crate::id::{NodeId, maker};
 use crate::native::{Data, Native};
 use crate::paint::canvas::{Canvas, Painter};
 use crate::paint::image::{ImageId, ImageSource, Svg};
@@ -540,6 +541,8 @@ pub struct Element<M> {
     pub(crate) paint: Paint,
     pub(crate) states: Option<Box<StatePaint>>,
     pub(crate) key: Option<String>,
+    /// The component that gave it the key.
+    pub(crate) maker: NodeId,
     pub(crate) children: Vec<Element<M>>,
     pub(crate) handlers: Option<Box<Handlers<M>>>,
     pub(crate) focusable: bool,
@@ -764,6 +767,7 @@ impl<M> Element<M> {
             paint: Paint::default(),
             states: None,
             key: None,
+            maker: NodeId::ROOT,
             children: Vec::new(),
             handlers: None,
             focusable: false,
@@ -800,10 +804,12 @@ impl<M> Element<M> {
         self.states.get_or_insert_with(Default::default)
     }
 
-    /// Focus, scrolling and what components remember follow a key wherever it moves, and tests find elements by it. Give one
-    /// to whatever repeats or moves, and use each once in a component or list.
+    /// Focus, scrolling and what components remember follow a key wherever it moves, even into another component that's
+    /// given it to show, and tests find elements by it. Give one to whatever repeats or moves, and use each once in the
+    /// component that writes it, or in a list.
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
+        self.maker = maker();
         self
     }
 
@@ -913,6 +919,7 @@ impl<M> Element<M> {
         Element {
             kind: self.kind,
             key: self.key,
+            maker: self.maker,
             children: self.children,
             semantics: self.semantics,
             style: outer.style.over(&self.style),
@@ -2347,6 +2354,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             paint: self.paint,
             states: self.states,
             key: self.key,
+            maker: self.maker,
             children: self.children.into_iter().map(|child| child.mapped(map)).collect(),
             handlers,
             focusable: self.focusable,
