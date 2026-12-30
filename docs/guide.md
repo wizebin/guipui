@@ -2,7 +2,14 @@
 
 ## Start a project
 
-`Cargo.toml`:
+`cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
+
+```sh
+cargo install --git https://github.com/wizebin/guipui cargo-guipui
+cargo guipui new todo
+```
+
+Or begin with a `Cargo.toml` of your own, as the rest of this page does:
 
 ```toml
 [package]
@@ -11,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.6.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.6.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.6.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.5.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.6.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -323,12 +330,26 @@ title. Work on other threads may be done before the next line or not, so wait fo
 - **Its size:** `bench.ui.resize(size)`, then `bench.settle()`.
 - **Other windows** are in `bench.windows()`. `bench.act_in("settings", |ui| ..)` does something in one, and `bench.close_window(..)`
   is the user closing it.
+- **The application itself:** `bench.app()` to look at it, and `bench.app_mut()` to change it.
 - **The pointer:** `bench.act(|ui| ui.hover(point))` moves it without a press, and `ui.hover_key("name")` to something with a key.
+  `ui.drag(from, to, 8)` drags a finger there over 8 frames, and `ui.drag_mouse` a mouse.
+- **A phone's clock and bar:** [mobile.md](mobile.md#trying-it-in-a-test) says how to have them there.
+- **A `viewport`** isn't drawn, as there's no GPU, and is empty in a picture. [Making a game](#making-a-game) says what to do about one.
 - **Letters** are all taken to be as wide as each other, so that a test comes out the same on every computer. `Bench::with_fonts` has the
   window's own instead, for pictures: `bench.picture(2.0).save_png("page.png")`. Without a `Bench`,
   `Window::load_fonts` gives them.
 
 `Handle::apart()` is less: a `Handle` with no window, and what's sent through it.
+
+**Testing a real page.** What's there for screen readers is in the page as elements, each with its role and name, over what they
+stand for. So Playwright and other tools for browsers find a button by its name, though it's all drawn in one canvas:
+
+```js
+await page.getByRole("button", { name: "Add" }).dispatchEvent("click");
+```
+
+A plain `click()` waits for good, as the canvas is what's under the pointer. To press as a finger would, use the middle of the element's
+`boundingBox()` with `page.mouse`.
 
 ## Where things are
 
@@ -351,11 +372,13 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `Point`, `Size`, `Rect`, `Insets`, `Axis`, `Edge` | `guipui::geometry` |
 | `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
 | `Color`, `Paint`, `Transform` | `guipui::paint` |
+| `canvas`, `svg`, `image`, `viewport`, `native` | `guipui::element` |
 | `Canvas`, `Painter`, `Path` | `guipui::paint::canvas` |
+| `Pixmap`, `ImageId` | `guipui::paint::image` |
 | `Stroke` | `guipui::paint::stroke` |
 | `Animated`, `Steps`, `Feel`, `Curve` | `guipui::animation` |
 | `Cx`, `component`, `Callback`, `Function` | `guipui::component` |
-| `Key`, `Shortcut`, `Event`, `PointerEvent`, `Pinch`, `ItemOver`, `CellEvent`, `ScrollEvent` | `guipui::event` |
+| `Key`, `Shortcut`, `Event`, `PointerEvent`, `PointerPhase`, `Pinch`, `ItemOver`, `CellEvent`, `ScrollEvent` | `guipui::event` |
 | `Command`, `Reply` | `guipui::command` |
 | `Keymap` | `guipui::keymap` |
 | `Menu` | `guipui::menu` |
@@ -364,7 +387,11 @@ title. Work on other threads may be done before the next line or not, so wait fo
 | `Cursor`, `Preferences` | `guipui::platform` |
 | `#[component]`, `rsx!` | `guipui_macros` |
 | `run_app`, `App`, `Handle` | `guipui_window::app` |
-| `Window`, `run`, `Request` | `guipui_window` |
+| `Window`, `run`, `Request`, `Viewport`, `ViewportFrame`, `VIEWPORT_FORMAT` | `guipui_window` |
+| `Bench` | `guipui_window::bench`, with the `testing` feature |
+
+Every field and method is in [the reference for the code](https://guipui.com/docs/guipui), and `cargo doc --open` in your project makes the same
+for the version it uses.
 
 Some things that are easy to trip over:
 
@@ -586,6 +613,23 @@ role and a label; [accessibility.md](accessibility.md) has a checklist.
 
 It's drawn again only as `deps` or its size changes, so give each part that changes by itself its own.
 
+A picture in a file is shown with a `Canvas`. Make it once and keep it, as a copy of it is the same one:
+
+```rust
+fn picture(bytes: &[u8]) -> io::Result<Canvas> {
+    let picture = Pixmap::decode_png(bytes)?;
+    let shown = Canvas::new(picture.width, picture.height);
+    shown.draw(|painter| painter.picture(&picture, Point::new(0.0, 0.0)));
+    Ok(shown)
+}
+
+let logo = picture(include_bytes!("logo.png"))?;
+canvas(&logo).size(40, 40).label("Our logo")
+```
+
+It's stretched to the size it's given. For an SVG, `svg(..)` stays sharp at any. `image(id, size)` is for a texture that a Bevy game or a host of your
+own has.
+
 `strokes` is for lines and curves that move, such as wires between things. The GPU draws them, so they cost much less and stay
 sharp as they're zoomed into:
 
@@ -646,7 +690,7 @@ struct Scene;
 
 impl Viewport for Scene {
     fn draw(&mut self, frame: &ViewportFrame) -> bool {
-        // Make pipelines the first time, for targets of VIEWPORT_FORMAT, then draw into frame.target.
+        // Make pipelines when frame.new_device, for targets of VIEWPORT_FORMAT, then draw into frame.target.
         false
     }
 }
@@ -657,25 +701,28 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 }
 ```
 
+- A `ViewportFrame` has the `device`, `queue` and `target`, its `width` and `height` in pixels and the `scale` of the screen. `seconds` is
+  how long it's been since the last frame, and never more than a tenth, however long a page was hidden.
 - It's called each time the window draws, and its picture is kept in between: with nothing new to show it can do nothing, unless
   `frame.fresh`. Make pipelines and textures again when `frame.new_device`: the GPU can be reset. Returning true draws again straight away, for something moving.
 - To redraw when the scene changes, set a new root, as for any other change.
-- `on_pointer` follows drags over it, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
+- `on_pointer` follows drags over it, with a `phase` of `Down`, `Move` or `Up`, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
   `stack` holding the viewport, with labels as further children over it.
-- Depend on the same major version of `wgpu` as `guipui-window` does.
-- It needs a GPU: with `software` set, nothing is drawn there. In a Bevy application use a camera's target texture and `image`.
+- Depend on `wgpu = "27"`, the major version that `guipui-window` does.
+- It needs a GPU: with `software` set, nothing is drawn there, and nor is it in a test. In a Bevy application use a camera's target texture and `image`.
 
 ### 3D models
 
-`guipui-model` draws models from `.glb` files in a `viewport`, with a light, a shadow on the ground and their animations:
+`guipui-model` shows a model from a `.glb` file in a `viewport`, with a light, a shadow on the ground and its animations. It draws one, by itself, and
+clears what was there. For a scene of many, read them with the `gltf` crate and draw them with wgpu of your own.
 
 ```rust
 let model = Model::read(include_bytes!("dragon.glb"))?;
 let mut player = Player::default();
 player.play(model.find("idle").ok_or("it has no idle clip")?);
 
-// In Viewport::draw, with the seconds since the last frame:
-player.advance(passed, &model);
+// In Viewport::draw:
+player.advance(frame.seconds, &model);
 let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, VIEWPORT_FORMAT));
 let size = (frame.width, frame.height);
 stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&model), &View::default());
@@ -690,6 +737,55 @@ The kitchen sink's 3D models page turns by dragging, and shares its state with t
 
 A page of the web, a map or a camera is a view the phone already has, and `native` gives it room:
 [native.md](native.md#views-of-the-phones-own).
+
+## Making a game
+
+A game drawn on the GPU goes on in `Viewport::draw`, which is called for each frame and has the time since the last. The application
+shares the world with it, and is sent a message when the words over it have to change:
+
+```rust
+struct Scene {
+    world: Rc<RefCell<World>>,
+    handle: Handle<Msg>,
+}
+
+impl Viewport for Scene {
+    fn draw(&mut self, frame: &ViewportFrame) -> bool {
+        let mut world = self.world.borrow_mut();
+        let before = world.score;
+        world.advance(frame.seconds);
+        if world.score != before {
+            self.handle.send(Msg::Scored(world.score));
+        }
+        // Draw the world into frame.target.
+        !world.over
+    }
+}
+
+// In the application's `App`:
+fn view(&self) -> Element<Msg> {
+    stack()
+        .fill()
+        .child(viewport(FIELD).fill())
+        .child(safe_edges(&[Edge::Top], text(format!("{} points", self.score))))
+        .on_pointer(|event| Msg::Touched(*event))
+}
+
+fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
+    vec![(FIELD, Box::new(Scene { world: Rc::clone(&self.world), handle: self.handle.clone() }))]
+}
+```
+
+- `draw` returns whether to go on: with false it rests until something changes. A paused game that rests costs a phone nothing.
+- Send only what's new. A message for each frame has the whole interface made again each time.
+- Keep the rules in a part of their own that's given the seconds, such as `World` here. Steps of one length make them come out the same
+  on a slow screen and a fast one: add up the seconds, and take a step for each sixtieth.
+- In a test nothing calls `draw`, so the game stands still. Call `bench.app().world.borrow_mut().advance(0.5)` yourself. To see the scene,
+  make a wgpu device and a texture, and give `draw` a `ViewportFrame` of them.
+- `App::tick` and `idle` are for looking at something now and then, not for moving things.
+- [Sound](#sound), [saving](#keep-something-for-next-time), [controllers](#controllers), [keys that are held](#keys-that-are-held),
+  [what a finger feels](mobile.md#letting-a-finger-feel-it) and [the edges of a phone](mobile.md#the-edges-of-the-screen) each have a part of their own.
+- For a game that's all interface, such as one of cards, there's no need for a `viewport`: [animate](#animate) what moves.
 
 ## Animate
 
@@ -1319,7 +1415,8 @@ let kept: Option<String> = store.read("settings.json")?;
 - `read` gives `None` for what was never written, and an error for what's there and can't be read. Don't write over that unasked.
 - `write` leaves what was there before if it's stopped halfway. It's done at once, so keep what's written often small.
 - Make it once and give it to the application, and a test can give it `Store::in_memory()`, or `Store::at(folder)` for a folder.
-- A browser keeps about 5 MB for each address, and a different port is another address. It forgets it all if it's told to.
+- A browser keeps it in `localStorage`, as `com.example.notes/settings.json`: about 5 MB for each address, and a different port is another
+  address. It forgets it all if it's told to.
 - For what's larger or isn't words, on a desk and a phone, `folder::own_folder` gives the folder itself.
 
 ## Controllers
@@ -1384,7 +1481,7 @@ cargo guipui build web --release  # makes the page, for any server of files
 
 It needs `rustup target add wasm32-unknown-unknown` once, and gets the version of `wasm-bindgen` that the application was built with.
 
-- What's in a folder called `web` beside `Cargo.toml` goes with the page. An `index.html` there is used in place of the usual one.
+- What's in a folder called `web` beside `Cargo.toml` goes with the page, such as a `favicon.ico`. An `index.html` there is used in place of the usual one.
   It has to have this in it, where `{{made}}` becomes something new whenever the application changes, so that no browser runs an
   old one it kept. `{{name}}` becomes the application's name:
 
@@ -1413,6 +1510,9 @@ strip = "debuginfo"
   along with yours, first if it's what the interface is written in. Inter has the latin, greek and cyrillic letters: for any others, such as Hebrew or Chinese,
   give a font that has them, or they show as empty space.
 - `run` returns at once, and the application goes on running.
+- To find what's slow, `profile::start()` and `profile::report()` work there as well.
+- To try WebGL where there's WebGPU, hide it before the page starts, with
+  `Object.defineProperty(navigator, "gpu", { value: undefined })` in a script above the other.
 - Use `web_time` in place of `std::time` for `Instant` and `SystemTime`, which panic in a browser. There are no threads, and
   files only as they're dropped or chosen. [`Store`](#keep-something-for-next-time) keeps things there as anywhere else.
 - A page is one window: it has no tray, no menus of the system's, and `App::windows` isn't called.

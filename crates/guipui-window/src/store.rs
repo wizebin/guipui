@@ -31,7 +31,7 @@ enum Place {
 /// ```
 ///
 /// A browser keeps about 5 MB for each address, and forgets it if it's told to. For more than that, or for what isn't
-/// words, on a desk and a phone there's [`own_folder`](crate::folder::own_folder).
+/// words, on a desk and a phone there's [`own_folder`].
 pub struct Store(Place);
 
 /// Parts with `/` between them, none of which leads out of where it's all kept.

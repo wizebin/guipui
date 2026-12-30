@@ -222,6 +222,13 @@ how to use a library made for the phone, and how to put a map, a camera or a pag
 
 ## Trying it in a test
 
+To see that nothing's under the clock or the bar, give a `Bench` some of a phone's:
+
+```rust,ignore
+bench.ui.set_safe_area(Insets { top: 59.0, bottom: 34.0, ..Insets::default() });
+bench.settle();
+```
+
 A `Bench` runs all of the Rust, calls included. To press what's on a phone from outside, XCUITest and Android's UI Automator find
 elements by the names and labels a screen reader has. With XCUITest press the keyboard's own keys, `app.keyboards.keys["a"].tap()`: its
 `typeText` looks for a field of the system's, and there is none. Just after it opens, Android's tools may see

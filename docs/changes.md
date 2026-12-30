@@ -2,7 +2,9 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.6.0
+
+There's nothing to change, unless you match on every `Request`, which has `Buzz` as well, or use Bevy's audio, as below.
 
 - What's dragged with `.drag_item(..)` is lifted, swings as it's carried, and goes back to its place if nothing takes it. Someone who
   asked for less movement sees it only follow.
@@ -17,6 +19,7 @@ Any version may break the last. This says what to change for each, then what's n
 - **`Store`** keeps words from one time to the next, the same way on a desk, a phone and the web. `GUIPUI_HOME` has an application keep
   its files in another folder.
 - On Android, the first thing to fade in no longer holds up a few frames.
+- [Making a game](guide.md#making-a-game) is a new part of the guide, and [testing](guide.md#a-larger-one) and the web have more in theirs.
 - An iPhone's project links whatever the Rust in it uses of the system, so any crate can be added. A project made earlier links six
   frameworks and no more. To have it do the same, copy the end of a new one's `ios/build-rust.sh` and the `OTHER_LDFLAGS` of its
   `App.xcconfig`. `guipui-sound` needs it.

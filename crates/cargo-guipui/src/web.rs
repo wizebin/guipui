@@ -111,7 +111,10 @@ fn page(here: &Path, package: &str, asked: &Asked) -> Result<PathBuf, String> {
     let index = page.join("index.html");
     let held = if index.exists() { fs::read_to_string(&index).map_err(problem)? } else { INDEX.to_owned() };
     let title = Named::new(package, None)?.title;
-    let held = held.replace("{{name}}", &title).replace("{{made}}", &made(&page).map_err(problem)?);
+    // A browser asks for one that isn't there each time, unless it's given an empty one.
+    let icon = if page.join("favicon.ico").exists() { "favicon.ico" } else { "data:," };
+    let held =
+        held.replace("{{icon}}", icon).replace("{{name}}", &title).replace("{{made}}", &made(&page).map_err(problem)?);
     fs::write(index, held).map_err(problem)?;
     Ok(page)
 }
