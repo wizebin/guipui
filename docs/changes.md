@@ -6,7 +6,18 @@ Any version may break the last. This says what to change for each, then what's n
 
 - A press exactly on the line between two cells of a table selects the one it lights up. It took the one before.
 - **`guipui-model` draws scenes of many models** with `Stage::draw_scene`, each with a place, a pose and a tint, from a `Camera` that can be
-  anywhere: [the guide](guide.md#3d-models) has more. A `Mesh` makes models in code.
+  anywhere: [the guide](guide.md#3d-models) has more. A `Mesh` makes models in code, with pictures on them.
+- A scene has a **sun, sky, lamps, fog and shadows** that fall on everything. A model can be outlined through walls, cut open, faded, or
+  light up what's behind it, and shapes morph.
+- **`Stage::new`** takes the queue as well: `Stage::new(device, queue, format)`. A `Pose` replaces the `Vec<Joint>`, which is its `joints`,
+  and `Joint` is in `guipui_model::pose`.
+- **`handle.load(path, then)`** gets a file that goes along with an application, from the folder `shipped` beside its `Cargo.toml`: on a desk, a
+  phone or a page. A phone's project made earlier needs `ios/build-rust.sh` and `android/app/build.gradle.kts` made again to have it.
+- **`Request::HoldPointer`** keeps the pointer where it is and has `App::raw` hear how far the mouse moves, as for looking round in a game.
+- **`Window::frames`** and `Request::Frames` cap how many frames there are, or let go of the screen's pace.
+- **`RawInput::Key`** has the key's `place` on the keyboard as well. Add `..` where you match on it. `RawInput` has `Moved` and `Held`, and
+  `Request` has `HoldPointer` and `Frames`, for those who match on all of them.
+- **`frame.picture(id, width, height)`** is a texture for a `Viewport` to draw into that `image(id)` shows in the interface.
 - What a `Stage` draws over a see-through background is see-through there. It was black.
 
 ## 0.6.0

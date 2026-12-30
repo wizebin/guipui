@@ -13,6 +13,8 @@ use crate::serve::serve;
 
 const INDEX: &str = include_str!("../templates/index.html");
 const TOOL: &str = "wasm-bindgen";
+/// Files that go along with an application, which `guipui_window::shipped` finds.
+const SHIPPED: &str = "shipped";
 
 fn cargo() -> Command {
     Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
@@ -58,7 +60,8 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let place = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        // Follows links, as those of a `shipped` that's kept elsewhere are.
+        if entry.path().is_dir() {
             copy(&entry.path(), &place)?;
         } else {
             fs::copy(entry.path(), place)?;
@@ -101,6 +104,10 @@ fn page(here: &Path, package: &str, asked: &Asked) -> Result<PathBuf, String> {
     let own = here.join("web");
     if own.is_dir() {
         copy(&own, &page).map_err(problem)?;
+    }
+    let shipped = here.join(SHIPPED);
+    if shipped.is_dir() {
+        copy(&shipped, &page.join(SHIPPED)).map_err(problem)?;
     }
     let mut making = Command::new(tool);
     making.args(["--target", "web", "--no-typescript", "--out-name", "app", "--out-dir"]).arg(&page);

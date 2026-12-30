@@ -126,7 +126,7 @@ impl Session {
                 self.on_message(ui, Msg::Pan(*position - from));
                 true
             }
-            RawInput::Key { key, down, repeat, text } => {
+            RawInput::Key { key, down, repeat, text, .. } => {
                 self.space(ui, *key, *down, text.as_deref()) || self.key(ui, *key, *down, *repeat)
             }
             _ => false,

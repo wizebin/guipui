@@ -29,9 +29,10 @@ use guipui_window::web::INTER;
 use guipui_window::{Request, RunError, Showing, Viewport, Window};
 
 use crate::app::{App, Msg, SEARCH, Tube};
-use crate::kit::creature::PICTURE;
+use crate::kit::creature;
 use crate::kit::notes::plucked;
 use crate::kit::shaders::tube;
+use crate::kit::world;
 use crate::view::{show_in_sidebar, view};
 
 fn hints(theme: &Theme) -> Hints {
@@ -162,7 +163,7 @@ impl guipui_window::app::App for Kitchen {
     }
 
     fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
-        vec![(PICTURE, self.app.creature.viewport())]
+        vec![(creature::PICTURE, self.app.creature.viewport()), (world::PICTURE, self.app.world.viewport())]
     }
 }
 

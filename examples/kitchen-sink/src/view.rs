@@ -293,6 +293,7 @@ fn window(cx: &mut Cx, app: &App) -> Element<Msg> {
         .provide(app.tube)
         .provide(app.behind)
         .provide(app.creature.clone())
+        .provide(app.world.clone())
         .provide(app.keymap.clone())
         .background(theme.background)
         .shortcut(command('k'), Msg::FocusSearch)

@@ -1,6 +1,7 @@
 //! Playing a model's animations, each easing into the next.
 
-use crate::model::{Joint, Model};
+use crate::model::Model;
+use crate::pose::Pose;
 
 const CHANGE_SECONDS: f32 = 0.2;
 
@@ -12,7 +13,7 @@ struct Playing {
 }
 
 impl Playing {
-    fn pose(&self, model: &Model) -> Vec<Joint> {
+    fn pose(&self, model: &Model) -> Pose {
         model.pose(self.clip, self.time)
     }
 
@@ -72,10 +73,10 @@ impl Player {
         }
     }
 
-    pub fn pose(&self, model: &Model) -> Vec<Joint> {
-        let now = self.now.map_or_else(|| model.rest().to_vec(), |now| now.pose(model));
+    pub fn pose(&self, model: &Model) -> Pose {
+        let now = self.now.map_or_else(|| model.rest().clone(), |now| now.pose(model));
         let Some((before, eased)) = self.before else { return now };
         let part = eased * eased * (3.0 - 2.0 * eased);
-        before.pose(model).iter().zip(&now).map(|(one, two)| one.toward(two, part)).collect()
+        before.pose(model).toward(&now, part)
     }
 }

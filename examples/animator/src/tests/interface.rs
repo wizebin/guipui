@@ -179,6 +179,7 @@ fn holding_space_or_the_middle_button_moves_the_view_and_draws_nothing() {
         down,
         repeat: false,
         text: down.then(|| " ".to_owned()),
+        place: "Space".to_owned(),
     };
     let before = driver.on_screen(0.0, 0.0);
     driver.session.raw(&mut driver.ui, &space(true));

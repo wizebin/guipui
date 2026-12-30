@@ -1,5 +1,7 @@
+use glam::Vec3;
 use guipui::element::{Element, viewport};
 use guipui::geometry::Size;
+use guipui::paint::Color;
 use guipui::paint::image::{ImageId, Pixmap};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
@@ -77,7 +79,7 @@ fn drawn(model: &Model, player: &Player, view: &View) -> Option<Pixmap> {
         view_formats: &[],
     });
     let target = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let mut stage = Stage::new(&device, FORMAT);
+    let mut stage = Stage::new(&device, &queue, FORMAT);
     stage.draw(&device, &queue, &target, (SIDE, SIDE), model, &player.pose(model), view);
     let mut renderer = Renderer::new(device, queue, FORMAT);
     renderer.set_texture(ImageId(1), target);
@@ -124,7 +126,7 @@ fn a_clip_played_once_goes_back_to_the_one_before() {
     let mut player = Player::default();
     player.play(0);
     player.advance(0.5, &model);
-    let turned = |player: &Player| player.pose(&model)[2].turn.to_axis_angle().1;
+    let turned = |player: &Player| player.pose(&model).joints[2].turn.to_axis_angle().1;
     assert!((turned(&player) - std::f32::consts::FRAC_PI_4).abs() < 0.01);
     player.play_once(0);
     player.advance(0.1, &model);
@@ -135,7 +137,7 @@ fn a_clip_played_once_goes_back_to_the_one_before() {
     let first = player.pose(&model);
     player.advance(1.0, &model);
     let again = player.pose(&model);
-    let apart = first[2].turn.angle_between(again[2].turn);
+    let apart = first.joints[2].turn.angle_between(again.joints[2].turn);
     assert!(apart < 0.6, "it loops again: {apart}");
 }
 
@@ -212,4 +214,69 @@ fn many_nodes_are_put_in_order_quickly() {
     let started = std::time::Instant::now();
     assert_eq!(Model::read(&glb(&json, &[0.0], &[])).unwrap_err(), Problem::Empty);
     assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+/// A square whose material and node are named, that morphs into one two to its right.
+fn sliding() -> Vec<u8> {
+    let mut floats = vec![-0.5, -0.5, 0.0, 0.5, -0.5, 0.0, 0.5, 0.5, 0.0, -0.5, 0.5, 0.0];
+    floats.extend([2.0, 0.0, 0.0].repeat(4));
+    floats.extend([0.0, 1.0, 0.0, 1.0]);
+    let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"children":[1],"name":"body"},{"mesh":0,"name":"hat"}],
+        "materials":[{"name":"felt","doubleSided":true,"pbrMetallicRoughness":{"baseColorFactor":[1,0.1,0.1,1]}}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":3,"material":0,"targets":[{"POSITION":1}]}]}],
+        "animations":[{"name":"slide","channels":[{"sampler":0,"target":{"node":1,"path":"weights"}}],
+            "samplers":[{"input":2,"output":4}]}],
+        "accessors":[
+            {"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]},
+            {"bufferView":1,"componentType":5126,"count":4,"type":"VEC3"},
+            {"bufferView":2,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+            {"bufferView":4,"componentType":5123,"count":6,"type":"SCALAR"},
+            {"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR"}],
+        "bufferViews":[
+            {"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":48},
+            {"buffer":0,"byteOffset":96,"byteLength":8},{"buffer":0,"byteOffset":104,"byteLength":8},
+            {"buffer":0,"byteOffset":112,"byteLength":12}],
+        "buffers":[{"byteLength":LENGTH}]}"#;
+    glb(json, &floats, &[0, 1, 2, 0, 2, 3])
+}
+
+#[test]
+fn a_part_morphs_as_its_clip_says() {
+    let model = Model::read(&sliding()).unwrap();
+    assert_eq!(model.pose(0, 0.25).shapes, [0.25]);
+    let view = View { turn: 0.0, tilt: 0.0, zoom: 0.25, ..View::default() };
+    let mut player = Player::default();
+    let Some(before) = drawn(&model, &player, &view) else { return };
+    player.play_once(0);
+    player.advance(5.0, &model);
+    let after = drawn(&model, &player, &view).unwrap();
+    let right = SIDE / 2 + 20..SIDE;
+    assert_eq!(reds(&before, right.clone()), 0);
+    assert!(reds(&after, right) > 200);
+    assert_eq!(reds(&after, 0..SIDE / 2), 0, "none of it is left behind");
+}
+
+#[test]
+fn a_part_is_found_by_name_to_be_hidden_and_a_material_to_be_painted() {
+    let mut model = Model::read(&sliding()).unwrap();
+    let hat = model.joint("hat").unwrap();
+    assert_eq!((model.joint("shoe"), model.parent(hat)), (None, model.joint("body")));
+    assert_eq!(model.bounds_of(hat).unwrap().1.x, 0.5);
+    let view = View { turn: 0.0, tilt: 0.0, ..View::default() };
+    let blue = model.painted(&[("felt", Color::srgb(0.05, 0.05, 1.0)), ("silk", Color::WHITE)]);
+    let Some(picture) = drawn(&blue, &Player::default(), &view) else { return };
+    let [red, _, blue, _] = picture.pixel(SIDE / 2, SIDE / 2);
+    assert!(blue > red + 60, "{red} {blue}");
+    assert!(reds(&drawn(&model, &Player::default(), &view).unwrap(), 0..SIDE) > 200, "the first is as it was");
+    let bare = model.only(|part| part != "hat");
+    assert_eq!(reds(&drawn(&bare, &Player::default(), &view).unwrap(), 0..SIDE), 0, "it's without its hat");
+    model.rest_mut().joints[hat].size = Vec3::ZERO;
+    let mut player = Player::default();
+    player.play(0);
+    assert_eq!(
+        reds(&drawn(&model, &player, &view).unwrap(), 0..SIDE),
+        0,
+        "a clip that leaves it alone keeps it hidden"
+    );
 }

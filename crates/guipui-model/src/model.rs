@@ -1,20 +1,25 @@
 //! A model read from a `.glb` file.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gltf::animation::Interpolation;
 use gltf::animation::util::ReadOutputs;
 use gltf::material::AlphaMode;
+use guipui::paint::{Color, srgb_to_linear};
 
 use crate::mesh::Mesh;
+use crate::picture::Picture;
+use crate::pose::{Joint, Pose};
 use crate::sound::{check_clips, check_nodes, check_places};
+use crate::thin::thinned;
+use crate::vertex::{Finish, Vertex};
 
-/// As many as fit in the smallest uniform buffer a browser may give. `model.wgsl` has room for the same.
+/// A corner names those that hold it with a byte each.
 pub const MOST_BONES: usize = 240;
 
 static MADE: AtomicU64 = AtomicU64::new(0);
@@ -38,38 +43,14 @@ impl fmt::Display for Problem {
 
 impl std::error::Error for Problem {}
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct Vertex {
-    pub position: [f32; 3],
-    pub normal: [f32; 3],
-    pub color: [f32; 4],
-    pub bones: [u16; 4],
-    pub weights: [f32; 4],
-    pub glow: [f32; 3],
-    pub finish: [f32; 2],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Joint {
-    pub place: Vec3,
-    pub turn: Quat,
-    pub size: Vec3,
-}
-
-impl Joint {
-    fn matrix(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(self.size, self.turn, self.place)
-    }
-
-    pub fn toward(&self, other: &Joint, part: f32) -> Joint {
-        Joint {
-            place: self.place.lerp(other.place, part),
-            turn: self.turn.slerp(other.turn, part),
-            size: self.size.lerp(other.size, part),
-        }
-    }
-}
+/// Shapes are kept in a picture this wide, so there's an end to them.
+pub(crate) const SHAPES_WIDE: u32 = 1024;
+const MOST_SHAPES: usize = SHAPES_WIDE as usize * 2048;
+/// Below this many triangles, a model is as simple as it needs to be.
+const PLAIN: usize = 400;
+/// How many cells there are across a model that's far away, and one that's only a shadow.
+const FAR_CELLS: f32 = 22.0;
+const SHADOW_CELLS: f32 = 36.0;
 
 #[derive(Clone, Copy, Debug)]
 struct Bone {
@@ -82,11 +63,13 @@ enum Part {
     Place,
     Turn,
     Size,
+    /// The place is among the pose's shapes, and not its joints.
+    Shape,
 }
 
 #[derive(Clone, Debug)]
 struct Track {
-    node: usize,
+    place: usize,
     part: Part,
     times: Vec<f32>,
     values: Vec<Vec4>,
@@ -131,18 +114,55 @@ pub struct Clip {
 #[derive(Clone, Debug)]
 pub(crate) struct Piece {
     pub indices: Range<u32>,
-    pub blended: bool,
+    pub look: Look,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Blend {
+    #[default]
+    Solid,
+    Through,
+    Adds,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Look {
+    pub blend: Blend,
     pub both_sides: bool,
 }
 
-/// A model with the colours of its materials. Pictures on its surfaces and shapes it morphs between aren't read.
+/// The corners a node has of one material, by its name.
+#[derive(Clone, Debug)]
+struct Paint {
+    name: String,
+    node: usize,
+    corners: Range<usize>,
+    base: Vec4,
+}
+
+/// Which triangles to draw for a model that isn't seen well.
+#[derive(Debug)]
+pub(crate) struct Thin {
+    pub indices: Vec<u32>,
+    pub far: Vec<Piece>,
+    pub shadow: Range<u32>,
+}
+
+/// A model with the colours of its materials. Pictures on its surfaces aren't read from a file.
 #[derive(Clone, Debug)]
 pub struct Model {
     pub(crate) id: u64,
     pub(crate) vertices: Vec<Vertex>,
     pub(crate) indices: Vec<u32>,
     pub(crate) pieces: Vec<Piece>,
-    rest: Vec<Joint>,
+    pub(crate) picture: Option<Arc<Picture>>,
+    /// For each corner that morphs, what it is among them and then how far its place and normal go for each.
+    pub(crate) shapes: Vec<[f32; 4]>,
+    /// None for one that's as simple as it needs to be, or was put together by hand.
+    pub(crate) thin: Option<Arc<Thin>>,
+    paints: Vec<Paint>,
+    names: Vec<String>,
+    rest: Pose,
     parents: Vec<Option<usize>>,
     order: Vec<usize>,
     bones: Vec<Bone>,
@@ -186,8 +206,10 @@ impl Model {
         check_nodes(drawn(), blob.len())?;
         check_clips(file.animations(), blob.len())?;
         let globals = globals(&rest, &parents, &order);
-        let (mut vertices, mut indices, mut bones) = (Vec::new(), Vec::new(), Vec::new());
-        let mut kinds: [Vec<u32>; 4] = Default::default();
+        let (mut vertices, mut bones, mut paints) = (Vec::new(), Vec::new(), Vec::new());
+        let mut looks: BTreeMap<Look, Vec<u32>> = BTreeMap::new();
+        let (mut shapes, mut at_rest) = (vec![[0.0; 4]], Vec::new());
+        let mut shapes_of = vec![0..0; count];
         for node in drawn() {
             let Some(mesh) = node.mesh() else { continue };
             let first_bone = bones.len();
@@ -205,6 +227,11 @@ impl Model {
                 None => bones.push(Bone { node: node.index(), inverse: Mat4::IDENTITY }),
             }
             let skinned = node.skin().is_some();
+            let morphs = mesh.primitives().map(|primitive| primitive.morph_targets().count()).max().unwrap_or(0);
+            let first_shape = at_rest.len();
+            let given = node.weights().or(mesh.weights()).unwrap_or_default();
+            at_rest.extend((0..morphs).map(|shape| given.get(shape).copied().unwrap_or(0.0)));
+            shapes_of[node.index()] = first_shape..at_rest.len();
             let mirrored = !skinned && globals[node.index()].determinant() < 0.0;
             for primitive in mesh.primitives().filter(|primitive| primitive.mode() == gltf::mesh::Mode::Triangles) {
                 let reader = primitive.reader(data);
@@ -231,53 +258,87 @@ impl Model {
                 let surface = material.pbr_metallic_roughness();
                 let base = Vec4::from(surface.base_color_factor());
                 let glow = Vec3::from(material.emissive_factor()) * material.emissive_strength().unwrap_or(1.0);
-                let first = vertices.len() as u32;
+                let first = vertices.len();
+                let rough = under_its_coat(&material, surface.roughness_factor());
+                let finish = Finish { metal: surface.metallic_factor(), rough, ..Finish::default() };
+                let moves: Vec<(Vec<Vec3>, Vec<Vec3>)> = reader
+                    .read_morph_targets()
+                    .map(|(places, normals, _)| {
+                        let places = places.map(|places| places.map(Vec3::from).collect());
+                        let normals = normals.map(|normals| normals.map(Vec3::from).collect());
+                        (places.unwrap_or_default(), normals.unwrap_or_default())
+                    })
+                    .collect();
                 for (place, position) in positions.iter().enumerate() {
                     let held = joints.get(place).zip(weights.get(place)).filter(|_| skinned);
                     let (joints, weights) = held.map_or(([0; 4], [1.0, 0.0, 0.0, 0.0]), |(one, two)| (*one, *two));
-                    let sum = weights.iter().sum::<f32>().max(f32::EPSILON);
                     let color = base * colors.get(place).map_or(Vec4::ONE, |color| Vec4::from(*color));
-                    vertices.push(Vertex {
-                        position: position.to_array(),
-                        normal: normals.get(place).copied().unwrap_or(Vec3::Y).to_array(),
-                        color: color.to_array(),
-                        bones: joints.map(|joint| (first_bone + joint as usize).min(u16::MAX as usize) as u16),
-                        weights: weights.map(|weight| weight / sum),
-                        glow: glow.to_array(),
-                        finish: [surface.metallic_factor(), surface.roughness_factor()],
-                    });
+                    let normal = normals.get(place).copied().unwrap_or(Vec3::Y);
+                    let mut vertex = Vertex::new(*position, normal, color, glow, finish);
+                    vertex.bones = joints.map(|joint| (first_bone + usize::from(joint)).min(MOST_BONES) as u8);
+                    vertex.set_weights(weights);
+                    if !moves.is_empty() && shapes.len() + moves.len() * 2 < MOST_SHAPES {
+                        vertex.shapes = shapes.len() as u32;
+                        shapes.push([moves.len() as f32, first_shape as f32, 0.0, 0.0]);
+                        for (places, normals) in &moves {
+                            let go = |moves: &[Vec3]| moves.get(place).copied().unwrap_or(Vec3::ZERO).extend(0.0);
+                            shapes.extend([go(places).to_array(), go(normals).to_array()]);
+                        }
+                    }
+                    vertices.push(vertex);
                 }
-                let blended = material.alpha_mode() == AlphaMode::Blend;
-                let kind = &mut kinds[usize::from(blended) * 2 + usize::from(material.double_sided())];
+                let name = material.name().unwrap_or_default().to_owned();
+                paints.push(Paint { name, node: node.index(), corners: first..vertices.len(), base });
+                let blend = if material.alpha_mode() == AlphaMode::Blend { Blend::Through } else { Blend::Solid };
+                let kind = looks.entry(Look { blend, both_sides: material.double_sided() }).or_default();
                 for corners in of_shape.as_chunks::<3>().0 {
-                    let [one, two, three] = corners.map(|corner| corner + first);
+                    let [one, two, three] = corners.map(|corner| corner + first as u32);
                     kind.extend(if mirrored { [one, three, two] } else { [one, two, three] });
                 }
             }
         }
-        let mut pieces = Vec::new();
-        for (kind, corners) in kinds.into_iter().enumerate().filter(|(_, corners)| !corners.is_empty()) {
-            let start = indices.len() as u32;
-            indices.extend(corners);
-            let indices = start..indices.len() as u32;
-            pieces.push(Piece { indices, blended: kind >= 2, both_sides: kind % 2 == 1 });
-        }
+        let (indices, pieces) = joined(looks);
         if indices.iter().any(|index| *index as usize >= vertices.len()) {
             return Err(Problem::Unreadable("a triangle has a corner that isn't there".to_owned()));
         }
         let clips = file.animations().enumerate().map(|(place, clip)| {
-            let tracks: Vec<Track> = clip.channels().filter_map(|channel| track_of(&channel, blob)).collect();
+            let tracks: Vec<Track> =
+                clip.channels().flat_map(|channel| tracks_of(&channel, blob, &shapes_of)).collect();
             let seconds = tracks.iter().filter_map(|track| track.times.last()).copied().fold(0.0, f32::max);
             Clip { name: clip.name().map_or_else(|| format!("clip {place}"), str::to_owned), seconds, tracks }
         });
         let clips = clips.collect();
         let id = MADE.fetch_add(1, Ordering::Relaxed);
         let (low, high) = (Vec3::ZERO, Vec3::ZERO);
-        let mut model = Model { id, vertices, indices, pieces, rest, parents, order, bones, clips, low, high };
+        // What each corner that morphs needs to find how far: the shapes come after the bones.
+        for vertex in vertices.iter().filter(|vertex: &&Vertex| vertex.shapes > 0) {
+            shapes[vertex.shapes as usize][2] = bones.len() as f32;
+        }
+        let names = file.nodes().map(|node| node.name().unwrap_or_default().to_owned()).collect();
+        let rest = Pose { joints: rest, shapes: at_rest };
+        let mut model = Model {
+            id,
+            vertices,
+            indices,
+            pieces,
+            picture: None,
+            shapes,
+            thin: None,
+            paints,
+            names,
+            rest,
+            parents,
+            order,
+            bones,
+            clips,
+            low,
+            high,
+        };
         if model.pieces.is_empty() {
             return Err(Problem::Empty);
         }
-        (model.low, model.high) = model.reach(&model.bones(&model.rest));
+        (model.low, model.high) = model.bounds_in(&model.rest);
+        model.thin = (model.triangles() >= PLAIN).then(|| Arc::new(model.thinned()));
         Ok(model)
     }
 
@@ -303,72 +364,180 @@ impl Model {
     }
 
     /// As `bounds`, in a pose. Every corner is looked at, so not for each frame.
-    pub fn bounds_in(&self, pose: &[Joint]) -> (Vec3, Vec3) {
-        self.reach(&self.bones(pose))
+    pub fn bounds_in(&self, pose: &Pose) -> (Vec3, Vec3) {
+        around(self.places(pose))
     }
 
-    pub fn rest(&self) -> &[Joint] {
+    fn places(&self, pose: &Pose) -> impl Iterator<Item = Vec3> {
+        let bones = self.bones(pose);
+        self.vertices.iter().map(move |vertex| {
+            let position = Vec3::from(vertex.position);
+            let held = vertex.bones.iter().zip(vertex.weights()).filter(|(_, weight)| *weight > 0.0);
+            held.filter_map(|(bone, weight)| Some(bones.get(usize::from(*bone))?.transform_point3(position) * weight))
+                .sum()
+        })
+    }
+
+    /// Where a part is in a `Pose`, by the name it was given where the model was made.
+    pub fn joint(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|known| known == name)
+    }
+
+    pub fn name_of(&self, joint: usize) -> Option<&str> {
+        self.names.get(joint).map(String::as_str)
+    }
+
+    /// What a joint is inside of.
+    pub fn parent(&self, joint: usize) -> Option<usize> {
+        self.parents.get(joint).copied().flatten()
+    }
+
+    /// Where a joint is in the model as it stands in a pose, as for something held in a hand.
+    pub fn place_of(&self, joint: usize, pose: &Pose) -> Option<Mat4> {
+        globals(&pose.joints, &self.parents, &self.order).get(joint).copied()
+    }
+
+    /// The corners of the box round what moves with one joint and no other, as that joint sees it.
+    pub fn bounds_of(&self, joint: usize) -> Option<(Vec3, Vec3)> {
+        let own =
+            |vertex: &&Vertex| self.bones.get(usize::from(vertex.bones[0])).is_some_and(|bone| bone.node == joint);
+        let mut places = self.vertices.iter().filter(own).map(|vertex| Vec3::from(vertex.position)).peekable();
+        places.peek()?;
+        Some(around(places))
+    }
+
+    /// How it stands when no clip says otherwise.
+    pub fn rest(&self) -> &Pose {
         &self.rest
     }
 
-    pub fn pose(&self, clip: usize, time: f32) -> Vec<Joint> {
+    /// As it stands, to be changed for good: a joint's `size` of 0 hides it, for one hat out of several. Clips keep it
+    /// wherever they leave that joint alone.
+    pub fn rest_mut(&mut self) -> &mut Pose {
+        &mut self.rest
+    }
+
+    /// Another like it with some of its materials in other colours, by their names.
+    pub fn painted(&self, colors: &[(&str, Color)]) -> Model {
+        let mut model = Model { id: MADE.fetch_add(1, Ordering::Relaxed), ..self.clone() };
+        for paint in &mut model.paints {
+            let Some((_, color)) = colors.iter().find(|(name, _)| *name == paint.name) else { continue };
+            let Color { red, green, blue, alpha } = *color;
+            let next = Vec4::new(srgb_to_linear(red), srgb_to_linear(green), srgb_to_linear(blue), alpha);
+            for vertex in &mut model.vertices[paint.corners.clone()] {
+                // A corner's own colour is lost in a material that's black.
+                let own = |place: usize| {
+                    if paint.base[place] > 0.0 { vertex.color()[place] / paint.base[place] } else { 1.0 }
+                };
+                let color = Vec4::from([0, 1, 2, 3].map(own)) * next;
+                vertex.set_color(color);
+            }
+            paint.base = next;
+        }
+        model
+    }
+
+    /// Another like it with only what `keep` says to, by the names of its parts, as for the hat someone wears out of
+    /// all there are. What's inside of a part left out stays, unless that's left out as well.
+    pub fn only(&self, keep: impl Fn(&str) -> bool) -> Model {
+        let mut left_out = vec![false; self.vertices.len()];
+        for paint in self.paints.iter().filter(|paint| !keep(&self.names[paint.node])) {
+            left_out[paint.corners.clone()].fill(true);
+        }
+        let mut looks: BTreeMap<Look, Vec<u32>> = BTreeMap::new();
+        for piece in &self.pieces {
+            let corners = self.indices[piece.indices.start as usize..piece.indices.end as usize].as_chunks::<3>().0;
+            let kept = corners.iter().filter(|corners| !left_out[corners[0] as usize]);
+            looks.entry(piece.look).or_default().extend(kept.flatten());
+        }
+        let (indices, pieces) = joined(looks);
+        let mut model = Model { id: MADE.fetch_add(1, Ordering::Relaxed), indices, pieces, thin: None, ..self.clone() };
+        model.thin = (model.triangles() >= PLAIN).then(|| Arc::new(model.thinned()));
+        model
+    }
+
+    pub fn pose(&self, clip: usize, time: f32) -> Pose {
         let mut pose = self.rest.clone();
         for track in self.clips.get(clip).iter().flat_map(|clip| &clip.tracks) {
-            let (Some(value), Some(joint)) = (track.at(time), pose.get_mut(track.node)) else { continue };
+            let Some(value) = track.at(time) else { continue };
+            if track.part == Part::Shape {
+                if let Some(shape) = pose.shapes.get_mut(track.place) {
+                    *shape = value.x;
+                }
+                continue;
+            }
+            let Some(joint) = pose.joints.get_mut(track.place) else { continue };
             match track.part {
                 Part::Place => joint.place = value.truncate(),
                 Part::Turn => joint.turn = Quat::from_vec4(value).normalize(),
                 Part::Size => joint.size = value.truncate(),
+                Part::Shape => {}
             }
         }
         pose
     }
 
-    pub(crate) fn bones(&self, pose: &[Joint]) -> Vec<Mat4> {
-        let globals = globals(pose, &self.parents, &self.order);
-        self.bones.iter().map(|bone| globals[bone.node] * bone.inverse).collect()
+    pub(crate) fn bones(&self, pose: &Pose) -> Vec<Mat4> {
+        let globals = globals(&pose.joints, &self.parents, &self.order);
+        self.bones.iter().map(|bone| globals.get(bone.node).copied().unwrap_or(Mat4::IDENTITY) * bone.inverse).collect()
     }
 
-    pub(crate) fn reach(&self, bones: &[Mat4]) -> (Vec3, Vec3) {
-        let mut corners = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        for vertex in &self.vertices {
-            let position = Vec3::from(vertex.position);
-            let held = vertex.bones.iter().zip(vertex.weights).filter(|(_, weight)| *weight > 0.0);
-            let at: Vec3 = held
-                .filter_map(|(bone, weight)| Some(bones.get(*bone as usize)?.transform_point3(position) * weight))
-                .sum();
-            corners = (corners.0.min(at), corners.1.max(at));
+    fn thinned(&self) -> Thin {
+        let places: Vec<Vec3> = self.places(&self.rest).collect();
+        let (mut indices, mut far) = (Vec::new(), Vec::new());
+        for piece in &self.pieces {
+            let corners = &self.indices[piece.indices.start as usize..piece.indices.end as usize];
+            let start = indices.len() as u32;
+            indices.extend(thinned(&self.vertices, &places, corners, FAR_CELLS, false));
+            far.push(Piece { indices: start..indices.len() as u32, look: piece.look });
         }
-        corners
+        let start = indices.len() as u32;
+        indices.extend(thinned(&self.vertices, &places, &self.indices, SHADOW_CELLS, true));
+        let shadow = start..indices.len() as u32;
+        Thin { indices, far, shadow }
     }
+}
+
+fn around(places: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
+    places.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), place| (low.min(place), high.max(place)))
+}
+
+fn joined(looks: BTreeMap<Look, Vec<u32>>) -> (Vec<u32>, Vec<Piece>) {
+    let (mut indices, mut pieces) = (Vec::new(), Vec::new());
+    for (look, corners) in looks.into_iter().filter(|(_, corners)| !corners.is_empty()) {
+        let start = indices.len() as u32;
+        indices.extend(corners);
+        pieces.push(Piece { indices: start..indices.len() as u32, look });
+    }
+    (indices, pieces)
 }
 
 impl From<Mesh> for Model {
     fn from(mesh: Mesh) -> Model {
-        let Mesh { vertices, mut indices, see_through } = mesh;
-        let solid = 0..indices.len() as u32;
-        indices.extend(see_through);
-        let clear = solid.end..indices.len() as u32;
-        let pieces = [(solid, false), (clear, true)].into_iter().filter(|(indices, _)| !indices.is_empty());
-        let pieces = pieces.map(|(indices, blended)| Piece { indices, blended, both_sides: false }).collect();
-        let still = Joint { place: Vec3::ZERO, turn: Quat::IDENTITY, size: Vec3::ONE };
-        let mut model = Model {
+        let Mesh { mut vertices, looks, picture } = mesh;
+        let bumpy = picture.as_ref().is_some_and(|picture| picture.bumps.is_some());
+        vertices.iter_mut().for_each(|vertex| vertex.set_bumpy(bumpy));
+        let (indices, pieces) = joined(looks);
+        let (low, high) = around(vertices.iter().map(|vertex| Vec3::from(vertex.position)));
+        let (low, high) = if vertices.is_empty() { (Vec3::ZERO, Vec3::ZERO) } else { (low, high) };
+        Model {
             id: MADE.fetch_add(1, Ordering::Relaxed),
             vertices,
             indices,
             pieces,
-            rest: vec![still],
+            picture,
+            shapes: Vec::new(),
+            thin: None,
+            paints: Vec::new(),
+            names: vec![String::new()],
+            rest: Pose { joints: vec![Joint::STILL], shapes: Vec::new() },
             parents: vec![None],
             order: vec![0],
             bones: vec![Bone { node: 0, inverse: Mat4::IDENTITY }],
             clips: Vec::new(),
-            low: Vec3::ZERO,
-            high: Vec3::ZERO,
-        };
-        if !model.vertices.is_empty() {
-            (model.low, model.high) = model.reach(&[Mat4::IDENTITY]);
+            low,
+            high,
         }
-        model
     }
 }
 
@@ -378,12 +547,20 @@ fn joint_of(node: &gltf::Node) -> Joint {
 }
 
 fn globals(pose: &[Joint], parents: &[Option<usize>], order: &[usize]) -> Vec<Mat4> {
-    let mut globals = vec![Mat4::IDENTITY; pose.len()];
+    let mut globals = vec![Mat4::IDENTITY; parents.len()];
     for index in order {
         let outer = parents[*index].map_or(Mat4::IDENTITY, |parent| globals[parent]);
-        globals[*index] = outer * pose[*index].matrix();
+        globals[*index] = outer * pose.get(*index).unwrap_or(&Joint::STILL).matrix();
     }
     globals
+}
+
+/// A clear coat, as of varnish, is a second shine over the first. There's one shine here, which the coat sharpens.
+fn under_its_coat(material: &gltf::Material, rough: f32) -> f32 {
+    let Some(coat) = material.extension_value("KHR_materials_clearcoat") else { return rough };
+    let part = |name| coat.get(name).and_then(|part| part.as_f64()).unwrap_or_default() as f32;
+    let (strength, smooth) = (part("clearcoatFactor").clamp(0.0, 1.0), part("clearcoatRoughnessFactor"));
+    rough + (smooth - rough).min(0.0) * strength
 }
 
 fn normals_of(positions: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
@@ -400,15 +577,27 @@ fn normals_of(positions: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
     normals.into_iter().map(|normal| normal.normalize_or(Vec3::Y)).collect()
 }
 
-fn track_of(channel: &gltf::animation::Channel, blob: &[u8]) -> Option<Track> {
+/// One for a joint, or one for each shape a part morphs towards.
+fn tracks_of(channel: &gltf::animation::Channel, blob: &[u8], shapes_of: &[Range<usize>]) -> Vec<Track> {
     let reader = channel.reader(|_| Some(blob));
-    let times: Vec<f32> = reader.read_inputs()?.collect();
-    let (part, values) = match reader.read_outputs()? {
+    let (Some(times), Some(values)) = (reader.read_inputs(), reader.read_outputs()) else { return Vec::new() };
+    let times: Vec<f32> = times.collect();
+    let node = channel.target().node().index();
+    let curve = channel.sampler().interpolation();
+    let (part, values) = match values {
         ReadOutputs::Translations(places) => (Part::Place, places.map(|place| Vec3::from(place).extend(0.0)).collect()),
         ReadOutputs::Rotations(turns) => (Part::Turn, turns.into_f32().map(Vec4::from).collect()),
         ReadOutputs::Scales(sizes) => (Part::Size, sizes.map(|size| Vec3::from(size).extend(0.0)).collect()),
-        ReadOutputs::MorphTargetWeights(_) => return None,
+        ReadOutputs::MorphTargetWeights(shares) => {
+            let shares: Vec<f32> = shares.into_f32().collect();
+            let shapes = shapes_of[node].clone();
+            let each = |shape: usize| {
+                let own = shares.iter().skip(shape - shapes.start).step_by(shapes.len());
+                let values = own.map(|share| Vec4::splat(*share)).collect();
+                Track { place: shape, part: Part::Shape, times: times.clone(), values, curve }
+            };
+            return shapes.clone().map(each).collect();
+        }
     };
-    let curve = channel.sampler().interpolation();
-    Some(Track { node: channel.target().node().index(), part, times, values, curve })
+    vec![Track { place: node, part, times, values, curve }]
 }

@@ -42,7 +42,7 @@ use crate::phone::ios::{self, covered, keyboard, safe_area, show_clock_on};
 use crate::phone::reader;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use crate::phone::views::Views;
-use crate::screen::{Frame, Graphics, Screen, Shared, draw_next, pixels_of, present, view_format};
+use crate::screen::{Frame, Graphics, Screen, Shared, draw_next, pixels_of, present, present_mode, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
 use crate::steps::Steps;
@@ -56,7 +56,7 @@ use crate::web::reader::Adapter;
 use crate::web::typing;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
-use crate::{Clock, Request, Wake, Window};
+use crate::{Clock, Frames, Request, Wake, Window};
 
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
@@ -119,6 +119,8 @@ pub struct Pane<M: Clone> {
     pub covered: bool,
     pub modifiers: Modifiers,
     pub last_frame: Instant,
+    /// When the last frame was due, which the next is counted from.
+    beat: Instant,
     steps: Steps,
     /// When a frame was asked for that hasn't come.
     pub asked_at: Option<Instant>,
@@ -174,6 +176,16 @@ impl Window {
     }
 }
 
+fn apart(most: u32) -> Duration {
+    Duration::from_secs_f64(1.0 / f64::from(most.max(1)))
+}
+
+/// When the frame drawn `now` was due. Counting from when each is drawn would have every one a little later.
+fn beat(last: Instant, now: Instant, apart: Duration) -> Instant {
+    let due = last + apart;
+    if due <= now && now.duration_since(due) < apart { due } else { now }
+}
+
 impl<M: Clone> Pane<M> {
     pub fn new(name: &str, settings: Window, root: Element<M>, fonts: &Fonts) -> Pane<M> {
         let mut ui = settings.shows(Ui::new(size_of(&settings), root)).with_measure(fonts.clone());
@@ -206,6 +218,7 @@ impl<M: Clone> Pane<M> {
             covered: false,
             modifiers: Modifiers::NONE,
             last_frame: Instant::now(),
+            beat: Instant::now(),
             steps: Steps::default(),
             asked_at: None,
             again: false,
@@ -435,7 +448,12 @@ impl<M: Clone> Pane<M> {
             return None;
         }
         let paced = self.open.as_ref().is_some_and(|open| matches!(open.screen, Screen::Cpu { .. }));
-        Some(if paced { self.pace.saturating_sub(now.duration_since(self.last_frame)) } else { Duration::ZERO })
+        let least = match self.settings.frames {
+            Frames::AtMost(most) => apart(most),
+            _ if paced => self.pace,
+            _ => return Some(Duration::ZERO),
+        };
+        Some(least.saturating_sub(now.duration_since(self.beat)))
     }
 
     pub fn due_in(&mut self, now: Instant) -> Option<Duration> {
@@ -451,6 +469,10 @@ impl<M: Clone> Pane<M> {
         let elapsed = now.duration_since(self.last_frame).as_secs_f32();
         let seconds = elapsed.min(0.1);
         self.last_frame = now;
+        self.beat = match self.settings.frames {
+            Frames::AtMost(most) => beat(self.beat, now, apart(most)),
+            _ => now,
+        };
         self.ui.idle(elapsed - seconds);
         self.steps.even(seconds)
     }
@@ -554,6 +576,11 @@ impl<M: Clone> Pane<M> {
                     surface.configure(renderer.device(), config);
                 }
                 let waiting = profile::time(Phase::Wait, "screen");
+                let wanted = present_mode(self.settings.frames);
+                if config.present_mode != wanted {
+                    config.present_mode = wanted;
+                    surface.configure(renderer.device(), config);
+                }
                 let frame = match Frame::next(surface, (&open.window, config, renderer.device())) {
                     Ok(frame) => {
                         self.misses = 0;
@@ -636,5 +663,29 @@ impl<M: Clone> Pane<M> {
             self.redraw();
         }
         self.announce();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::pane::{apart, beat};
+
+    #[test]
+    fn frames_that_come_late_are_no_fewer() {
+        let started = Instant::now();
+        let (mut last, mut drawn) = (started, 0);
+        let screen = Duration::from_micros(6_944);
+        for refresh in 1..=1_440 {
+            let now = started + screen * refresh;
+            if now.duration_since(last) >= apart(60) {
+                last = beat(last, now, apart(60));
+                drawn += 1;
+            }
+        }
+        assert!((598..=601).contains(&drawn), "{drawn} in ten seconds");
+        let later = last + Duration::from_secs(5);
+        assert_eq!(beat(last, later, apart(60)), later, "nothing is made up for after a rest");
     }
 }

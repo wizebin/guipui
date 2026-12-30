@@ -109,7 +109,7 @@ pub trait App: 'static {
     }
 
     /// Every key and button before the interface has it. Returns true to keep it from the interface. This alone isn't
-    /// followed by `show`, as the pointer moves often.
+    /// followed by `show`, as the pointer moves often, except when that's `RawInput::Held`.
     fn raw(&mut self, _input: &RawInput, _ui: &mut Ui<Self::Message>) -> bool {
         false
     }
@@ -321,7 +321,14 @@ fn parts_from<Own: App>(
             app.tray(event, ui);
             app.show(ui);
         })),
-        raw: Some(Box::new(move |ui, input| raw.borrow_mut().raw(input, ui))),
+        raw: Some(Box::new(move |ui, input| {
+            let mut app = raw.borrow_mut();
+            let kept = app.raw(input, ui);
+            if matches!(input, RawInput::Held(_)) {
+                app.show(ui);
+            }
+            kept
+        })),
         pads: Some(Box::new(move |ui, pads| {
             let mut app = padded.borrow_mut();
             let kept = app.pads(pads, ui);

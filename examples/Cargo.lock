@@ -2125,6 +2125,7 @@ dependencies = [
  "glam",
  "gltf",
  "guipui",
+ "half",
  "wgpu",
 ]
 
@@ -2210,6 +2211,7 @@ version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
 dependencies = [
+ "bytemuck",
  "cfg-if",
  "crunchy",
  "num-traits",
@@ -2634,6 +2636,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kitchen-sink"
 version = "0.6.0"
 dependencies = [
+ "glam",
  "guipui",
  "guipui-macros",
  "guipui-model",

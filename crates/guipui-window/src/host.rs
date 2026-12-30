@@ -29,14 +29,16 @@ use objc2::rc::Retained;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key as WindowKey, NamedKey};
 #[cfg(target_os = "linux")]
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 #[cfg(target_os = "linux")]
 use winit::window::UserAttentionType;
-use winit::window::{Fullscreen, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, WindowId};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::OnStarted;
@@ -140,6 +142,9 @@ pub struct Host<M: Clone> {
     #[cfg(any(target_os = "macos", windows, feature = "tray"))]
     listening: bool,
     raw: Option<Raw<M>>,
+    /// The pointer should be held whenever this is the window in front.
+    holding: bool,
+    grabbed: Option<CursorGrabMode>,
     on_pads: Option<OnPads<M>>,
     told_pads: Vec<Pad>,
     on_preferences: Option<OnPreferences<M>>,
@@ -222,6 +227,8 @@ impl<M: Clone> Host<M> {
             #[cfg(any(target_os = "macos", windows, feature = "tray"))]
             listening: false,
             raw: hooks.raw,
+            holding: false,
+            grabbed: None,
             on_pads: hooks.pads,
             told_pads: Vec::new(),
             on_preferences: hooks.preferences,
@@ -969,6 +976,12 @@ impl<M: Clone> Host<M> {
             }
             Request::Background(background) => self.pane(at).set_background(background),
             Request::Clock(clock) => self.pane(at).set_clock(clock),
+            Request::Frames(frames) => self.pane(at).settings.frames = frames,
+            Request::HoldPointer(hold) => {
+                self.holding = hold;
+                self.hold_pointer();
+                return;
+            }
             Request::Buzz(buzz) => {
                 buzz_it(buzz);
                 // There's nothing new to see.
@@ -984,6 +997,37 @@ impl<M: Clone> Host<M> {
             Request::Tray(_) | Request::PressTray => {}
         }
         draw_next(window);
+    }
+}
+
+impl<M: Clone> Host<M> {
+    fn hold_pointer(&mut self) {
+        let Some(open) = &self.main.open else { return };
+        let in_page = cfg!(target_arch = "wasm32");
+        let wanted = self.holding && (self.main.focused || in_page);
+        if wanted == self.grabbed.is_some() {
+            return;
+        }
+        let grab = |mode| open.window.set_cursor_grab(mode).is_ok();
+        let ways = [CursorGrabMode::Locked, CursorGrabMode::Confined];
+        let held = ways.into_iter().find(|mode| wanted && grab(*mode));
+        if held.is_none() {
+            grab(CursorGrabMode::None);
+        }
+        // A page is told once the browser has agreed to it, and is shown no pointer then.
+        if !in_page {
+            open.window.set_cursor_visible(held.is_none());
+            self.tell_held(held);
+        }
+    }
+
+    fn tell_held(&mut self, held: Option<CursorGrabMode>) {
+        let was = std::mem::replace(&mut self.grabbed, held);
+        if was.is_some() != held.is_some()
+            && let Some(raw) = &mut self.raw
+        {
+            raw(&mut self.main.ui, &RawInput::Held(held.is_some()));
+        }
     }
 }
 
@@ -1035,6 +1079,23 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
         }
     }
 
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _device: DeviceId, event: DeviceEvent) {
+        let (DeviceEvent::MouseMotion { delta: (across, down) }, Some(held)) = (event, self.grabbed) else { return };
+        // A browser's are made to be like the screen's, and a mouse's own are taken for logical ones.
+        let scale = if cfg!(target_arch = "wasm32") { self.main.scale() } else { 1.0 };
+        let by = Point::new(across as f32 / scale, down as f32 / scale);
+        if let Some(raw) = &mut self.raw {
+            raw(&mut self.main.ui, &RawInput::Moved { by });
+        }
+        // X11 can't keep it still, only inside.
+        if held == CursorGrabMode::Confined
+            && let Some(open) = &self.main.open
+        {
+            let place = LogicalPosition::new(self.main.pointer.x, self.main.pointer.y);
+            open.window.set_cursor_position(place).ok();
+        }
+    }
+
     /// The surface is taken away as the application is left, which nothing else tells of on Android.
     #[cfg(target_os = "android")]
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
@@ -1066,6 +1127,11 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             #[cfg(target_arch = "wasm32")]
             Wake::LetGo => {
                 self.handle(MAIN, Event::LetGo);
+            }
+            #[cfg(target_arch = "wasm32")]
+            Wake::PointerHeld(held) => {
+                self.holding &= held;
+                self.tell_held(held.then_some(CursorGrabMode::Locked));
             }
             #[cfg(target_arch = "wasm32")]
             Wake::Announce => {
@@ -1145,6 +1211,7 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             }
             return;
         }
+        let held_still = at == MAIN && self.grabbed.is_some();
         let pane = self.pane(at);
         let pointer = pane.pointer;
         let pen = pen_pressure();
@@ -1171,6 +1238,9 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
                 if !focused && cfg!(not(target_arch = "wasm32")) {
                     self.handle(at, Event::LetGo);
                 }
+                if at == MAIN {
+                    self.hold_pointer();
+                }
             }
             // Changing a canvas's size clears it, so it's drawn again before the page next shows it.
             #[cfg(target_arch = "wasm32")]
@@ -1194,6 +1264,8 @@ impl<M: Clone> ApplicationHandler<Wake> for Host<M> {
             }
             WindowEvent::ScaleFactorChanged { .. } => pane.redraw(),
             WindowEvent::RedrawRequested => self.frame(event_loop, at),
+            // It's brought back to where it was held, and only what the mouse itself says counts.
+            WindowEvent::CursorMoved { .. } if held_still => {}
             WindowEvent::CursorMoved { position, .. } => {
                 let position = Point::new(position.x as f32 / scale, position.y as f32 / scale);
                 (pane.pointer, pane.cursorless) = (position, false);

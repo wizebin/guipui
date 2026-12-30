@@ -78,6 +78,21 @@ abstract class BuildRust : DefaultTask() {
     }
 }
 
+// Files that go along with it, which `guipui_window::shipped` finds.
+abstract class Ship : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val from: ConfigurableFileCollection
+    @get:OutputDirectory abstract val made: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun ship() {
+        files.sync {
+            from(this@Ship.from)
+            into(made.get().dir("shipped"))
+        }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
         val task = tasks.register<BuildRust>("buildRust${variant.name.replaceFirstChar(Char::uppercase)}") {
@@ -89,5 +104,9 @@ androidComponents {
             outputs.upToDateWhen { false }
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, BuildRust::made)
+        val ship = tasks.register<Ship>("ship${variant.name.replaceFirstChar(Char::uppercase)}") {
+            from.from(fileTree(rootProject.layout.projectDirectory.dir("../shipped")))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(ship, Ship::made)
     }
 }

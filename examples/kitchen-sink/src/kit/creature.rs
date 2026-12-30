@@ -21,7 +21,7 @@ pub struct Kind {
     pub loops: [Move; 2],
     /// Played once, when pressed.
     pub trick: Move,
-    file: &'static [u8],
+    pub file: &'static [u8],
 }
 
 pub const KINDS: [Kind; 3] = [
@@ -219,7 +219,7 @@ impl Viewport for Pen {
         }
         let Some(model) = keeping.model() else { return false };
         let view = View { turn: keeping.turn, tilt: keeping.tilt, zoom: 1.2, background: keeping.background };
-        let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, VIEWPORT_FORMAT));
+        let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, frame.queue, VIEWPORT_FORMAT));
         let size = (frame.width, frame.height);
         stage.draw(frame.device, frame.queue, frame.target, size, &model, &keeping.player.pose(&model), &view);
         moving
@@ -247,7 +247,7 @@ mod tests {
         }
         let model = keeping.model().unwrap();
         let (now, wanted) = (keeping.player.pose(&model), model.pose(model.find("idle").unwrap(), 0.5));
-        assert!(now.iter().zip(&wanted).all(|(one, two)| one.place.distance(two.place) < 1e-3));
+        assert!(now.joints.iter().zip(&wanted.joints).all(|(one, two)| one.place.distance(two.place) < 1e-3));
     }
 
     #[test]

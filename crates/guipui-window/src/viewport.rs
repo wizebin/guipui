@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use guipui::geometry::Rect;
 use guipui::paint::image::{ImageId, snap};
 use guipui_wgpu::Renderer;
@@ -48,6 +50,22 @@ impl Shown {
         let Some((target, ..)) = &self.target else { return false };
         let (device, queue) = (renderer.device(), renderer.queue());
         let new_device = std::mem::take(&mut self.new_device);
-        self.viewport.draw(&ViewportFrame { device, queue, target, width, height, scale, seconds, fresh, new_device })
+        let pictures = RefCell::default();
+        let again = self.viewport.draw(&ViewportFrame {
+            device,
+            queue,
+            target,
+            width,
+            height,
+            scale,
+            seconds,
+            fresh,
+            new_device,
+            pictures: &pictures,
+        });
+        for (id, view) in pictures.into_inner() {
+            renderer.set_texture(id, view);
+        }
+        again
     }
 }

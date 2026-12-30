@@ -3,24 +3,28 @@
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
-#[cfg(not(target_arch = "wasm32"))]
-use std::{panic::resume_unwind, thread};
 
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
 use glam::{Mat4, Vec3, Vec4};
 use guipui::paint::{Color, srgb_to_linear};
-use wgpu::util::DeviceExt;
 
-use crate::model::{Joint, Model, Piece, Vertex};
+use crate::instance::{Instance, MOST_LAMPS, as_light, chosen, lamps_on};
+use crate::light::{Lamp, Shadows, Sun};
+use crate::model::{Blend, Look, Model};
+use crate::pipeline::{Kind, Maker, SUN_DEPTH, stencil_of};
+use crate::pose::Pose;
 use crate::scene::{Camera, Lens, Placed, Scene};
+use crate::sent::{Kept, Sent};
+use crate::sunlight::beams;
 
 pub const SAMPLES: u32 = 4;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 /// Texels across the picture of bones, and what one takes of them. A row holds whole ones.
 const BONES_WIDE: u32 = 768;
 const TEXELS: u32 = 3;
-/// How many scenes a model can be missing from before it has to be sent again.
-const KEPT: u64 = 600;
+/// How many pixels across something is when a simpler model does as well, and when its shadow does.
+const FAR_PIXELS: f32 = 60.0;
+const SHADOW_PIXELS: f32 = 300.0;
 const FIELD: f32 = 0.5;
 const ROOM: f32 = 1.12;
 const LIGHT: Vec3 = Vec3::new(-0.45, 1.0, 0.55);
@@ -55,42 +59,34 @@ impl Default for View {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Seen {
     project: Mat4,
-    eye: [f32; 4],
-    light: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct Instance {
-    tint: [f32; 4],
-    wash: [f32; 4],
-    first_bone: u32,
-    glow: f32,
-}
-
-struct Sent {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    pieces: Vec<Piece>,
-    corners: u32,
-    /// The last scene it was in.
-    seen: u64,
+    from_sun: [Mat4; 2],
+    eye: Vec4,
+    away: Vec4,
+    sun: Vec4,
+    sunlight: Vec4,
+    above: Vec4,
+    below: Vec4,
+    fog: Vec4,
+    depths: Vec4,
+    lamps: [[Vec4; 2]; MOST_LAMPS],
 }
 
 struct Layers {
     size: (u32, u32),
-    color: wgpu::TextureView,
+    /// None when there's a sample to a pixel, which can go straight to the target.
+    color: Option<wgpu::TextureView>,
     depth: wgpu::TextureView,
 }
 
 /// Everyone's bones, in a picture: a browser's graphics have nothing else that's big enough.
 struct Bones {
     texture: wgpu::Texture,
-    bound: wgpu::BindGroup,
+    /// With what's seen by the camera, and by the sun in each of its two pictures.
+    bound: [wgpu::BindGroup; 3],
 }
 
 impl Bones {
-    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, seen: &wgpu::Buffer, tall: u32) -> Bones {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, seen: &[wgpu::Buffer; 3], tall: u32) -> Bones {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("guipui model bones"),
             size: wgpu::Extent3d { width: BONES_WIDE, height: tall, depth_or_array_layers: 1 },
@@ -102,115 +98,230 @@ impl Bones {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("guipui model"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: seen.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
-            ],
+        let bound = seen.each_ref().map(|seen| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("guipui model"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: seen.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                ],
+            })
         });
         Bones { texture, bound }
     }
 }
 
-/// Instances next to each other of the same model.
-struct Run {
+/// What the sun sees: its two pictures, side by side in one.
+struct SunMap {
+    pixels: u32,
+    view: wgpu::TextureView,
+    bound: wgpu::BindGroup,
+}
+
+impl SunMap {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, pixels: u32) -> SunMap {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("guipui model shadows"),
+            size: wgpu::Extent3d { width: pixels * 2, height: pixels, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SUN_DEPTH,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("guipui model shadows"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        });
+        SunMap { pixels, view, bound }
+    }
+}
+
+/// Which corners of a model are drawn, and how.
+type Drawn = Vec<(Kind, Range<u32>)>;
+
+/// Triangles of one model, for instances next to each other.
+struct Draw {
+    kind: Kind,
     model: u64,
     instances: Range<u32>,
-    faded: bool,
+    indices: Range<u32>,
 }
 
 #[derive(Default)]
 struct Ready {
-    solid: Vec<Run>,
-    shadows: Vec<Run>,
-    clear: Vec<Run>,
+    casts: [Vec<Draw>; 2],
+    solid: Vec<Draw>,
+    /// Those with outlines, which don't hide each other.
+    hidden: Vec<Draw>,
+    outlined: Vec<Draw>,
+    ground: Vec<Draw>,
+    clear: Vec<Draw>,
+    nearest: Vec<Draw>,
+    outlines: Vec<Draw>,
+}
+
+impl Ready {
+    fn all(&self) -> impl Iterator<Item = &Draw> {
+        let casts = self.casts.iter().flatten();
+        let rest =
+            [&self.solid, &self.hidden, &self.outlined, &self.ground, &self.clear, &self.nearest, &self.outlines];
+        casts.chain(rest.into_iter().flatten())
+    }
+}
+
+/// A model that's somewhere in what's being drawn.
+struct Item<'scene> {
+    placed: &'scene Placed<'scene>,
+    first_bone: u32,
+    here: bool,
+    falls: [bool; 2],
+    far: bool,
+    plain_shadow: bool,
+    lamps: [u8; 16],
+    away: f32,
+    /// How far away the first of those alike is.
+    nearest: f32,
+}
+
+impl Item<'_> {
+    /// Those that can be drawn at once have the same.
+    fn alike(&self) -> (u64, bool, bool, bool, bool) {
+        let placed = self.placed;
+        (placed.model.id, placed.tint.alpha < 1.0, placed.cut.is_some(), self.far, self.plain_shadow)
+    }
+}
+
+fn kind_of(look: Look, faded: bool, cut: bool, sent: &Sent) -> Kind {
+    let both_sides = look.both_sides || cut;
+    match look.blend {
+        Blend::Adds => Kind::Adds { both_sides },
+        Blend::Through => Kind::Through { both_sides },
+        Blend::Solid if faded => Kind::Through { both_sides },
+        Blend::Solid => Kind::Solid { both_sides, rich: sent.pictured || cut, holed: sent.holed || cut },
+    }
 }
 
 /// Draws models with wgpu. What's sent of each is kept while it's in use, so keep the models and not copies read again.
 pub struct Stage {
-    format: wgpu::TextureFormat,
-    solid: [wgpu::RenderPipeline; 2],
-    clear: [wgpu::RenderPipeline; 2],
-    shadow: wgpu::RenderPipeline,
+    maker: Maker,
+    pipelines: HashMap<Kind, wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
-    seen: wgpu::Buffer,
+    map_layout: wgpu::BindGroupLayout,
+    map_sampler: wgpu::Sampler,
+    seen: [wgpu::Buffer; 3],
     bones: Bones,
+    sun_map: SunMap,
     instances: wgpu::Buffer,
-    sent: HashMap<u64, Sent>,
+    kept: Kept,
     layers: Option<Layers>,
     ready: Ready,
-    scenes: u64,
 }
 
 impl Stage {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Stage {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("guipui model"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("model.wgsl").into()),
-        });
-        let seen = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("guipui model scene"),
-            size: size_of::<Seen>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Stage {
+        Stage::with_samples(device, queue, format, SAMPLES)
+    }
+
+    /// With 1 sample to a pixel its edges are jagged, and it's less work for the GPU. 4 is the only other there always is.
+    pub fn with_samples(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> Stage {
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+        let picture = |sample_type| wgpu::BindingType::Texture {
+            sample_type,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let uniform = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("guipui model"),
+            label: Some("guipui model scene"),
             entries: &[
-                entry(
-                    0,
-                    wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
+                entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, uniform),
+                entry(1, wgpu::ShaderStages::VERTEX, picture(wgpu::TextureSampleType::Float { filterable: false })),
+            ],
+        });
+        let map_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("guipui model shadows"),
+            entries: &[
+                entry(0, wgpu::ShaderStages::FRAGMENT, picture(wgpu::TextureSampleType::Depth)),
                 entry(
                     1,
-                    wgpu::ShaderStages::VERTEX,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 ),
             ],
         });
-        let bones = Bones::new(device, &layout, &seen, 1);
-        let shape = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("guipui model"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+        let map_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("guipui model shadows"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
         });
-        let made = |kind: Kind| pipeline(device, &shape, &shader, format, kind);
-        let [solid, solid_both, clear, clear_both, shadow] = side_by_side(
-            [
-                Kind::Solid { both_sides: false },
-                Kind::Solid { both_sides: true },
-                Kind::Clear { both_sides: false },
-                Kind::Clear { both_sides: true },
-                Kind::Shadow,
-            ],
-            made,
-        );
-        Stage {
-            format,
-            solid: [solid, solid_both],
-            clear: [clear, clear_both],
-            shadow,
+        let seen = [(); 3].map(|()| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("guipui model scene"),
+                size: size_of::<Seen>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let kept = Kept::new(device, queue);
+        let mut stage = Stage {
+            maker: Maker::new(device, format, samples.max(1), [&layout, &kept.layout, &map_layout]),
+            pipelines: HashMap::new(),
+            bones: Bones::new(device, &layout, &seen, 1),
+            sun_map: SunMap::new(device, &map_layout, &map_sampler, 1),
             layout,
+            map_layout,
+            map_sampler,
             seen,
-            bones,
             instances: instance_buffer(device, 64),
-            sent: HashMap::new(),
+            kept,
             layers: None,
             ready: Ready::default(),
-            scenes: 0,
+        };
+        let solid = |both_sides| Kind::Solid { both_sides, rich: false, holed: false };
+        stage.make(device, &[solid(false), solid(true)]);
+        stage
+    }
+
+    /// Makes everything any scene could need. The rest is otherwise made as it's first drawn, which takes a phone a few
+    /// frames, so this is for while something is loading.
+    pub fn make_ready(&mut self, device: &wgpu::Device) {
+        self.make(device, &Kind::all().collect::<Vec<_>>());
+    }
+
+    fn make(&mut self, device: &wgpu::Device, kinds: &[Kind]) {
+        let mut missing: Vec<Kind> = Vec::new();
+        for kind in kinds {
+            if !self.pipelines.contains_key(kind) && !missing.contains(kind) {
+                missing.push(*kind);
+            }
         }
+        if !missing.is_empty() {
+            let made = self.maker.make(device, &missing);
+            self.pipelines.extend(missing.into_iter().zip(made));
+        }
+    }
+
+    pub fn samples(&self) -> u32 {
+        self.maker.samples
     }
 
     /// One model by itself, as large as fits.
@@ -222,7 +333,7 @@ impl Stage {
         target: &wgpu::TextureView,
         size: (u32, u32),
         model: &Model,
-        pose: &[Joint],
+        pose: &Pose,
         view: &View,
     ) {
         let models = [Placed::new(model, pose)];
@@ -259,11 +370,12 @@ impl Stage {
         mut own: impl FnMut(&mut wgpu::RenderPass, Among),
     ) {
         self.prepare(device, queue, (width, height), scene);
+        let format = self.maker.format;
         if self.layers.as_ref().is_none_or(|layers| layers.size != (width, height)) {
             self.layers = Some(Layers {
                 size: (width, height),
-                color: layer(device, self.format, width, height),
-                depth: layer(device, DEPTH, width, height),
+                color: (self.samples() > 1).then(|| layer(device, format, self.samples(), width, height)),
+                depth: layer(device, DEPTH, self.samples(), width, height),
             });
         }
         let Some(layers) = &self.layers else { return };
@@ -273,12 +385,12 @@ impl Stage {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("guipui model"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &layers.color,
+                view: layers.color.as_ref().unwrap_or(target),
                 depth_slice: None,
-                resolve_target: Some(target),
+                resolve_target: layers.color.is_some().then_some(target),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color { r: red, g: green, b: blue, a: f64::from(alpha) }),
-                    store: wgpu::StoreOp::Discard,
+                    store: if layers.color.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -297,146 +409,298 @@ impl Stage {
 
     /// Sends what a scene needs, for `paint` to draw among things of your own.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, (width, height): (u32, u32), scene: &Scene) {
-        self.scenes += 1;
+        self.kept.next_scene();
         let camera = &scene.camera;
-        let project = camera.matrix(width as f32 / height.max(1) as f32);
-        let eye = match camera.lens {
-            Lens::Deep(_) => camera.eye.extend(1.0),
-            Lens::Flat(_) | Lens::Board(_) => (camera.eye - camera.toward).normalize_or(Vec3::Y).extend(0.0),
+        let aspect = width as f32 / height.max(1) as f32;
+        let project = camera.matrix(aspect);
+        let sun = scene.sun.toward.normalize_or(Vec3::Y);
+        let ground = match scene.shadows {
+            Shadows::Ground(height) if sun.y > 0.0 => Some(height),
+            _ => None,
         };
-        let light = scene.light.normalize_or(Vec3::Y);
-        let ground = scene.ground.filter(|_| light.y > 0.0);
-        let seen = Seen { project, eye: eye.to_array(), light: light.extend(ground.unwrap_or_default()).to_array() };
-        queue.write_buffer(&self.seen, 0, bytes_of(&seen));
+        let pixels = match scene.shadows {
+            Shadows::Everywhere(reach) => reach.pixels.clamp(64, device.limits().max_texture_dimension_2d / 2),
+            _ => 1,
+        };
+        let mut beams = match scene.shadows {
+            Shadows::Everywhere(reach) if scene.sun.strength > 0.0 && reach.far > 0.0 => {
+                Some(beams(camera, aspect, &reach, sun, pixels))
+            }
+            _ => None,
+        };
+        let lamps = chosen(scene.lamps, camera.toward);
 
         let sides = sides(&project);
         let shown = |(middle, reach): (Vec3, f32)| sides.iter().all(|side| side.dot(middle.extend(1.0)) >= -reach);
-        let falls = |(middle, reach): (Vec3, f32)| {
-            let Some(ground) = ground else { return false };
-            let down = ((middle.y - ground) / light.y).max(0.0);
-            shown((middle - light * down, reach / light.y))
-        };
         let most = (device.limits().max_texture_dimension_2d * BONES_WIDE / TEXELS) as usize;
         let mut rows: Vec<[Vec4; 3]> = Vec::new();
-        let mut first_bones = Vec::with_capacity(scene.models.len());
+        let mut items: Vec<Item> = Vec::with_capacity(scene.models.len());
         for placed in scene.models {
             let ball = placed.ball();
-            let (here, shadow) = (shown(ball), placed.shadow && falls(ball));
-            if !(here || shadow) || rows.len() + placed.model.parts() > most || placed.model.pieces.is_empty() {
+            let here = shown(ball);
+            let falls = match (&mut beams, ground) {
+                _ if !placed.shadow => [false; 2],
+                (Some(beams), _) => beams.each_mut().map(|beam| beam.takes(ball)),
+                (None, Some(ground)) => {
+                    let down = ((ball.0.y - ground) / sun.y).max(0.0);
+                    [shown((ball.0 - sun * down, ball.1 / sun.y)), false]
+                }
+                (None, None) => [false; 2],
+            };
+            let model = placed.model;
+            let shares = model.rest().shapes.len().div_ceil(TEXELS as usize * 4);
+            let room = rows.len() + model.parts() + shares <= most;
+            if !(here || falls[0] || falls[1]) || !room || model.pieces.is_empty() {
                 continue;
             }
-            self.send(device, placed.model);
-            first_bones.push((placed, rows.len() as u32, here, shadow));
+            self.kept.send(device, queue, model);
+            let across = camera.pixels(ball.1, ball.0, height as f32);
+            items.push(Item {
+                placed,
+                first_bone: rows.len() as u32,
+                here,
+                falls,
+                far: across < FAR_PIXELS,
+                plain_shadow: across < SHADOW_PIXELS,
+                lamps: if here { lamps_on(&lamps, ball) } else { [u8::MAX; 16] },
+                away: (project * ball.0.extend(1.0)).w,
+                nearest: f32::INFINITY,
+            });
             let whole = placed.matrix();
-            rows.extend(placed.model.bones(placed.pose).into_iter().map(|bone| {
+            rows.extend(model.bones(placed.pose).into_iter().map(|bone| {
                 let across = (whole * bone).transpose();
                 [across.x_axis, across.y_axis, across.z_axis]
             }));
+            rows.extend((0..shares).map(|row| {
+                let share = |place: usize| placed.pose.shapes.get(row * 12 + place).copied().unwrap_or(0.0);
+                [0, 4, 8].map(|four| Vec4::new(share(four), share(four + 1), share(four + 2), share(four + 3)))
+            }));
         }
         self.send_bones(device, queue, rows);
+        self.send_seen(
+            queue,
+            scene,
+            project,
+            sun,
+            ground,
+            beams.as_ref().map(|beams| beams.map(|beam| (beam.matrix(), beam.texel))),
+            &lamps,
+        );
 
-        let mut instances: Vec<Instance> = Vec::new();
-        let mut ready = Ready::default();
-        let mut add = |runs: &mut Vec<Run>, placed: &Placed, first_bone: u32| {
-            let [tint, wash] = [placed.tint, placed.wash].map(|Color { red, green, blue, alpha }| {
-                [srgb_to_linear(red), srgb_to_linear(green), srgb_to_linear(blue), alpha]
-            });
-            let place = instances.len() as u32;
-            instances.push(Instance { tint, wash, first_bone, glow: placed.glow });
-            let (model, faded) = (placed.model.id, placed.tint.alpha < 1.0);
-            match runs.last_mut() {
-                Some(run) if run.model == model && run.faded == faded => run.instances.end = place + 1,
-                _ => runs.push(Run { model, instances: place..place + 1, faded }),
-            }
-        };
-        first_bones.sort_by_key(|(placed, ..)| (placed.model.id, placed.tint.alpha < 1.0));
-        for (placed, first_bone, here, _) in &first_bones {
-            if *here && placed.tint.alpha >= 1.0 && placed.model.pieces.iter().any(|piece| !piece.blended) {
-                add(&mut ready.solid, placed, *first_bone);
-            }
+        let (ready, instances) = self.sorted(items, &project, beams.is_some());
+        let mut kinds: Vec<Kind> = ready.all().map(|draw| draw.kind).collect();
+        if !ready.hidden.is_empty() {
+            kinds.push(Kind::Furthest);
         }
-        for (placed, first_bone, _, shadow) in &first_bones {
-            if *shadow {
-                add(&mut ready.shadows, placed, *first_bone);
-            }
-        }
-        // Each shows what's behind it, which has to be there already.
-        let clear = |placed: &Placed| placed.tint.alpha < 1.0 || placed.model.pieces.iter().any(|piece| piece.blended);
-        first_bones.retain(|(placed, _, here, _)| *here && clear(placed));
-        let near = |placed: &Placed| (project * placed.ball().0.extend(1.0)).w;
-        let flat = |placed: &Placed| (project * placed.ball().0.extend(1.0)).z;
-        first_bones.sort_by(|(one, ..), (two, ..)| {
-            near(two).total_cmp(&near(one)).then_with(|| flat(two).total_cmp(&flat(one)))
-        });
-        for (placed, first_bone, ..) in &first_bones {
-            add(&mut ready.clear, placed, *first_bone);
-        }
+        self.make(device, &kinds);
         self.ready = ready;
         if self.instances.size() < size_of_val(&instances[..]) as u64 {
             self.instances = instance_buffer(device, instances.len().next_power_of_two());
         }
         queue.write_buffer(&self.instances, 0, cast_slice(&instances));
-        let now = self.scenes;
-        self.sent.retain(|_, sent| now - sent.seen < KEPT);
-    }
-
-    /// Draws what was prepared, into a pass with a target of the format this was made for, a depth of `DEPTH`, and
-    /// `SAMPLES` samples. Shadows count how often they cover the ground in its stencil, which has to be 0.
-    pub fn paint(&self, pass: &mut wgpu::RenderPass) {
-        pass.set_bind_group(0, &self.bones.bound, &[]);
-        pass.set_vertex_buffer(1, self.instances.slice(..));
-        for run in &self.ready.solid {
-            let Some(sent) = self.held(pass, run) else { continue };
-            for piece in sent.pieces.iter().filter(|piece| !piece.blended) {
-                pass.set_pipeline(&self.solid[usize::from(piece.both_sides)]);
-                pass.draw_indexed(piece.indices.clone(), 0, 0..run.instances.len() as u32);
+        if beams.is_some() {
+            if self.sun_map.pixels != pixels {
+                self.sun_map = SunMap::new(device, &self.map_layout, &self.map_sampler, pixels);
             }
-        }
-        pass.set_pipeline(&self.shadow);
-        pass.set_stencil_reference(0);
-        for run in &self.ready.shadows {
-            let Some(sent) = self.held(pass, run) else { continue };
-            pass.draw_indexed(0..sent.corners, 0, 0..run.instances.len() as u32);
-        }
-        for run in &self.ready.clear {
-            let Some(sent) = self.held(pass, run) else { continue };
-            for piece in sent.pieces.iter().filter(|piece| piece.blended || run.faded) {
-                pass.set_pipeline(&self.clear[usize::from(piece.both_sides)]);
-                pass.draw_indexed(piece.indices.clone(), 0, 0..run.instances.len() as u32);
-            }
+            self.draw_sun_map(device, queue);
         }
     }
 
-    /// A browser can't start from an instance other than the first, so the buffer does.
-    fn held(&self, pass: &mut wgpu::RenderPass, run: &Run) -> Option<&Sent> {
-        let sent = self.sent.get(&run.model)?;
-        pass.set_vertex_buffer(0, sent.vertices.slice(..));
-        pass.set_vertex_buffer(
-            1,
-            self.instances.slice(u64::from(run.instances.start) * size_of::<Instance>() as u64..),
-        );
-        pass.set_index_buffer(sent.indices.slice(..), wgpu::IndexFormat::Uint32);
-        Some(sent)
-    }
-
-    fn send(&mut self, device: &wgpu::Device, model: &Model) {
-        let sent = self.sent.entry(model.id).or_insert_with(|| {
-            let buffer = |contents: &[u8], usage| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("guipui model"),
-                    contents,
-                    usage,
-                })
-            };
-            Sent {
-                vertices: buffer(cast_slice(&model.vertices), wgpu::BufferUsages::VERTEX),
-                indices: buffer(cast_slice(&model.indices), wgpu::BufferUsages::INDEX),
-                pieces: model.pieces.clone(),
-                corners: model.indices.len() as u32,
-                seen: 0,
-            }
+    #[allow(clippy::too_many_arguments)]
+    fn send_seen(
+        &self,
+        queue: &wgpu::Queue,
+        scene: &Scene,
+        project: Mat4,
+        sun: Vec3,
+        ground: Option<f32>,
+        beams: Option<[(Mat4, f32); 2]>,
+        lamps: &[Lamp],
+    ) {
+        let camera = &scene.camera;
+        let ahead = (camera.toward - camera.eye).normalize_or(Vec3::NEG_Y);
+        let eye = match camera.lens {
+            Lens::Deep(_) => camera.eye.extend(1.0),
+            Lens::Flat(_) | Lens::Board(_) => (-ahead).extend(0.0),
+        };
+        let light = |color: Color, strength: f32| Vec4::from(as_light(color)).truncate() * strength;
+        let fog = scene.fog.map_or([Vec4::ZERO; 2], |fog| {
+            let deep = 1.0 / (fog.end - fog.start).max(1e-3);
+            [light(fog.color, 1.0).extend(1.0), Vec4::new(fog.start, deep, 0.0, 0.0)]
         });
-        sent.seen = self.scenes;
+        let texels = beams.map_or([0.0; 2], |beams| beams.map(|(_, texel)| texel));
+        let mut seen = Seen {
+            project,
+            from_sun: beams.map_or([Mat4::IDENTITY; 2], |beams| beams.map(|(matrix, _)| matrix)),
+            eye,
+            away: ahead.extend(-ahead.dot(camera.eye)),
+            sun: sun.extend(ground.unwrap_or_default()),
+            sunlight: light(scene.sun.color, scene.sun.strength).extend(f32::from(u8::from(beams.is_some()))),
+            above: light(scene.sky.above, scene.sky.strength).extend(scene.sun.soft.clamp(0.0, 1.0)),
+            below: light(scene.sky.below, scene.sky.strength).extend(0.0),
+            fog: fog[0],
+            depths: Vec4::new(fog[1].x, fog[1].y, texels[0], texels[1]),
+            lamps: [[Vec4::ZERO; 2]; MOST_LAMPS],
+        };
+        for (slot, lamp) in seen.lamps.iter_mut().zip(lamps) {
+            *slot = [lamp.place.extend(lamp.reach), light(lamp.color, lamp.strength).extend(0.0)];
+        }
+        queue.write_buffer(&self.seen[0], 0, bytes_of(&seen));
+        for (buffer, (matrix, _)) in self.seen[1..].iter().zip(beams.into_iter().flatten()) {
+            seen.project = matrix;
+            queue.write_buffer(buffer, 0, bytes_of(&seen));
+        }
+    }
+
+    /// In the order they're to be drawn.
+    fn sorted(&self, mut items: Vec<Item>, project: &Mat4, casts: bool) -> (Ready, Vec<Instance>) {
+        // The nearest first, as they hide the rest, but with those of a model together.
+        let mut nearest: HashMap<(u64, bool, bool, bool, bool), f32> = HashMap::new();
+        for item in &items {
+            let near = nearest.entry(item.alike()).or_insert(f32::INFINITY);
+            *near = near.min(item.away);
+        }
+        for item in &mut items {
+            item.nearest = nearest[&item.alike()];
+        }
+        items.sort_by(|one, two| one.nearest.total_cmp(&two.nearest).then_with(|| one.alike().cmp(&two.alike())));
+        let mut instances: Vec<Instance> = Vec::new();
+        let mut ready = Ready::default();
+        let solid = |item: &Item| {
+            let pieces = &item.placed.model.pieces;
+            item.here && item.placed.tint.alpha >= 1.0 && pieces.iter().any(|piece| piece.look.blend == Blend::Solid)
+        };
+        let outlined = |item: &Item| item.here && item.placed.outline.is_some();
+        let pieces_of = |item: &Item, sent: &Sent, clear: bool| -> Drawn {
+            let pieces = if item.far { &sent.far } else { &sent.pieces };
+            let (faded, cut) = (item.placed.tint.alpha < 1.0, item.placed.cut.is_some());
+            let kinds = pieces.iter().map(|piece| (kind_of(piece.look, faded, cut, sent), piece.indices.clone()));
+            kinds.filter(|(kind, indices)| clear != matches!(kind, Kind::Solid { .. }) && !indices.is_empty()).collect()
+        };
+        let mut add = |draws: &mut Vec<Draw>,
+                       items: &[&Item],
+                       wash: fn(&Placed) -> Color,
+                       what: &dyn Fn(&Item, &Sent) -> Drawn| {
+            for alike in items.chunk_by(|one, two| one.alike() == two.alike()) {
+                let model = alike[0].placed.model.id;
+                let Some(sent) = self.kept.model(model) else { continue };
+                let start = instances.len() as u32;
+                instances.extend(
+                    alike.iter().map(|item| Instance::new(item.placed, item.first_bone, wash(item.placed), item.lamps)),
+                );
+                let all = start..instances.len() as u32;
+                let whats = what(alike[0], sent).into_iter();
+                draws.extend(whats.map(|(kind, indices)| Draw { kind, model, instances: all.clone(), indices }));
+            }
+        };
+        let washed: fn(&Placed) -> Color = |placed| placed.wash;
+        let lined: fn(&Placed) -> Color = |placed| placed.outline.unwrap_or(Color::TRANSPARENT);
+        let body = |item: &Item, sent: &Sent| {
+            if item.plain_shadow { sent.thin_body.clone() } else { sent.body.clone() }
+        };
+        let picked = |wanted: &dyn Fn(&Item) -> bool| items.iter().filter(|item| wanted(item)).collect::<Vec<_>>();
+
+        let plain = picked(&|item| solid(item) && !outlined(item));
+        add(&mut ready.solid, &plain, washed, &|item, sent| pieces_of(item, sent, false));
+        let marked = picked(&|item| solid(item) && outlined(item));
+        add(&mut ready.outlined, &marked, washed, &|item, sent| pieces_of(item, sent, false));
+        let marked = picked(&outlined);
+        for (draws, kind) in [
+            (&mut ready.hidden, Kind::Hidden),
+            (&mut ready.nearest, Kind::Nearest),
+            (&mut ready.outlines, Kind::Outline),
+        ] {
+            add(draws, &marked, lined, &|_, sent| vec![(kind, sent.body.clone())]);
+        }
+        if casts {
+            for (which, draws) in ready.casts.iter_mut().enumerate() {
+                let falling = picked(&|item| item.falls[which]);
+                add(draws, &falling, washed, &|item, sent| {
+                    let holed = sent.holed || item.placed.cut.is_some();
+                    vec![(Kind::Cast { holed }, body(item, sent))]
+                });
+            }
+        } else {
+            let falling = picked(&|item| item.falls[0]);
+            add(&mut ready.ground, &falling, washed, &|item, sent| vec![(Kind::Ground, body(item, sent))]);
+        }
+        // Each shows what's behind it, which has to be there already.
+        let clear = |item: &Item| {
+            let pieces = &item.placed.model.pieces;
+            item.here && (item.placed.tint.alpha < 1.0 || pieces.iter().any(|piece| piece.look.blend != Blend::Solid))
+        };
+        let mut clear = picked(&clear);
+        let flat = |item: &Item| (*project * item.placed.ball().0.extend(1.0)).z;
+        clear.sort_by(|one, two| two.away.total_cmp(&one.away).then_with(|| flat(two).total_cmp(&flat(one))));
+        add(&mut ready.clear, &clear, washed, &|item, sent| pieces_of(item, sent, true));
+        (ready, instances)
+    }
+
+    fn draw_sun_map(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("guipui model shadows"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.sun_map.view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        let side = self.sun_map.pixels as f32;
+        for (which, draws) in self.ready.casts.iter().enumerate() {
+            pass.set_viewport(which as f32 * side, 0.0, side, side, 0.0, 1.0);
+            pass.set_bind_group(0, &self.bones.bound[which + 1], &[]);
+            self.draw_each(&mut pass, draws);
+        }
+        drop(pass);
+        queue.submit([encoder.finish()]);
+    }
+
+    /// Draws what was prepared, into a pass with a target of the format this was made for, a depth of `DEPTH`, and as
+    /// many `samples`. It uses the pass's stencil, which has to be 0.
+    pub fn paint(&self, pass: &mut wgpu::RenderPass) {
+        let ready = &self.ready;
+        pass.set_bind_group(0, &self.bones.bound[0], &[]);
+        for draws in [&ready.solid, &ready.hidden, &ready.outlined, &ready.ground, &ready.clear] {
+            self.draw_each(pass, draws);
+        }
+        if let Some(furthest) = self.pipelines.get(&Kind::Furthest).filter(|_| !ready.hidden.is_empty()) {
+            pass.set_pipeline(furthest);
+            pass.set_stencil_reference(stencil_of(Kind::Furthest));
+            pass.draw(0..3, 0..1);
+            self.draw_each(pass, &ready.nearest);
+            self.draw_each(pass, &ready.outlines);
+        }
+        pass.set_stencil_reference(0);
+    }
+
+    fn draw_each(&self, pass: &mut wgpu::RenderPass, draws: &[Draw]) {
+        let (mut kind, mut model) = (None, None);
+        for draw in draws {
+            let (Some(sent), Some(pipeline)) = (self.kept.model(draw.model), self.pipelines.get(&draw.kind)) else {
+                continue;
+            };
+            if kind != Some(draw.kind) {
+                kind = Some(draw.kind);
+                pass.set_pipeline(pipeline);
+                pass.set_stencil_reference(stencil_of(draw.kind));
+                if draw.kind.is_lit() {
+                    pass.set_bind_group(2, &self.sun_map.bound, &[]);
+                }
+            }
+            if model != Some(draw.model) {
+                model = Some(draw.model);
+                pass.set_bind_group(1, &sent.bound, &[]);
+                pass.set_vertex_buffer(0, sent.vertices.slice(..));
+                pass.set_index_buffer(sent.indices.slice(..), wgpu::IndexFormat::Uint32);
+            }
+            // A browser can't start from an instance other than the first, so the buffer does.
+            let first = u64::from(draw.instances.start) * size_of::<Instance>() as u64;
+            pass.set_vertex_buffer(1, self.instances.slice(first..));
+            pass.draw_indexed(draw.indices.clone(), 0, 0..draw.instances.len() as u32);
+        }
     }
 
     fn send_bones(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mut rows: Vec<[Vec4; 3]>) {
@@ -460,32 +724,6 @@ impl Stage {
             wgpu::Extent3d { width: BONES_WIDE, height: tall, depth_or_array_layers: 1 },
         );
     }
-}
-
-/// Each takes a phone several frames.
-#[cfg(not(target_arch = "wasm32"))]
-fn side_by_side<const COUNT: usize>(
-    kinds: [Kind; COUNT],
-    make: impl Fn(Kind) -> wgpu::RenderPipeline + Sync,
-) -> [wgpu::RenderPipeline; COUNT] {
-    thread::scope(|scope| {
-        let making = kinds.map(|kind| {
-            scope.spawn({
-                let make = &make;
-                move || make(kind)
-            })
-        });
-        making.map(|made| made.join().unwrap_or_else(|panic| resume_unwind(panic)))
-    })
-}
-
-/// A page has only the one thread.
-#[cfg(target_arch = "wasm32")]
-fn side_by_side<const COUNT: usize>(
-    kinds: [Kind; COUNT],
-    make: impl Fn(Kind) -> wgpu::RenderPipeline,
-) -> [wgpu::RenderPipeline; COUNT] {
-    kinds.map(make)
 }
 
 fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
@@ -522,110 +760,29 @@ fn alone<'scene>(model: &Model, view: &View, models: &'scene [Placed<'scene>], a
     let far = away + radius * 6.0;
     let camera = Camera { near, far, ..Camera::new(middle + from * away, middle).lens(Lens::Deep(FIELD)) };
     Scene {
-        light: round.transform_vector3(LIGHT),
-        ground: (view.tilt > 0.0).then_some(low.y),
+        sun: Sun { toward: round.transform_vector3(LIGHT), ..Sun::default() },
+        shadows: if view.tilt > 0.0 { Shadows::Ground(low.y) } else { Shadows::None },
         background: view.background,
         ..Scene::new(camera, models)
     }
 }
 
-fn layer(device: &wgpu::Device, format: wgpu::TextureFormat, width: u32, height: u32) -> wgpu::TextureView {
+fn layer(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    samples: u32,
+    width: u32,
+    height: u32,
+) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("guipui model layer"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
-        sample_count: SAMPLES,
+        sample_count: samples,
         dimension: wgpu::TextureDimension::D2,
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
     texture.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Solid { both_sides: bool },
-    Clear { both_sides: bool },
-    Shadow,
-}
-
-fn pipeline(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    shader: &wgpu::ShaderModule,
-    format: wgpu::TextureFormat,
-    kind: Kind,
-) -> wgpu::RenderPipeline {
-    let (corner, color) =
-        if kind == Kind::Shadow { ("shadow_corner", "shadow_color") } else { ("model_corner", "model_color") };
-    let both_sides = !matches!(kind, Kind::Solid { both_sides: false } | Kind::Clear { both_sides: false });
-    let solid = matches!(kind, Kind::Solid { .. });
-    // The ground is covered once however many parts fall on it, so its shadow is as dark all over.
-    let covered = wgpu::StencilFaceState {
-        compare: wgpu::CompareFunction::Equal,
-        pass_op: wgpu::StencilOperation::IncrementClamp,
-        ..Default::default()
-    };
-    let stencil = match kind {
-        Kind::Shadow => wgpu::StencilState { front: covered, back: covered, read_mask: 0xff, write_mask: 0xff },
-        _ => wgpu::StencilState::default(),
-    };
-    let blend = wgpu::BlendState {
-        color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::SrcAlpha,
-            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-            operation: wgpu::BlendOperation::Add,
-        },
-        alpha: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-            operation: wgpu::BlendOperation::Add,
-        },
-    };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("guipui model"),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module: shader,
-            entry_point: Some(corner),
-            compilation_options: Default::default(),
-            buffers: &[
-                wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Uint16x4, 4 => Float32x4, 5 => Float32x3,
-                        6 => Float32x2
-                    ],
-                },
-                wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Instance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &wgpu::vertex_attr_array![8 => Float32x4, 9 => Float32x4, 7 => Uint32, 10 => Float32],
-                },
-            ],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(color),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: (!solid).then_some(blend),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState { cull_mode: (!both_sides).then_some(wgpu::Face::Back), ..Default::default() },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH,
-            depth_write_enabled: solid,
-            depth_compare: wgpu::CompareFunction::LessEqual,
-            stencil,
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
-        multiview: None,
-        cache: None,
-    })
 }

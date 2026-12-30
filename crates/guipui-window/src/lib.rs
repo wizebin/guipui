@@ -31,6 +31,7 @@ mod pane;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub mod phone;
 mod screen;
+pub mod shipped;
 pub mod started;
 mod steps;
 pub mod store;
@@ -44,6 +45,7 @@ mod visit;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(feature = "testing")]
@@ -143,6 +145,19 @@ pub enum Buzz {
     Failure,
 }
 
+/// When a window that's changing draws another frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Frames {
+    /// Each time the screen can show one.
+    #[default]
+    WithScreen,
+    /// As soon as the last is done, though part of one can be seen with part of the next. A browser goes with the screen all
+    /// the same.
+    Free,
+    /// With the screen, but no more than this many a second, to spare a battery.
+    AtMost(u32),
+}
+
 /// How a window opens. Begin with `..Window::default()`.
 pub struct Window {
     /// In the title bar, and on the tab of a browser.
@@ -197,6 +212,7 @@ pub struct Window {
     pub display: Option<u32>,
     /// Covers the whole of that screen, menu bar and all.
     pub cover: bool,
+    pub frames: Frames,
     /// Draws on the CPU, which takes less memory and more work.
     pub software: bool,
     /// For Windows and Linux. A Mac shows the bundle's.
@@ -344,6 +360,7 @@ impl Default for Window {
             position: None,
             display: None,
             cover: false,
+            frames: Frames::default(),
             software: std::env::var_os("GUIPUI_SOFTWARE").is_some(),
             icon: None,
             accessible: true,
@@ -424,6 +441,8 @@ enum Wake {
     #[cfg(target_arch = "wasm32")]
     LetGo,
     #[cfg(target_arch = "wasm32")]
+    PointerHeld(bool),
+    #[cfg(target_arch = "wasm32")]
     Composing(String),
     #[cfg(any(target_arch = "wasm32", target_os = "linux"))]
     Preferences,
@@ -474,6 +493,12 @@ pub enum Request {
     Background(Color),
     /// What `Window::clock` is from now on, as when the page under it changes.
     Clock(Clock),
+    /// What `Window::frames` is from now on.
+    Frames(Frames),
+    /// Hides the mouse's pointer and keeps it where it is, as for looking round in a game. How far the mouse moves is told by
+    /// `RawInput::Moved`. It's let go of while another window is in front. A browser only does it soon after a press, and
+    /// Escape there lets go of it for good, which `RawInput::Held` tells of.
+    HoldPointer(bool),
     /// Lets the finger feel something, on a phone and on a page in Android's browsers. Nothing happens elsewhere.
     Buzz(Buzz),
     Drag,
@@ -512,6 +537,30 @@ pub struct ViewportFrame<'a> {
     /// Whatever was made with an earlier device has to be made again. That's so in the first frame, and after the GPU
     /// has been reset.
     pub new_device: bool,
+    pub(crate) pictures: &'a RefCell<Vec<(ImageId, wgpu::TextureView)>>,
+}
+
+impl ViewportFrame<'_> {
+    /// Another picture to draw into, for a `viewport` of this id to show wherever the interface likes, as with the icons of a
+    /// hundred models. It keeps what's drawn, so draw it once and then only as it changes. Each has to be made again when
+    /// there's a `new_device`. It's of `VIEWPORT_FORMAT`, and pixels can be written to its `texture()` too.
+    pub fn picture(&self, id: ImageId, width: u32, height: u32) -> wgpu::TextureView {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("guipui picture"),
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: VIEWPORT_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.pictures.borrow_mut().push((id, view.clone()));
+        view
+    }
 }
 
 /// What `App` is made with, as closures.
@@ -638,7 +687,16 @@ pub enum RawInput {
         down: bool,
         repeat: bool,
         text: Option<String>,
+        /// Which key of the keyboard it is whatever it's marked with, by the name browsers have for it, such as `KeyW`,
+        /// `ShiftLeft` or `Numpad1`. Use it for keys that are played with by where they are.
+        place: String,
     },
+    /// How far the mouse went, in logical pixels, while the pointer is held by `Request::HoldPointer`.
+    Moved {
+        by: Point,
+    },
+    /// The pointer began or stopped being held.
+    Held(bool),
     /// Keys that were down when it's lost never come up.
     Focus(bool),
 }

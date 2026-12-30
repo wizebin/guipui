@@ -12,7 +12,8 @@ publish.workspace = true
 guipui = { path = "../guipui" }
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.30", features = ["bytemuck"] }
-gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "names", "utils"] }
+gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "extensions", "names", "utils"] }
+half = { version = "2", features = ["bytemuck"] }
 wgpu = "27"
 
 [dev-dependencies]

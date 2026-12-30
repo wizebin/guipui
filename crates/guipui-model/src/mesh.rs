@@ -1,38 +1,150 @@
 //! Models put together in code from plain shapes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use guipui::paint::{Color, srgb_to_linear};
 
-use crate::model::Vertex;
+use crate::model::{Blend, Look};
+use crate::picture::Picture;
+use crate::vertex::{Finish, Vertex};
 
-/// What something is made of.
+/// What something is made of. Begin with a colour, as in `Surface { glow: 1.0, ..Color::WHITE.into() }`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
+    /// One that isn't solid lets what's behind it through.
     pub color: Color,
     /// How much of its colour it gives off itself.
     pub glow: f32,
     pub metal: f32,
     pub rough: f32,
+    /// Shows its colour as it is, whatever the light.
+    pub unlit: bool,
+    /// Lets what's behind it through wherever its picture isn't solid, though its colour is.
+    pub see_through: bool,
+    /// Only adds its colour to what's behind it, as a beam of light does.
+    pub adds: bool,
+    /// Is there when it's seen from behind too.
+    pub both_sides: bool,
 }
 
 impl From<Color> for Surface {
     fn from(color: Color) -> Surface {
-        Surface { color, glow: 0.0, metal: 0.0, rough: 0.8 }
+        Surface {
+            color,
+            glow: 0.0,
+            metal: 0.0,
+            rough: 0.8,
+            unlit: false,
+            see_through: false,
+            adds: false,
+            both_sides: false,
+        }
     }
 }
 
-/// Shapes to make a model of, with `Model::from`.
+impl Surface {
+    fn vertex(&self, place: Vec3, normal: Vec3, shade: Vec4) -> Vertex {
+        let Color { red, green, blue, alpha } = self.color;
+        let color = Vec4::new(srgb_to_linear(red), srgb_to_linear(green), srgb_to_linear(blue), alpha) * shade;
+        let finish = Finish { metal: self.metal, rough: self.rough, unlit: self.unlit, bumpy: false };
+        Vertex::new(place, normal, color, color.truncate() * self.glow, finish)
+    }
+
+    fn look(&self) -> Look {
+        let blend = match self {
+            Surface { adds: true, .. } => Blend::Adds,
+            _ if self.see_through || self.color.alpha < 1.0 => Blend::Through,
+            _ => Blend::Solid,
+        };
+        Look { blend, both_sides: self.both_sides }
+    }
+}
+
+/// A corner of triangles you've made yourself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    pub place: Vec3,
+    /// Which way the surface faces there.
+    pub normal: Vec3,
+    /// As light (linear), and how solid. The surface's colour is multiplied by it, and it can be more than 1.
+    pub shade: Vec4,
+    /// Where on the picture it is, from its top left at 0 to its bottom right at 1.
+    pub spot: Vec2,
+}
+
+/// Shapes to make a model of, with `Model::from`. It can be made on any thread.
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub(crate) vertices: Vec<Vertex>,
-    pub(crate) indices: Vec<u32>,
-    pub(crate) see_through: Vec<u32>,
+    pub(crate) looks: BTreeMap<Look, Vec<u32>>,
+    pub(crate) picture: Option<Arc<Picture>>,
 }
 
 impl Mesh {
+    /// Triangles of your own, three corners to each, anticlockwise from where they're seen.
+    pub fn triangles(mut self, corners: &[Corner], indices: &[u32], surface: impl Into<Surface>) -> Mesh {
+        let surface = surface.into();
+        let first = self.vertices.len() as u32;
+        let whole = |three: &&[u32; 3]| three.iter().all(|corner| (*corner as usize) < corners.len());
+        let threes: Vec<[u32; 3]> = indices.as_chunks::<3>().0.iter().filter(whole).copied().collect();
+        // Which way the picture's right and down go, for its bumps to lean the right way.
+        let mut ways = vec![(Vec3::ZERO, Vec3::ZERO); corners.len()];
+        for three in &threes {
+            let [one, two, last] = three.map(|corner| corners[corner as usize]);
+            let (side, other) = (two.place - one.place, last.place - one.place);
+            let (across, along) = (two.spot - one.spot, last.spot - one.spot);
+            let turned = across.perp_dot(along);
+            if turned != 0.0 {
+                let right = (side * along.y - other * across.y) / turned;
+                let down = (other * across.x - side * along.x) / turned;
+                three.iter().for_each(|corner| {
+                    let way = &mut ways[*corner as usize];
+                    *way = (way.0 + right, way.1 + down);
+                });
+            }
+        }
+        self.vertices.extend(corners.iter().zip(&ways).map(|(corner, (right, down))| {
+            let mut vertex = surface.vertex(corner.place, corner.normal, corner.shade);
+            vertex.spot = corner.spot.to_array();
+            let flat = right.reject_from_normalized(corner.normal.normalize_or(Vec3::Y)).normalize_or(Vec3::ZERO);
+            vertex.set_across(flat.extend(if corner.normal.cross(flat).dot(*down) < 0.0 { -1.0 } else { 1.0 }));
+            vertex
+        }));
+        let indices = self.looks.entry(surface.look()).or_default();
+        indices.extend(threes.into_iter().flatten().map(|corner| corner + first));
+        self
+    }
+
+    /// Puts a picture on all of it. A `face` with four corners shows all of the picture, from its bottom left.
+    pub fn pictured(self, picture: &Arc<Picture>) -> Mesh {
+        Mesh { picture: Some(picture.clone()), ..self }
+    }
+
+    /// The edges of a box between two opposite corners, this thick.
+    pub fn frame(self, low: Vec3, high: Vec3, thick: f32, surface: impl Into<Surface>) -> Mesh {
+        let surface = surface.into();
+        let half = Vec3::splat(thick * 0.5);
+        let edge = |mesh: Mesh, from: Vec3, to: Vec3| mesh.block(from - half, to + half, surface);
+        [(false, false), (false, true), (true, false), (true, true)].into_iter().fold(self, |mesh, (one, two)| {
+            let pick = |second: bool, axis: usize| if second { high[axis] } else { low[axis] };
+            let mesh =
+                edge(mesh, Vec3::new(low.x, pick(one, 1), pick(two, 2)), Vec3::new(high.x, pick(one, 1), pick(two, 2)));
+            let mesh = edge(
+                mesh,
+                Vec3::new(pick(one, 0), low.y + thick, pick(two, 2)),
+                Vec3::new(pick(one, 0), high.y - thick, pick(two, 2)),
+            );
+            edge(
+                mesh,
+                Vec3::new(pick(one, 0), pick(two, 1), low.z + thick),
+                Vec3::new(pick(one, 0), pick(two, 1), high.z - thick),
+            )
+        })
+    }
+
     /// A flat face with its corners in order, anticlockwise from where it's seen.
     pub fn face(self, corners: &[Vec3], surface: impl Into<Surface>) -> Mesh {
         let normal = match corners {
@@ -42,22 +154,16 @@ impl Mesh {
         self.smooth_face(corners, |_| normal, surface.into())
     }
 
-    fn smooth_face(mut self, corners: &[Vec3], normal: impl Fn(Vec3) -> Vec3, surface: Surface) -> Mesh {
-        let first = self.vertices.len() as u32;
-        let Color { red, green, blue, alpha } = surface.color;
-        let [red, green, blue] = [red, green, blue].map(srgb_to_linear);
-        self.vertices.extend(corners.iter().map(|corner| Vertex {
-            position: corner.to_array(),
-            normal: normal(*corner).to_array(),
-            color: [red, green, blue, alpha],
-            bones: [0; 4],
-            weights: [1.0, 0.0, 0.0, 0.0],
-            glow: [red, green, blue].map(|channel| channel * surface.glow),
-            finish: [surface.metal, surface.rough],
-        }));
-        let indices = if alpha < 1.0 { &mut self.see_through } else { &mut self.indices };
-        indices.extend((2..corners.len() as u32).flat_map(|corner| [first, first + corner - 1, first + corner]));
-        self
+    fn smooth_face(self, corners: &[Vec3], normal: impl Fn(Vec3) -> Vec3, surface: Surface) -> Mesh {
+        const SPOTS: [Vec2; 4] = [Vec2::new(0.0, 1.0), Vec2::ONE, Vec2::new(1.0, 0.0), Vec2::ZERO];
+        let whole = corners.len() == SPOTS.len();
+        let made = |(at, place): (usize, &Vec3)| {
+            let spot = if whole { SPOTS[at] } else { Vec2::ZERO };
+            Corner { place: *place, normal: normal(*place), shade: Vec4::ONE, spot }
+        };
+        let around: Vec<Corner> = corners.iter().enumerate().map(made).collect();
+        let indices: Vec<u32> = (2..corners.len() as u32).flat_map(|corner| [0, corner - 1, corner]).collect();
+        self.triangles(&around, &indices, surface)
     }
 
     /// A box between two opposite corners.
@@ -171,16 +277,16 @@ impl Mesh {
         let mut meeting: HashMap<[i32; 3], Vec<Vec3>> = HashMap::new();
         for vertex in &self.vertices {
             let normals = meeting.entry(spot(vertex)).or_default();
-            let normal = Vec3::from(vertex.normal);
+            let normal = vertex.normal();
             // A face counts once, though it can come to a point with several of its corners.
             if normals.iter().all(|other| other.dot(normal) < 0.9999) {
                 normals.push(normal);
             }
         }
         for vertex in &mut self.vertices {
-            let own = Vec3::from(vertex.normal);
+            let own = vertex.normal();
             let alike = meeting[&spot(vertex)].iter().filter(|other| own.angle_between(**other) < angle);
-            vertex.normal = alike.sum::<Vec3>().normalize_or(own).to_array();
+            vertex.set_normal(alike.sum::<Vec3>().normalize_or(own));
         }
         self
     }
@@ -190,11 +296,13 @@ impl Mesh {
         let upright = by.inverse().transpose();
         for vertex in &mut self.vertices {
             vertex.position = by.transform_point3(Vec3::from(vertex.position)).to_array();
-            vertex.normal = upright.transform_vector3(Vec3::from(vertex.normal)).normalize_or(Vec3::Y).to_array();
+            vertex.set_normal(upright.transform_vector3(vertex.normal()).normalize_or(Vec3::Y));
+            let across = vertex.across();
+            let turned = by.transform_vector3(across.truncate()).normalize_or(Vec3::ZERO);
+            vertex.set_across(turned.extend(across.w * by.determinant().signum()));
         }
         if by.determinant() < 0.0 {
-            for corners in self.indices.as_chunks_mut::<3>().0.iter_mut().chain(self.see_through.as_chunks_mut::<3>().0)
-            {
+            for corners in self.looks.values_mut().flat_map(|indices| indices.as_chunks_mut::<3>().0) {
                 corners.swap(1, 2);
             }
         }
@@ -205,8 +313,10 @@ impl Mesh {
     pub fn with(mut self, other: Mesh) -> Mesh {
         let first = self.vertices.len() as u32;
         self.vertices.extend(other.vertices);
-        self.indices.extend(other.indices.into_iter().map(|index| index + first));
-        self.see_through.extend(other.see_through.into_iter().map(|index| index + first));
+        for (look, indices) in other.looks {
+            self.looks.entry(look).or_default().extend(indices.into_iter().map(|index| index + first));
+        }
+        self.picture = self.picture.or(other.picture);
         self
     }
 }

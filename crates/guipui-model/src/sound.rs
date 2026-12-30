@@ -52,8 +52,12 @@ fn check(accessor: &Accessor, held: usize, kinds: &[DataType], shapes: &[Dimensi
 
 /// The reader's own check looks these up before it has seen whether they're there.
 pub fn check_places(file: &gltf::json::Root) -> Result<(), Problem> {
-    let mut places = file.meshes.iter().flat_map(|mesh| &mesh.primitives).flat_map(|part| part.attributes.values());
-    match places.all(|place| place.value() < file.accessors.len()) {
+    let parts = || file.meshes.iter().flat_map(|mesh| &mesh.primitives);
+    let mut places = parts().flat_map(|part| part.attributes.values());
+    let shapes = parts().flat_map(|part| part.targets.iter().flatten());
+    let mut moves = shapes.flat_map(|shape| [&shape.positions, &shape.normals, &shape.tangents]).flatten();
+    let there = |place: usize| place < file.accessors.len();
+    match places.all(|place| there(place.value())) && moves.all(|place| there(place.value())) {
         true => Ok(()),
         false => Err(unreadable("some of its data isn't there")),
     }
@@ -83,6 +87,11 @@ pub fn check_nodes<'file>(nodes: impl Iterator<Item = gltf::Node<'file>>, held: 
                     _ => 0,
                 };
             }
+            for shape in primitive.morph_targets() {
+                for accessor in [shape.positions(), shape.normals()].into_iter().flatten() {
+                    corners += check(&accessor, held, &REAL, &[Dimensions::Vec3])?;
+                }
+            }
             if corners > MOST_ITEMS {
                 return Err(unreadable("it's too large"));
             }
@@ -97,7 +106,7 @@ pub fn check_clips<'file>(clips: impl Iterator<Item = gltf::Animation<'file>>, h
         let (kinds, shape) = match channel.target().property() {
             Property::Translation | Property::Scale => (&REAL[..], Dimensions::Vec3),
             Property::Rotation => (&TURNS[..], Dimensions::Vec4),
-            Property::MorphTargetWeights => continue,
+            Property::MorphTargetWeights => (&TURNS[..], Dimensions::Scalar),
         };
         moments += check(&channel.sampler().input(), held, &REAL, &[Dimensions::Scalar])?;
         moments += check(&channel.sampler().output(), held, kinds, &[shape])?;

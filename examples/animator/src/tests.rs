@@ -82,7 +82,7 @@ impl Driver {
     fn key(&mut self, key: RawKey, text: Option<&str>) {
         for down in [true, false] {
             let text = text.filter(|_| down).map(str::to_owned);
-            self.session.raw(&mut self.ui, &RawInput::Key { key, down, repeat: false, text });
+            self.session.raw(&mut self.ui, &RawInput::Key { key, down, repeat: false, text, place: String::new() });
         }
         self.session.settle(&mut self.ui);
     }
@@ -93,7 +93,7 @@ impl Driver {
 
     fn with_command(&mut self, letter: char) {
         let held = if cfg!(target_os = "macos") { RawKey::Meta } else { RawKey::Control };
-        let input = |down: bool| RawInput::Key { key: held, down, repeat: false, text: None };
+        let input = |down: bool| RawInput::Key { key: held, down, repeat: false, text: None, place: String::new() };
         self.session.raw(&mut self.ui, &input(true));
         self.letter(letter);
         self.session.raw(&mut self.ui, &input(false));

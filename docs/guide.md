@@ -706,6 +706,7 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 - It's called each time the window draws, and its picture is kept in between: with nothing new to show it can do nothing, unless
   `frame.fresh`. Make pipelines and textures again when `frame.new_device`: the GPU can be reset. Returning true draws again straight away, for something moving.
 - To redraw when the scene changes, set a new root, as for any other change.
+- `frame.picture(id, width, height)` is another texture to draw into, which `image(id)` shows in the interface: a portrait, or a map.
 - `on_pointer` follows drags over it, with a `phase` of `Down`, `Move` or `Up`, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
   `stack` holding the viewport, with labels as further children over it.
 - Depend on `wgpu = "27"`, the major version that `guipui-window` does.
@@ -723,7 +724,7 @@ player.play(model.find("idle").ok_or("it has no idle clip")?);
 
 // In Viewport::draw:
 player.advance(frame.seconds, &model);
-let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, VIEWPORT_FORMAT));
+let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, frame.queue, VIEWPORT_FORMAT));
 let size = (frame.width, frame.height);
 stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&model), &View::default());
 ```
@@ -731,14 +732,15 @@ stage.draw(frame.device, frame.queue, frame.target, size, &model, &player.pose(&
 - `play` loops a clip and `play_once` goes back to the last loop after it. Each eases into the next.
 - Parts moved as a whole and skins held by several bones both work, up to 240 bones, in a browser too.
 - `View` turns, tilts and zooms, and has the colour behind.
-- Materials give their colour, metal, roughness and glow. Pictures on surfaces and shapes that morph aren't read yet.
+- Materials give their colour, metal, roughness, glow and clear coat. A clip can morph a shape as well. Pictures on a file's surfaces
+  aren't read, only those given to a `Mesh`.
 
 A game has many at once. `draw_scene` draws any number, each in a place and pose of its own, seen from wherever its `Camera` is:
 
 ```rust
 let (low, high) = (Vec3::new(-20.0, -1.0, -20.0), Vec3::new(20.0, -0.01, 20.0));
 let field = Model::from(Mesh::default().block(low, high, Color::srgb(0.3, 0.5, 0.3)));
-let poses: Vec<Vec<Joint>> = goblins.iter().map(|goblin| goblin.player.pose(&model)).collect();
+let poses: Vec<Pose> = goblins.iter().map(|goblin| goblin.player.pose(&model)).collect();
 
 let mut models = vec![Placed::new(&field, field.rest()).shadowless()];
 for (goblin, pose) in goblins.iter().zip(&poses) {
@@ -756,14 +758,58 @@ stage.draw_scene(frame.device, frame.queue, frame.target, size, &Scene::new(came
   keeps the squares of a board square when it's seen from a slant.
 - `camera.on_ground(..)` is where on the ground a point of the picture is, for placing things with the pointer.
   `camera.on_screen(..)` is where in the picture a place is, for a label over someone's head.
-- Shadows fall on level ground at the scene's `ground`, and not on other models. Draw the ground itself a hair lower.
 - A tint that's see-through fades a model. `.washed(..)` turns it towards a colour, as white for a moment when it's hit, and
   `.glowing(..)` makes it give off more or less light.
 - `draw_among` is `draw_scene` with things of your own under the models and over them, as rings on the ground or sparks.
   `camera.matrix(..)` puts them in the same places. For a pass of your own, call `prepare` and then `paint` in it.
 - Over a see-through `background`, what's behind the viewport shows.
 
-The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`.
+**Light.** A `Scene` is lit by its `sun`, its `sky` and any `lamps`, and what's far fades into its `fog`:
+
+```rust
+let lamps = [Lamp { place: Vec3::new(4.0, 3.0, 0.0), color: Color::srgb(1.0, 0.8, 0.5), strength: 2.0, reach: 9.0 }];
+let scene = Scene {
+    sun: Sun { toward: Vec3::new(0.4, 0.8, 0.3), strength: 0.3, ..Sun::default() },
+    fog: Some(Fog { color: sky, start: 40.0, end: 120.0 }),
+    lamps: &lamps,
+    shadows: Shadows::Everywhere(Reach::default()),
+    ..Scene::new(camera, &models)
+};
+```
+
+- `Shadows::Ground(height)` draws them on level ground only, which costs the least. Draw the ground itself a hair lower.
+  `Shadows::Everywhere(..)` has them fall on everything, sharp near the camera and softer further off.
+- Lamps cast no shadows. The 64 nearest what's seen are used, and the 16 nearest each model, so make large ground of several.
+- `soft: 0.0` lights rounded things as real light would, for a world meant to look so.
+
+**What's drawn.** A `Placed` can be `.shadowless()`, or `.fogless()` as the sky is. `.outlined(color)` draws a line round it, seen
+through whatever hides it, and `.cut(height)` leaves out what's higher, to look into a house from above. `camera.facing()` turns
+something flat towards the camera.
+
+**Models of your own.** A `Surface` can be `unlit`, `see_through`, seen from `both_sides`, or one that `adds` its light to what's behind.
+For land and the like, give a `Mesh` its corners, and a picture for its surface:
+
+```rust
+let picture = Arc::new(Picture::new(256, 256, pixels).cells(16).sharp());
+let surface = Surface { rough: 1.0, ..Color::WHITE.into() };
+let land = Model::from(Mesh::default().triangles(&corners, &indices, surface).pictured(&picture));
+```
+
+- `cells` says how large each of many pictures in one is, so that none runs into the next far away. `sharp` keeps the pixels of small
+  pictures, and `bumps` gives a second picture of which way the surface leans, as a normal map does.
+- A model can be read or made on any thread, as with `handle.work`, and those that share an `Arc<Picture>` send it once.
+
+**Parts.** `model.joint("Hat")` says where one is among a pose's `joints`, to be moved, sized or hidden in a pose. `model.only(..)` is a copy without some, and
+`model.painted(&[("Shirt", color)])` one with a material in another colour.
+
+**Speed.**
+
+- Models of 400 triangles and more have a simpler shape made for them, which is used far away and for shadows.
+- Each way of drawing is made as it's first needed. `stage.make_ready(device)` makes them all, for a loading screen.
+- `Stage::with_samples(.., 1)` leaves out the smoothing of edges, for a slow GPU.
+
+The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`. Its 3D worlds page has
+the hours, weather, lamps and shadows, and a picture of one model used in the interface.
 
 A page of the web, a map or a camera is a view the phone already has, and `native` gives it room:
 [native.md](native.md#views-of-the-phones-own).
@@ -812,6 +858,15 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
   on a slow screen and a fast one: add up the seconds, and take a step for each sixtieth.
 - In a test nothing calls `draw`, so the game stands still. Call `bench.app().world.borrow_mut().advance(0.5)` yourself. To see the scene,
   make a wgpu device and a texture, and give `draw` a `ViewportFrame` of them.
+- To look round with the mouse, ask for `Request::HoldPointer(true)` as the user presses. The pointer is hidden and stays put, and
+  `App::raw` hears `RawInput::Moved` with how far the mouse went. It hears `Held(true)` once it's so, and `Held(false)` when it's over, as
+  after Escape in a browser. Let go of it for a menu, and as Escape is pressed elsewhere.
+- `RawInput::Key` has the `place` of a key on the keyboard, such as `"KeyW"`, which is the same whatever letters are on it.
+- Files that go along with the game, such as models, belong in a folder called `shipped` beside its `Cargo.toml`.
+  `handle.load("creatures/crab.glb", Msg::Read)` gets one, on a phone, on a desk and from a page's host alike. A desk looks for the
+  folder beside the program, or in a Mac application's `Resources`: put it there as you pack it.
+- `Window::frames` and `Request::Frames` say how many frames there are: as many as the screen shows, no more than `AtMost(60)`, or all
+  there can be with `Free`, for measuring.
 - `App::tick` and `idle` are for looking at something now and then, not for moving things.
 - [Sound](#sound), [saving](#keep-something-for-next-time), [controllers](#controllers), [keys that are held](#keys-that-are-held),
   [what a finger feels](mobile.md#letting-a-finger-feel-it) and [the edges of a phone](mobile.md#the-edges-of-the-screen) each have a part of their own.

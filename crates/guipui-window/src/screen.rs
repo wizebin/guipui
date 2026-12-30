@@ -10,6 +10,7 @@ use softbuffer::SoftBufferError;
 use wgpu::util::new_instance_with_webgpu_detection;
 use winit::dpi::PhysicalSize;
 
+use crate::Frames;
 #[cfg(target_os = "android")]
 use crate::phone::android::{has_views, is_emulator, tell};
 #[cfg(target_os = "ios")]
@@ -192,6 +193,13 @@ fn ready(graphics: &Graphics, surface: wgpu::Surface<'static>, window: &Shared, 
 /// iOS counts only what's inside the safe area as the window's inside, and draws on all of it.
 pub fn pixels_of(window: &winit::window::Window) -> PhysicalSize<u32> {
     if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
+}
+
+pub fn present_mode(frames: Frames) -> wgpu::PresentMode {
+    match frames {
+        Frames::Free => wgpu::PresentMode::AutoNoVsync,
+        Frames::WithScreen | Frames::AtMost(_) => wgpu::PresentMode::AutoVsync,
+    }
 }
 
 pub fn view_format(config: &wgpu::SurfaceConfiguration) -> wgpu::TextureFormat {

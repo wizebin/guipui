@@ -446,6 +446,12 @@ pub const GROUPS: &[Group] = &[
                 "3d three dimensions model rigged skeleton bones animation glb gltf mesh creature scene viewport wgpu"
             ),
             entry!(
+                worlds from world,
+                "3D worlds",
+                "Blocks, lamps, fog, shadows and a day going by, and pictures of models among the words.",
+                "3d three dimensions scene many models voxel terrain texture normal map lighting sun night shadow fog game camera"
+            ),
+            entry!(
                 backdrops from backdrop,
                 "Living backdrop",
                 "A gradient that flows, leans to the pointer and ripples as you press and type.",

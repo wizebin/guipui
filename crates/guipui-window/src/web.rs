@@ -18,7 +18,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     ClipboardEvent, Document, DragEvent, Element, Event, EventTarget, FileList, HtmlCanvasElement, KeyboardEvent,
-    MediaQueryList, PointerEvent,
+    MediaQueryList, PointerEvent, Response,
 };
 use winit::event_loop::EventLoopProxy;
 
@@ -65,6 +65,19 @@ pub(crate) fn go(address: &str) {
     if let Some(window) = web_sys::window() {
         window.location().assign(address).ok();
     }
+}
+
+/// A file that's served along with the page.
+pub(crate) async fn fetched(address: &str) -> Result<Vec<u8>, String> {
+    let window = web_sys::window().ok_or("there's no page")?;
+    let said = |why: JsValue| why.dyn_ref::<Error>().map_or_else(String::new, |why| why.message().into());
+    let response = JsFuture::from(window.fetch_with_str(address)).await.map_err(said)?;
+    let response: Response = response.dyn_into().map_err(said)?;
+    if !response.ok() {
+        return Err(format!("the server said {}", response.status()));
+    }
+    let held = JsFuture::from(response.array_buffer().map_err(said)?).await.map_err(said)?;
+    Ok(Uint8Array::new(&held).to_vec())
 }
 
 /// Once the page has had time to draw, and no sooner than this.
@@ -326,6 +339,9 @@ pub(crate) fn prepare(proxy: EventLoopProxy<Wake>, hash_links: bool) {
     hear(web_sys::window(), "blur", false, |_: Event| wake(Wake::LetGo));
     hear(web_sys::window(), "focus", false, |_: Event| wake(Wake::Look));
     hear(document(), "visibilitychange", false, |_: Event| wake(Wake::Look));
+    hear(document(), "pointerlockchange", false, |_: Event| {
+        wake(Wake::PointerHeld(document().is_some_and(|document| document.pointer_lock_element().is_some())));
+    });
     // On a Mac, keys let go of while Command is held are never told of.
     hear(document(), "keyup", true, |event: KeyboardEvent| {
         if event.key() == "Meta" {

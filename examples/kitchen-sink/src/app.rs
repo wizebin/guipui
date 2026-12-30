@@ -9,6 +9,7 @@ use guipui_window::pad::Pad;
 use crate::gallery;
 use crate::kit::backdrop::Flow;
 use crate::kit::creature::Creature;
+use crate::kit::world::World;
 
 pub const SEARCH: &str = "search";
 const SMALLEST_TEXT: f32 = 11.0;
@@ -213,6 +214,7 @@ pub struct App {
     pub behind: Behind,
     pub flow: Flow,
     pub creature: Creature,
+    pub world: World,
     pub keymap: Keymap,
     pub drawer: bool,
     follows: bool,
@@ -233,6 +235,7 @@ impl Default for App {
             behind: Behind::default(),
             flow: Flow::default(),
             creature: Creature::default(),
+            world: World::default(),
             keymap: Keymap::default(),
             drawer: false,
             follows: true,

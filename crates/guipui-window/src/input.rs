@@ -178,6 +178,10 @@ pub fn raw_input(event: &WindowEvent, position: Point, scale: f32) -> Option<Raw
                 down: event.state == ElementState::Pressed,
                 repeat: event.repeat,
                 text: text.map(ToString::to_string),
+                place: match event.physical_key {
+                    PhysicalKey::Code(code) => format!("{code:?}"),
+                    PhysicalKey::Unidentified(_) => String::new(),
+                },
             }
         }
         WindowEvent::Focused(focused) => RawInput::Focus(*focused),
