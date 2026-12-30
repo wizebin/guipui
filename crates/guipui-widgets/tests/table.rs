@@ -227,3 +227,11 @@ fn it_tells_which_row_the_pointer_is_on_and_leaves_the_space_under_them_alone() 
     assert_eq!(ui.hover(Point::new(20.0, 150.0)).messages, [hovered(None)]);
     assert!(ui.click(Point::new(20.0, 150.0)).messages.is_empty());
 }
+
+#[test]
+fn a_press_on_the_line_between_two_cells_is_on_one_of_them() {
+    let mut ui = made(props(1000));
+    let messages = drag(&mut ui, (101.0, 61.0), (101.0, 61.0));
+    assert_eq!(messages, [block((2, 1), (2, 1))]);
+    assert_eq!(ui.focused_key().as_deref(), Some("files-cell-2-size"));
+}

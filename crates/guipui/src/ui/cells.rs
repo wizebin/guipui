@@ -39,7 +39,9 @@ impl<M: Clone> Ui<M> {
             let pinned = [node.pinned_y, node.pinned_x];
             began.is_none_or(|began| (0..2).all(|side| !pinned[side] || began[side] || !barred[side]))
         };
-        let apart = |at: f32, start: f32, end: f32| (start - at).max(at - end).max(0.0);
+        // Its far edge is already the next one's, as it is for what the pointer is over.
+        let past = |at: f32, end: f32| if at < end { 0.0 } else { (at - end).max(f32::MIN_POSITIVE) };
+        let apart = |at: f32, start: f32, end: f32| (start - at).max(past(at, end));
         let away = |node: &Node<M>| {
             let rect = node.visible_rect();
             (apart(at.y, rect.y, rect.bottom()), apart(at.x, rect.x, rect.right()))

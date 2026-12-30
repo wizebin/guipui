@@ -2,6 +2,10 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- A press exactly on the line between two cells of a table selects the one it lights up. It took the one before.
+
 ## 0.6.0
 
 There's nothing to change, unless you match on every `Request`, which has `Buzz` as well, or use Bevy's audio, as below.
