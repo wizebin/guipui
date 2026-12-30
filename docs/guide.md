@@ -40,6 +40,7 @@ If `cargo tree -d` lists `skrifa` more than once, `cargo update -p skrifa@<the n
 | A game, or anything with 3D scenes | `guipui`, `guipui-window`, `guipui-model` |
 | Something with sound | `guipui-sound` as well |
 | Something for phones or the web | the same, and [`cargo guipui`](mobile.md) to make, run and build it |
+| A Mac application, to open from Finder | the same, and [`cargo guipui build mac`](mac.md) |
 | Something with its own wgpu renderer | `guipui`, `guipui-wgpu` |
 
 ## A whole application

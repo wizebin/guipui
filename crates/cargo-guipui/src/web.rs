@@ -8,31 +8,12 @@ use std::{env, fs};
 use crate::Asked;
 use crate::doctor::{WEB, installed, said};
 use crate::named::Named;
-use crate::run::{heard, show};
+use crate::project::{Project, SHIPPED, cargo, copy};
+use crate::run::show;
 use crate::serve::serve;
 
 const INDEX: &str = include_str!("../templates/index.html");
 const TOOL: &str = "wasm-bindgen";
-/// Files that go along with an application, which `guipui_window::shipped` finds.
-const SHIPPED: &str = "shipped";
-
-fn cargo() -> Command {
-    Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-}
-
-/// One of the words in what `cargo metadata` says, which is JSON.
-fn word_in(json: &str, name: &str) -> Option<String> {
-    let mut letters = json.split_once(&format!("\"{name}\":\""))?.1.chars();
-    let mut word = String::new();
-    loop {
-        match letters.next()? {
-            '"' => return Some(word),
-            '\\' => word.push(letters.next()?),
-            letter => word.push(letter),
-        }
-    }
-}
-
 fn version_in(lock: &str) -> Option<String> {
     let after = lock.split_once(&format!("name = \"{TOOL}\""))?.1;
     after.split_once("version = \"")?.1.split_once('"').map(|(version, _)| version.to_owned())
@@ -55,21 +36,6 @@ fn tool(workspace: &Path, target: &Path) -> Result<PathBuf, String> {
     Ok(place)
 }
 
-fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let place = to.join(entry.file_name());
-        // Follows links, as those of a `shipped` that's kept elsewhere are.
-        if entry.path().is_dir() {
-            copy(&entry.path(), &place)?;
-        } else {
-            fs::copy(entry.path(), place)?;
-        }
-    }
-    Ok(())
-}
-
 /// Changes with what's in the files, so that a browser never runs an old one it kept.
 fn made(page: &Path) -> std::io::Result<String> {
     let mut hasher = DefaultHasher::new();
@@ -81,9 +47,7 @@ fn made(page: &Path) -> std::io::Result<String> {
 
 fn page(here: &Path, package: &str, asked: &Asked) -> Result<PathBuf, String> {
     installed(WEB)?;
-    let about = heard(cargo().args(["metadata", "--format-version", "1", "--no-deps"]).current_dir(here))?;
-    let folder = |name: &str| word_in(&about, name).map(PathBuf::from).ok_or("cargo didn't say where it builds");
-    let (workspace, target) = (folder("workspace_root")?, folder("target_directory")?);
+    let Project { workspace, target, .. } = Project::at(here, package)?;
     let has_own = |manifest: PathBuf| fs::read_to_string(manifest).is_ok_and(|held| held.contains("[profile.web]"));
     let profile = match (asked.release, has_own(workspace.join("Cargo.toml"))) {
         (false, _) => "dev",
@@ -140,15 +104,7 @@ pub fn run(here: &Path, package: &str, asked: &Asked) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{INDEX, version_in, word_in};
-
-    #[test]
-    fn what_cargo_says_is_read() {
-        let about = r#"{"packages":[],"target_directory":"C:\\work\\target","workspace_root":"/a b"}"#;
-        assert_eq!(word_in(about, "target_directory").as_deref(), Some("C:\\work\\target"));
-        assert_eq!(word_in(about, "workspace_root").as_deref(), Some("/a b"));
-        assert_eq!(word_in(about, "other"), None);
-    }
+    use super::{INDEX, version_in};
 
     #[test]
     fn the_version_is_the_tools_own() {

@@ -616,6 +616,53 @@ impl<M: Clone> Host<M> {
         (pressing && dock::is_near()).then_some(DRAG_POLL)
     }
 
+    /// Opens the main window, or on Android draws again on what's given back after being left.
+    fn begin(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if self.main.open.is_some() {
+            #[cfg(target_os = "android")]
+            {
+                self.main.draw_again_on(&mut self.graphics);
+                self.main.covered = false;
+                self.seeing = true;
+            }
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        portal::listen(self.proxy.clone());
+        self.open(event_loop, MAIN);
+        #[cfg(target_os = "ios")]
+        if let Some(open) = &self.main.open {
+            phone::opened(&open.window);
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        self.main.set_background(self.main.settings.background);
+        if std::env::var_os(PROFILE).is_some() {
+            profile::start();
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(window) = self.main.open.as_ref().map(|open| open.window.clone()) {
+            self.listen_on_wayland(&*window);
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if !self.main.settings.menus.is_empty() || cfg!(target_os = "macos") {
+            self.hear_menus();
+            let menus = std::mem::take(&mut self.main.settings.menus);
+            self.bar =
+                self.main.open.as_ref().map(|open| Bar::show(&menus, &self.main.settings.menu_words, &*open.window));
+        }
+        self.started = Instant::now();
+        #[cfg(target_os = "macos")]
+        {
+            self.reopened = Reopened::hear(self.proxy.clone());
+            self.screens = Some(Changes::hear(self.proxy.clone()));
+        }
+        #[cfg(feature = "tray")]
+        {
+            let look = self.main.settings.tray.take();
+            self.set_tray(look);
+        }
+    }
+
     fn close(&mut self, event_loop: &dyn ActiveEventLoop, why: Closing) {
         if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui, why)) {
             event_loop.exit();
@@ -1267,54 +1314,16 @@ impl<M: Clone> Drop for Host<M> {
 
 impl<M: Clone> ApplicationHandler for Host<M> {
     fn resumed(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        // Before this there's no scene, and a window that's in none isn't shown.
+        #[cfg(target_os = "ios")]
+        self.begin(_event_loop);
         #[cfg(any(target_os = "ios", target_os = "android"))]
         self.see_preferences(MAIN);
     }
 
-    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
-        if self.main.open.is_some() {
-            #[cfg(target_os = "android")]
-            {
-                self.main.draw_again_on(&mut self.graphics);
-                self.main.covered = false;
-                self.seeing = true;
-            }
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        portal::listen(self.proxy.clone());
-        self.open(event_loop, MAIN);
-        #[cfg(target_os = "ios")]
-        if let Some(open) = &self.main.open {
-            phone::opened(&open.window);
-        }
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        self.main.set_background(self.main.settings.background);
-        if std::env::var_os(PROFILE).is_some() {
-            profile::start();
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(window) = self.main.open.as_ref().map(|open| open.window.clone()) {
-            self.listen_on_wayland(&*window);
-        }
-        #[cfg(any(target_os = "macos", windows))]
-        if !self.main.settings.menus.is_empty() || cfg!(target_os = "macos") {
-            self.hear_menus();
-            let menus = std::mem::take(&mut self.main.settings.menus);
-            self.bar =
-                self.main.open.as_ref().map(|open| Bar::show(&menus, &self.main.settings.menu_words, &*open.window));
-        }
-        self.started = Instant::now();
-        #[cfg(target_os = "macos")]
-        {
-            self.reopened = Reopened::hear(self.proxy.clone());
-            self.screens = Some(Changes::hear(self.proxy.clone()));
-        }
-        #[cfg(feature = "tray")]
-        {
-            let look = self.main.settings.tray.take();
-            self.set_tray(look);
-        }
+    fn can_create_surfaces(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        #[cfg(not(target_os = "ios"))]
+        self.begin(_event_loop);
     }
 
     fn device_event(&mut self, _event_loop: &dyn ActiveEventLoop, _device: Option<DeviceId>, event: DeviceEvent) {

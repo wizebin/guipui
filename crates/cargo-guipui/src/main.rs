@@ -3,7 +3,9 @@
 mod android;
 mod doctor;
 mod ios;
+mod mac;
 mod named;
+mod project;
 mod run;
 mod serve;
 mod template;
@@ -20,19 +22,24 @@ use crate::template::Made;
 const MOST_LINES: usize = 12;
 
 const HELP: &str = "\
-Makes guipui applications, and runs and builds them for phones and the web.
+Makes guipui applications, and runs and builds them for phones, the web and a Mac.
 
 cargo guipui new <folder> [--id com.example.app]    a new application for every system
 cargo guipui add ios|android [--id com.example.app] gives the application here a phone's project
+cargo guipui add mac [--id com.example.app]         gives it what a Mac's .app needs
 cargo guipui update                                 renews guipui's own files in ios and android
-cargo guipui doctor [ios|android|web]               says what's missing to build for one, and how to get it
+cargo guipui doctor [ios|android|mac|web]           says what's missing to build for one, and how to get it
 cargo guipui run ios|android [--release]            runs it on a phone that's plugged in, or a simulated one
 cargo guipui run web [--release]                    runs it in a browser on this computer
-cargo guipui build ios|android|web [--release]      builds it, and says where it is
+cargo guipui run mac [--release]                    runs it from its .app
+cargo guipui build ios|android|mac|web [--release]  builds it, and says where it is
 
 --device <name or id>   which phone, for run
 --team <ten letters>    your Apple team, for a real iPhone
---port <number>         where run web is, or else the first that's free from 8000";
+--port <number>         where run web is, or else the first that's free from 8000
+--universal             for Macs of both kinds, Apple's and Intel's
+--sign <identity>       signs a Mac application with a Developer ID, for others to open
+--notarize <profile>    and has Apple look it over, as `xcrun notarytool store-credentials` named the account";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phone {
@@ -45,7 +52,7 @@ impl Phone {
         match word {
             "ios" => Ok(Phone::Ios),
             "android" => Ok(Phone::Android),
-            _ => Err(format!("there's ios, android and web, and no {word}")),
+            _ => Err(format!("there's ios, android, mac and web, and no {word}")),
         }
     }
 
@@ -68,12 +75,17 @@ impl Phone {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goes {
     To(Phone),
+    Mac,
     Web,
 }
 
 impl Goes {
     fn read(word: &str) -> Result<Goes, String> {
-        if word == "web" { Ok(Goes::Web) } else { Phone::read(word).map(Goes::To) }
+        match word {
+            "web" => Ok(Goes::Web),
+            "mac" => Ok(Goes::Mac),
+            _ => Phone::read(word).map(Goes::To),
+        }
     }
 }
 
@@ -85,6 +97,9 @@ struct Asked {
     device: Option<String>,
     team: Option<String>,
     port: Option<String>,
+    universal: bool,
+    sign: Option<String>,
+    notarize: Option<String>,
 }
 
 impl Asked {
@@ -96,6 +111,9 @@ impl Asked {
             match word.as_str() {
                 "--help" | "-h" => return Ok(Asked { words: vec!["help".to_owned()], ..Asked::default() }),
                 "--release" => asked.release = true,
+                "--universal" => asked.universal = true,
+                "--sign" => asked.sign = Some(value()?),
+                "--notarize" => asked.notarize = Some(value()?),
                 "--id" => asked.id = Some(value()?),
                 "--device" => asked.device = Some(value()?),
                 "--team" => asked.team = Some(value()?),
@@ -125,20 +143,21 @@ fn new(folder: &str, asked: &Asked) -> Result<(), String> {
     let named = Named::new(&package, asked.id.as_deref())?;
     template::write(place, template::APP, &named)?;
     for phone in [Phone::Ios, Phone::Android] {
-        add(place, phone, &named)?;
+        add(place, phone.folder(), phone.files(), &named)?;
     }
+    add(place, "mac", template::MAC, &named)?;
     println!(
         "Made {folder}. In it, `cargo run` opens a window, and `cargo guipui run ios`, `android` or `web` a phone or a page."
     );
     Ok(())
 }
 
-fn add(place: &Path, phone: Phone, named: &Named) -> Result<(), String> {
-    let folder = place.join(phone.folder());
+fn add(place: &Path, name: &str, files: &[Made], named: &Named) -> Result<(), String> {
+    let folder = place.join(name);
     if folder.exists() {
-        return Err(format!("there's already a {} here", phone.folder()));
+        return Err(format!("there's already a {name} here"));
     }
-    template::write(&folder, phone.files(), named)
+    template::write(&folder, files, named)
 }
 
 fn update(here: &Path) -> Result<(), String> {
@@ -190,10 +209,18 @@ fn act(asked: &Asked) -> Result<(), String> {
             Err("a page needs nothing added: `cargo guipui run web` makes it. An index.html of your own goes in web"
                 .to_owned())
         }
+        ["add", "mac"] => {
+            let (here, package) = package_here()?;
+            add(&here, "mac", template::MAC, &Named::new(&package, asked.id.as_deref())?)?;
+            println!(
+                "Made mac, with what the application is called and its icon. `cargo guipui run mac` starts it from there."
+            );
+            Ok(())
+        }
         ["add", phone] => {
             let phone = Phone::read(phone)?;
             let (here, package) = package_here()?;
-            add(&here, phone, &Named::new(&package, asked.id.as_deref())?)?;
+            add(&here, phone.folder(), phone.files(), &Named::new(&package, asked.id.as_deref())?)?;
             println!("Made {}. The application starts there from `guipui_window::phone_main!(run);`", phone.folder());
             if !here.join("src/lib.rs").exists() {
                 println!("It needs a src/lib.rs for that, with what main.rs does in a function of it.");
@@ -201,11 +228,18 @@ fn act(asked: &Asked) -> Result<(), String> {
             Ok(())
         }
         ["update"] => update(&package_here()?.0),
-        ["doctor"] => doctor::look(&[Goes::To(Phone::Ios), Goes::To(Phone::Android), Goes::Web]),
+        ["doctor"] => doctor::look(&[Goes::To(Phone::Ios), Goes::To(Phone::Android), Goes::Mac, Goes::Web]),
         ["doctor", place] => doctor::look(&[Goes::read(place)?]),
         [doing @ ("run" | "build"), "web"] => {
             let (here, package) = package_here()?;
             if *doing == "run" { web::run(&here, &package, asked) } else { web::build(&here, &package, asked) }
+        }
+        [doing @ ("run" | "build"), "mac"] => {
+            let (here, package) = package_here()?;
+            if !here.join("mac").exists() {
+                return Err("`cargo guipui add mac` comes first".to_owned());
+            }
+            if *doing == "run" { mac::run(&here, &package, asked) } else { mac::build(&here, &package, asked) }
         }
         [doing @ ("run" | "build"), phone] => {
             let phone = Phone::read(phone)?;

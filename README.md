@@ -100,7 +100,7 @@ fn main() -> Result<(), RunError> {
 | `crates/guipui-model` | 3D scenes in a `viewport`, for games and the like: models from GLB files or made in code, animated, with light, shadows and fog. Only applications that depend on it get it. |
 | `crates/guipui-hotkeys` | Shortcuts that work whatever application is in front, on macOS, Windows and Linux with X11. Only applications that depend on it get it. |
 | `crates/guipui-sound` | Plays short sounds, and music made as it's heard, on every system and in a browser. It needs nothing else of guipui, so any application can use it. Only applications that depend on it get it, and on Linux they need the headers of ALSA. |
-| `crates/cargo-guipui` | `cargo guipui`: makes a project for iPhones, Android and the web, and runs and builds it there. |
+| `crates/cargo-guipui` | `cargo guipui`: makes a project for iPhones, Android, the web and a Mac's `.app`, and runs and builds it there. |
 | `crates/guipui-mcp` | Lets an AI client read and use an application over MCP, when the application allows it. |
 | `bevy/guipui-bevy` | Draws surfaces with a `Material2d` into the window or an image, adapts Bevy input, and (feature `world`) puts surfaces in the 3D scene as panels or billboards. |
 

@@ -4,6 +4,8 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## 0.9.0
 
+- **Mac applications**: `cargo guipui add mac`, `run mac` and `build mac` put together a `.app` with its icon and files, and can sign and
+  notarize it. [mac.md](mac.md) has all of it.
 - **Bevy is apart from the rest**, in `bevy/` with a `Cargo.lock` of its own. By git nothing changes for you. By path, it's
   `bevy/guipui-bevy` and `bevy/guipui-bevy-window` now.
 - **`kind: Kind::Dock { above: 1, over_full_screen: false }`** makes a window part of a Mac's desktop, as its Dock is. Showing and pressing

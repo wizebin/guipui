@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-use crate::{Goes, Phone, android};
+use crate::{Goes, Phone, android, mac};
 
 /// As in the template's `build.gradle.kts`.
 const NDK: &str = "28.2.13676358";
@@ -133,6 +133,17 @@ fn android() -> Vec<Found> {
     ]
 }
 
+fn desk() -> Vec<Found> {
+    if !cfg!(target_os = "macos") {
+        return vec![found("a Mac", Err("only a Mac can make an application for one".to_owned()))];
+    }
+    let tools = said("xcrun", &["-f", "iconutil"]).map(|place| place.trim().to_owned());
+    vec![
+        found("Apple's tools", tools.ok_or("xcode-select --install".to_owned())),
+        found("Rust for both kinds of Mac, which only --universal needs", targets(mac::KINDS)),
+    ]
+}
+
 /// Its other tool is gotten as it's needed.
 fn page() -> Vec<Found> {
     vec![found("Rust for the web", targets(WEB))]
@@ -144,6 +155,7 @@ pub fn look(places: &[Goes]) -> Result<(), String> {
         let (name, all) = match place {
             Goes::To(Phone::Ios) => ("iPhone", iphone()),
             Goes::To(Phone::Android) => ("Android", android()),
+            Goes::Mac => ("Mac", desk()),
             Goes::Web => ("Web", page()),
         };
         println!("{name}");

@@ -84,6 +84,8 @@ pub const ANDROID: &[Made] = files!("android":
     "app/src/main/res/values/styles.xml",
 );
 
+pub const MAC: &[Made] = files!("mac": "Info.plist", "icon.png");
+
 fn source() -> String {
     format!("git = \"{}\", tag = \"v{}\"", env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"))
 }
@@ -162,13 +164,13 @@ fn let_run(_place: &Path) -> std::io::Result<()> {
 mod tests {
     use std::{env, fs, process};
 
-    use super::{ANDROID, APP, IOS, filled, lacking, renew, write};
+    use super::{ANDROID, APP, IOS, MAC, filled, lacking, renew, write};
     use crate::named::Named;
 
     #[test]
     fn nothing_is_left_to_fill_in() {
         let named = Named::new("card-game", None).unwrap();
-        for made in APP.iter().chain(IOS).chain(ANDROID) {
+        for made in APP.iter().chain(IOS).chain(ANDROID).chain(MAC) {
             let Ok(text) = std::str::from_utf8(made.held) else { continue };
             let text = filled(text, &named);
             assert!(!text.contains("{{"), "{} has something left to fill in", made.path);
