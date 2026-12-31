@@ -2,7 +2,7 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.12.0
 
 - **`cx.measured("name")`** gives a `Place` for one of a component's elements and how large that is, and renders the component again when it
   changes. A `line_chart` draws itself at a new width at once.
