@@ -273,6 +273,8 @@ pub struct Ui<M> {
     keyboard: f32,
     fills_edges: bool,
     measure: Box<dyn TextMeasure>,
+    /// The revision of `measure` that it's laid out with.
+    measured: u64,
     tree: Tree<M>,
     layout: Layout<M>,
     rebuild: bool,
@@ -340,6 +342,8 @@ pub struct Ui<M> {
     autofocused: Vec<NodeId>,
     /// What took the focus as something opened, and may have to be scrolled to.
     unseen: Option<NodeId>,
+    /// What had the focus as it was laid out.
+    kept_for: Option<NodeId>,
     clashes: Vec<Shortcut>,
     bar: Option<Track>,
     clicks: (f64, Point, u32),
@@ -367,6 +371,7 @@ impl<M: Clone> Ui<M> {
             keyboard: 0.0,
             fills_edges: false,
             measure: Box::new(FixedMeasure),
+            measured: 0,
             tree: Tree::sized(size),
             layout: Layout::default(),
             rebuild: true,
@@ -429,6 +434,7 @@ impl<M: Clone> Ui<M> {
             asked: Vec::new(),
             autofocused: Vec::new(),
             unseen: None,
+            kept_for: None,
             clashes: Vec::new(),
             bar: None,
             clicks: (f64::NEG_INFINITY, Point::ZERO, 0),
@@ -471,6 +477,7 @@ impl<M: Clone> Ui<M> {
 
     pub fn set_measure(&mut self, measure: impl TextMeasure + 'static) {
         self.measure = Box::new(measure);
+        self.measured = self.measure.revision();
         self.tree.invalidate();
     }
 
@@ -663,8 +670,28 @@ impl<M: Clone> Ui<M> {
         self.seen.get(&id).map_or(0.0, |seen| (self.now - seen.first) as f32)
     }
 
+    /// Showing one thing can move another, as when what opens is scrolled to. Cut short if it never comes to rest.
     fn refresh(&mut self) {
+        for _ in 0..8 {
+            self.settle();
+            if !(self.stale || self.rebuild || self.redraw_text_menu || self.kept_for != self.focus) {
+                break;
+            }
+        }
+    }
+
+    fn settle(&mut self) {
         let mut changed = std::mem::take(&mut self.stale);
+        let revision = self.measure.revision();
+        if std::mem::replace(&mut self.measured, revision) != revision {
+            self.tree.invalidate();
+            changed = true;
+        }
+        if self.kept_for != self.focus
+            && let Some(left) = std::mem::replace(&mut self.kept_for, self.focus)
+        {
+            self.tree.left(left);
+        }
         for update in self.proxy.take() {
             update.make(&mut self.tree.components.states);
         }

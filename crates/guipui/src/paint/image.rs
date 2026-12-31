@@ -1,9 +1,11 @@
 //! Pictures: `Pixmap`s, SVGs, and the `Textures` a host shows by `ImageId`.
 
+mod decode;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufWriter, Cursor, Write};
+use std::io::{BufWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -229,30 +231,18 @@ impl Pixmap {
         writer.write_image_data(&self.to_straight().data).map_err(std::io::Error::other)
     }
 
-    pub fn load_png(path: impl AsRef<Path>) -> std::io::Result<Pixmap> {
-        Pixmap::decode_png(&std::fs::read(path)?)
+    pub fn load(path: impl AsRef<Path>) -> std::io::Result<Pixmap> {
+        Pixmap::decode(&std::fs::read(path)?)
     }
 
-    pub fn decode_png(bytes: &[u8]) -> std::io::Result<Pixmap> {
-        let mut decoder = png::Decoder::new(Cursor::new(bytes));
-        decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
-        let mut reader = decoder.read_info().map_err(std::io::Error::other)?;
-        // A few bytes can claim any size.
-        if u64::from(reader.info().width) * u64::from(reader.info().height) > MOST_PIXELS {
-            return Err(std::io::Error::other("the picture is too large"));
-        }
-        let mut data = vec![0; reader.output_buffer_size().unwrap_or(0)];
-        let info = reader.next_frame(&mut data).map_err(std::io::Error::other)?;
-        data.truncate(info.buffer_size());
-        if info.color_type == png::ColorType::GrayscaleAlpha {
-            data = data.as_chunks::<2>().0.iter().flat_map(|[gray, alpha]| [*gray, *gray, *gray, *alpha]).collect();
-        }
-        Ok(Pixmap::picture(info.width, info.height, data))
+    /// From the bytes of a PNG, or with the feature `pictures` also a JPEG, a WebP or a GIF, of which it's the first frame.
+    /// A photo is turned the right way up.
+    pub fn decode(bytes: &[u8]) -> std::io::Result<Pixmap> {
+        decode::decode(bytes)
     }
 }
 
 const RASTER_LIMIT: usize = 16;
-const MOST_PIXELS: u64 = 1 << 28;
 
 /// About three seconds of work for each million pixels.
 const MOST_LABOUR: f32 = 8.0;

@@ -74,6 +74,8 @@ use crate::web::typing;
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
 use crate::{Clock, Frames, Request, Waker, Wakes, Window};
 
+/// Reading one of more bytes than this could hold up a frame.
+const LARGE_FILE: u64 = 256 * 1024;
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
 const USUAL_PACE: Duration = Duration::from_micros(16_667);
@@ -133,6 +135,9 @@ pub struct Pane<M: Clone> {
     /// The pointer goes to what's behind it for now.
     #[cfg(target_os = "macos")]
     pub let_through: bool,
+    /// When the pointer was last found somewhere else on it, while it's looked for and not only heard of.
+    #[cfg(target_os = "macos")]
+    pub followed: Option<Instant>,
     #[cfg(target_os = "macos")]
     pub desktop_blurs: DesktopBlurs,
     /// The system was told where what's typed goes.
@@ -280,6 +285,8 @@ impl<M: Clone> Pane<M> {
             pressing: false,
             #[cfg(target_os = "macos")]
             let_through: false,
+            #[cfg(target_os = "macos")]
+            followed: None,
             #[cfg(target_os = "macos")]
             desktop_blurs: DesktopBlurs::default(),
             typing: false,
@@ -507,8 +514,8 @@ impl<M: Clone> Pane<M> {
         reader::ask_again_about(bridge.renamed());
     }
 
-    /// Pictures that are the first of their path come from `Window::assets` at once, or else with the next frames, from what's
-    /// shipped.
+    /// Pictures that are the first of their path come from `Window::assets` at once, or with the next frames if they're large
+    /// or from what's shipped.
     fn supply_pictures(&mut self, commands: &[DrawCommand]) {
         #[cfg(target_arch = "wasm32")]
         if self.open.as_ref().is_none_or(|open| matches!(open.screen, Screen::Waiting(_))) {
@@ -528,14 +535,19 @@ impl<M: Clone> Pane<M> {
             }
             let path = path.clone();
             if let Some(folder) = &self.settings.assets {
-                let picture = check(&path)
-                    .map_err(|why| why.to_string())
-                    .and_then(|()| Pixmap::load_png(folder.join(&*path)).map_err(|why| why.to_string()));
+                let file = folder.join(&*path);
+                let allowed = check(&path).map_err(|why| why.to_string());
+                if allowed.is_ok() && file.metadata().is_ok_and(|file| file.len() > LARGE_FILE) {
+                    self.fetching += 1;
+                    handle.work(move || (path, tiled, Pixmap::load(file).map_err(|why| why.to_string())));
+                    continue;
+                }
+                let picture = allowed.and_then(|()| Pixmap::load(file).map_err(|why| why.to_string()));
                 found.push((path, tiled, picture));
             } else {
                 self.fetching += 1;
                 handle.load(&path.clone(), move |got| {
-                    let picture = got.and_then(|bytes| Pixmap::decode_png(&bytes).map_err(|why| why.to_string()));
+                    let picture = got.and_then(|bytes| Pixmap::decode(&bytes).map_err(|why| why.to_string()));
                     (path, tiled, picture)
                 });
             }

@@ -639,7 +639,7 @@ A picture in a file is shown with a `Canvas`. Make it once and keep it, as a cop
 
 ```rust
 fn picture(bytes: &[u8]) -> io::Result<Canvas> {
-    let picture = Pixmap::decode_png(bytes)?;
+    let picture = Pixmap::decode(bytes)?;
     let shown = Canvas::new(picture.width, picture.height);
     shown.draw(|painter| painter.picture(&picture, Point::new(0.0, 0.0)));
     Ok(shown)
@@ -648,6 +648,9 @@ fn picture(bytes: &[u8]) -> io::Result<Canvas> {
 let logo = picture(include_bytes!("logo.png"))?;
 canvas(&logo).size(40, 40).label("Our logo")
 ```
+
+`Pixmap::decode` reads PNG files. Turn on the `pictures` feature of `guipui` or `guipui-window` for JPEG, WebP and the first frame of a GIF, also in
+assets. A photo is turned the right way up. Colour profiles are ignored, so a photo with a wide one looks a little dull.
 
 It's stretched to the size it's given. For an SVG, `svg(..)` stays sharp at any. `image(id, size)` is for a texture that a Bevy game or a host of your
 own has.
@@ -1063,8 +1066,8 @@ These methods of `App` hear of the rest:
 | `tick` | How often `idle` should run at least. It's asked again whenever anything happens, so it can be often only while something moves. Also for a clock, or for what's done once nobody has touched the application for a while. |
 | `started_again` | Another copy was started, where `Window::only_copy` lets there be only one. |
 | `dropped` | A file dropped where no element takes it. |
-| `close_requested` | The user is closing the window or quitting, and which. Return false to keep it open. |
-| `closing` | Once, as it closes. |
+| `close_requested` | The user is closing the window or quitting, or a Mac is logging out, and which. Return false to keep it open. |
+| `closing` | Once, as it closes, also when it's asked to stop with `SIGTERM`. Not after a crash or Force Quit. |
 | `showing` | It was hidden, left or covered, or came back. |
 | `preferences` | Dark or light and what else the user prefers, as it opens and as that changes. |
 | `raw` | Every key and button, before the interface has it, for a game or for controlling another computer. Return true to keep one from the interface. |
@@ -1431,7 +1434,7 @@ run_app(Window { tray: Some(tray), ..Window::default() }, |handle, _| App::new(h
 ```rust
 fn close_requested(&mut self, why: Closing, _ui: &mut Ui<Msg>) -> bool {
     self.handle.request(Request::Visible(false));
-    why == Closing::Quit
+    why != Closing::Window
 }
 ```
 

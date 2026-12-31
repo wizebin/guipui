@@ -79,7 +79,7 @@ impl NativeCalls {
     fn answered(&mut self, ask: Ask, answer: Answer) {
         let said = match (ask, answer) {
             (_, Err(why)) => format!("No: {why}"),
-            (Ask::Photo, Ok(picture)) => match Pixmap::decode_png(&picture.0) {
+            (Ask::Photo, Ok(picture)) => match Pixmap::decode(&picture.0) {
                 Ok(picture) => {
                     let shown = Canvas::new(picture.width, picture.height);
                     shown.draw(|painter| painter.picture(&picture, Point::ZERO));

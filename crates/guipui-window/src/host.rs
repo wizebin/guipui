@@ -87,7 +87,7 @@ use crate::system::carry_out::carry_out;
 #[cfg(target_os = "macos")]
 use crate::system::macos::Covers;
 #[cfg(target_os = "macos")]
-use crate::system::macos::floating::{self, Watch};
+use crate::system::macos::floating::{self, Awake, Watch};
 #[cfg(target_os = "macos")]
 use crate::system::macos::screens::Changes;
 use crate::system::pen::pen_pressure;
@@ -121,6 +121,14 @@ const SOONEST: Duration = Duration::from_millis(1);
 /// The system tells of no moves while something is dragged between applications.
 #[cfg(target_os = "macos")]
 const DRAG_POLL: Duration = Duration::from_millis(30);
+/// How often to look for the pointer while it moves over a window that leaves the focus.
+#[cfg(target_os = "macos")]
+const GLANCE: Duration = Duration::from_millis(8);
+/// The same once it has been still for `RESTING`.
+#[cfg(target_os = "macos")]
+const SLOW_GLANCE: Duration = Duration::from_millis(16);
+#[cfg(target_os = "macos")]
+const RESTING: Duration = Duration::from_millis(500);
 const PAD_WATCH: Duration = Duration::from_millis(500);
 const MAIN: usize = 0;
 /// Apart from any that the system gives a finger of its own.
@@ -157,6 +165,7 @@ pub struct Host<M: Clone> {
     hears: Receiver<Wake>,
     close_requested: Option<CloseRequested<M>>,
     closing: Option<Between<M>>,
+    finished: bool,
     dropped: Option<Dropped<M>>,
     #[cfg(feature = "tray")]
     on_tray: Option<OnTray<M>>,
@@ -186,6 +195,8 @@ pub struct Host<M: Clone> {
     reopened: Option<Retained<Reopened>>,
     #[cfg(target_os = "macos")]
     watch: Option<Watch>,
+    #[cfg(target_os = "macos")]
+    awake: Awake,
     #[cfg(target_os = "macos")]
     screens: Option<Changes>,
     pads_kept: bool,
@@ -248,6 +259,7 @@ impl<M: Clone> Host<M> {
             hears,
             close_requested: hooks.close_requested,
             closing: hooks.closing,
+            finished: false,
             dropped: hooks.dropped,
             #[cfg(feature = "tray")]
             on_tray: hooks.tray,
@@ -275,6 +287,8 @@ impl<M: Clone> Host<M> {
             reopened: None,
             #[cfg(target_os = "macos")]
             watch: None,
+            #[cfg(target_os = "macos")]
+            awake: Awake::default(),
             #[cfg(target_os = "macos")]
             screens: None,
             pads_kept: false,
@@ -594,12 +608,11 @@ impl<M: Clone> Host<M> {
         let watches = |pane: &Pane<M>| pane.settings.passes_through || !pane.settings.takes_focus;
         if !panes().any(|pane| watches(pane) && pane.open.is_some()) {
             self.watch = None;
+            self.awake.set(false);
             return None;
         }
         floating::watch(
-            panes()
-                .filter(|pane| pane.settings.passes_through)
-                .filter_map(|pane| pane.open.as_ref().map(|open| &*open.window)),
+            panes().filter(|pane| watches(pane)).filter_map(|pane| pane.open.as_ref().map(|open| &*open.window)),
         );
         self.watch.get_or_insert_with(|| Watch::new(self.proxy.clone()));
         let pressing = floating::is_pressing();
@@ -626,7 +639,48 @@ impl<M: Clone> Host<M> {
                 self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse });
             }
         }
-        (pressing && floating::is_near()).then_some(DRAG_POLL)
+        let follows = self.follow_pointer(pressing);
+        let drags = (pressing && floating::is_near()).then_some(DRAG_POLL);
+        follows.into_iter().chain(drags).min()
+    }
+
+    /// Looks where the pointer is over the windows that leave the focus. With another application in front, the system tells
+    /// them of only some of its moves. While a button is down it tells of all of them.
+    #[cfg(target_os = "macos")]
+    fn follow_pointer(&mut self, pressing: bool) -> Option<Duration> {
+        let now = Instant::now();
+        let looks = !pressing && !floating::is_in_front();
+        let mut next: Option<Duration> = None;
+        for at in 0..=self.windows.panes.len() {
+            let pane = self.pane(at);
+            let before = pane.followed;
+            let window = pane.open.as_ref().map(|open| open.window.clone());
+            let Some(window) = window.filter(|_| looks && !pane.settings.takes_focus && !pane.let_through) else {
+                pane.followed = None;
+                continue;
+            };
+            let scale = pane.scale();
+            let place = floating::pointer_in(&*window).filter(|_| floating::is_topmost(&*window));
+            let Some(position) = place.map(|at| Point::new(at.x / scale, at.y / scale)) else {
+                pane.followed = None;
+                if before.is_some() {
+                    self.handle(at, Event::PointerLeave);
+                }
+                continue;
+            };
+            // What the system tells of is rounded, so it can be a little beside this.
+            let apart = (position.x - pane.pointer.x).abs().max((position.y - pane.pointer.y).abs());
+            let moved = before.filter(|_| apart < 1.0);
+            let since = *pane.followed.insert(moved.unwrap_or(now));
+            if moved.is_none() {
+                (pane.pointer, pane.cursorless) = (position, false);
+                self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse });
+            }
+            let wait = if now.duration_since(since) < RESTING { GLANCE } else { SLOW_GLANCE };
+            next = Some(next.map_or(wait, |next| next.min(wait)));
+        }
+        self.awake.set(next.is_some());
+        next
     }
 
     /// Opens the main window, or on Android draws again on what's given back after being left.
@@ -677,11 +731,33 @@ impl<M: Clone> Host<M> {
     }
 
     fn close(&mut self, event_loop: &dyn ActiveEventLoop, why: Closing) {
-        if self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui, why)) {
+        if self.may_close(why) {
             event_loop.exit();
-        } else {
+        }
+    }
+
+    pub fn may_close(&mut self, why: Closing) -> bool {
+        let closes = self.close_requested.as_mut().is_none_or(|asked| asked(&mut self.main.ui, why));
+        if !closes {
             self.main.redraw();
         }
+        closes
+    }
+
+    /// What has to be done before the process ends, once.
+    pub fn finish(&mut self) {
+        if std::mem::replace(&mut self.finished, true) {
+            return;
+        }
+        if let Some(mut closing) = self.closing.take() {
+            closing(&mut self.main.ui);
+        }
+        // `GUIPUI_PROFILE=<file>` saves where the time of the last few seconds went.
+        if let Some((path, report)) = std::env::var_os(PROFILE).zip(profile::report()) {
+            std::fs::write(path, report.text()).ok();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        leave_clipboard();
     }
 
     fn close_asked(&mut self, event_loop: &dyn ActiveEventLoop, at: usize) {
@@ -1307,15 +1383,7 @@ impl<M: Clone> Host<M> {
 impl<M: Clone> Drop for Host<M> {
     /// The event loop has stopped, and its connection to the system is still open.
     fn drop(&mut self) {
-        if let Some(mut closing) = self.closing.take() {
-            closing(&mut self.main.ui);
-        }
-        // `GUIPUI_PROFILE=<file>` saves where the time of the last few seconds went.
-        if let Some((path, report)) = std::env::var_os(PROFILE).zip(profile::report()) {
-            std::fs::write(path, report.text()).ok();
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        leave_clipboard();
+        self.finish();
         #[cfg(feature = "tray")]
         self.tray.take();
         #[cfg(target_os = "linux")]
@@ -1482,6 +1550,10 @@ impl<M: Clone> ApplicationHandler for Host<M> {
                 let kind = if matches!(kind, Pointed::TabletTool(_)) { PointerKind::Pen } else { PointerKind::Mouse };
                 self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind });
             }
+            // It may have been on its way for a while, and where the pointer is now is looked for next.
+            #[cfg(target_os = "macos")]
+            WindowEvent::PointerMoved { source, .. }
+                if pane.followed.is_some() && matches!(moved_by(&source), By::Mouse(_)) => {}
             WindowEvent::PointerMoved { position, source, .. } => {
                 let position = pane.within(position);
                 match moved_by(&source) {
@@ -1503,6 +1575,10 @@ impl<M: Clone> ApplicationHandler for Host<M> {
                 }
                 None if matches!(kind, Pointed::Touch(_)) => {}
                 None => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        pane.followed = None;
+                    }
                     self.handle(at, Event::PointerLeave);
                 }
             },

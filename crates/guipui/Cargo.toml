@@ -11,17 +11,22 @@ publish.workspace = true
 [dependencies]
 cosmic-text = { version = "0.16", default-features = false, features = ["std", "swash"] }
 log = "0.4"
+gif = { version = "0.14", default-features = false, features = ["std"], optional = true }
+image-webp = { version = "0.2", optional = true }
 png = "0.18"
 resvg = { version = "0.49", default-features = false }
 unicode-segmentation = "1"
 web-time = "1.1"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"], optional = true }
 
 [features]
+# JPEG, WebP and GIF files, besides PNG.
+pictures = ["dep:gif", "dep:image-webp", "dep:zune-jpeg"]
 # Helpers that drive a `Ui` like a player, for tests.
 testing = []
 
 [dev-dependencies]
-guipui = { path = ".", features = ["testing"] }
+guipui = { path = ".", features = ["pictures", "testing"] }
 
 [[bench]]
 name = "core"

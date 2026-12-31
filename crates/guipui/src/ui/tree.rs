@@ -663,10 +663,10 @@ impl<M: Clone> Tree<M> {
                 }
             }
         }
-        if reshaped || restructured {
-            self.mark(index, true);
-        } else if lists {
-            self.mark(index, false);
+        // What builds rows can't be compared, and may be as wide as they are.
+        let fits = fits_rows(&element.kind, &element.style);
+        if reshaped || restructured || lists {
+            self.mark(index, reshaped || restructured || fits);
         }
     }
 
@@ -768,6 +768,18 @@ impl<M: Clone> Tree<M> {
         for node in self.slots.iter_mut().flatten() {
             node.measured.clear();
             node.dirty = true;
+        }
+    }
+
+    /// A row that's out of view is only there for the focus.
+    pub(crate) fn left(&mut self, id: NodeId) {
+        let mut current = self.index.get(&id).copied();
+        while let Some(at) = current {
+            let node = self.at(at);
+            current = node.parent;
+            if !node.cells.is_empty() {
+                self.mark(at, false);
+            }
         }
     }
 

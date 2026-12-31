@@ -135,7 +135,7 @@ pub fn record_gif(
 }
 
 pub fn read_png(path: &Path) -> Option<Pixmap> {
-    Pixmap::load_png(path).ok()
+    Pixmap::load(path).ok()
 }
 
 pub fn first_frame(gif: impl Read) -> Option<Pixmap> {

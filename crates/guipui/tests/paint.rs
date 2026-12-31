@@ -217,7 +217,7 @@ fn party_screen_matches_its_golden_image() {
         pixmap.save_png(&path).unwrap();
         return;
     }
-    let expected = Pixmap::load_png(&path).unwrap();
+    let expected = Pixmap::load(&path).unwrap();
     let difference = pixmap.difference(&expected, 2);
     assert_eq!(difference.differing, 0, "{difference:?}; rerun with UPDATE_GOLDEN=1 if the change is intended");
 }

@@ -1,5 +1,6 @@
 pub mod desktop_blur;
 pub mod floating;
+pub mod quitting;
 pub mod screens;
 
 use std::collections::HashSet;

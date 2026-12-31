@@ -35,7 +35,7 @@ fn a_picture_inside_the_svg_itself_still_shows() {
 fn a_picture_claiming_to_be_enormous_is_refused() {
     let mut huge = Pixmap::new(1, 1).encode_png().expect("it encodes");
     huge[16..24].copy_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0]);
-    assert!(Pixmap::decode_png(&huge).is_err());
+    assert!(Pixmap::decode(&huge).is_err());
 }
 
 #[test]

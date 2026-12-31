@@ -16,6 +16,8 @@ controllers = ["dep:gilrs", "dep:objc2-game-controller", "dep:block2"]
 tray = ["dep:muda", "dep:tray-icon"]
 # The system's windows for opening and saving files.
 dialogs = ["dep:rfd"]
+# JPEG, WebP and GIF files, besides PNG.
+pictures = ["guipui/pictures"]
 # `bench::Bench`, which runs a whole application in a test without a window.
 testing = ["guipui/testing"]
 
@@ -53,6 +55,9 @@ version = "0.3"
 version = "0.3"
 features = ["Blob", "Clipboard", "ClipboardEvent", "DataTransfer", "DragEvent", "File", "FileList", "HtmlAnchorElement", "HtmlInputElement", "MouseEvent", "PointerEvent", "Url", "CompositionEvent", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget", "FocusOptions", "History", "HtmlCanvasElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Location", "MediaQueryList", "Navigator", "Screen", "Storage", "VisualViewport", "Window", "Node", "Performance", "Response", "Text", "console"]
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 accesskit_unix = "0.24.2"
 rustix = { version = "1", features = ["event"] }
@@ -75,7 +80,7 @@ metal = "0.32"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSBezierPath", "NSColor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSAccessibility", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-quartz-core"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSURL", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSData", "NSDate", "NSGeometry", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "block2"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "objc2-core-graphics"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]

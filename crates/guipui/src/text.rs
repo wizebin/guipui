@@ -51,6 +51,11 @@ pub trait TextMeasure: Send + Sync {
     fn set_hinting(&self, hinting: bool) {
         let _ = hinting;
     }
+
+    /// Another number each time the same text may come out another size, as once a font is loaded.
+    fn revision(&self) -> u64 {
+        0
+    }
 }
 
 /// Every letter is half as wide as it's tall, so a test needn't have fonts.

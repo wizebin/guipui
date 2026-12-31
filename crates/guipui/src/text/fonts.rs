@@ -105,6 +105,7 @@ type Cut = Option<Range<usize>>;
 struct Inner {
     system: FontSystem,
     hinting: bool,
+    revision: u64,
     swash: SwashCache,
     measured: Recent<MeasureKey, Size>,
     fitted: Recent<MeasureKey, Cut>,
@@ -117,6 +118,7 @@ struct Inner {
 
 impl Inner {
     fn forget(&mut self) {
+        self.revision += 1;
         self.measured.clear();
         self.fitted.clear();
         self.shaped.clear();
@@ -382,6 +384,7 @@ impl Fonts {
             inner: Arc::new(Mutex::new(Inner {
                 system,
                 hinting: true,
+                revision: 0,
                 swash: SwashCache::new(),
                 measured: Recent::new(MEASURE_CACHE_LIMIT),
                 fitted: Recent::new(MEASURE_CACHE_LIMIT),
@@ -672,6 +675,10 @@ impl TextMeasure for Fonts {
             inner.hinting = hinting;
             inner.forget();
         }
+    }
+
+    fn revision(&self) -> u64 {
+        self.lock().revision
     }
 
     fn lines(&self, content: &TextContent, max_width: f32) -> Arc<[TextLine]> {

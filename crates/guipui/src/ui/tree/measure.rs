@@ -221,7 +221,8 @@ impl<M: Clone> Tree<M> {
         let node = self.at(index);
         let Kind::List { axis, build, .. } = &node.kind else { return 0.0 };
         let (axis, build) = (*axis, build.clone());
-        if node.rows.0 == 0
+        if !node.rows_stale
+            && node.rows.0 == 0
             && let Some(first) = node.children.first().copied()
         {
             return axis.cross(self.measure(first, available, pass));

@@ -19,7 +19,7 @@ fn leaf() -> Option<Arc<Svg>> {
 }
 
 fn hills() -> Canvas {
-    let Ok(picture) = Pixmap::decode_png(HILLS) else { return Canvas::new(1, 1) };
+    let Ok(picture) = Pixmap::decode(HILLS) else { return Canvas::new(1, 1) };
     let shown = Canvas::new(picture.width, picture.height);
     shown.draw(|painter| painter.picture(&picture, Point::ZERO));
     shown

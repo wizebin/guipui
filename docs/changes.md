@@ -2,6 +2,17 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- **`Closing::System`** is a Mac logging out, restarting or shutting down, and refusing it stops that. Where you wrote `why == Closing::Quit`,
+  write `why != Closing::Window`.
+- **`closing` and `close_requested`** are heard when the system quits an application on a Mac. `closing` is also heard on `SIGTERM`, on a Mac and
+  Linux.
+- **`takes_focus: false`**: the pointer is followed over such a window while another application is in front, on a Mac.
+- **JPEG, WebP and GIF** pictures are read with the `pictures` feature. `Pixmap::decode_png` and `load_png` are `decode` and `load`.
+- **Laid out again when it has to be**: a list as wide as its rows, as they change, and everything, as a font is loaded.
+- **What takes the focus as a dialog opens** is in view from its first frame.
+
 ## 0.10.0
 
 - **`Window::kind` is gone.** For `Kind::Dock { .. }`, write `on_top: true, every_desktop: true, takes_focus: false`. To be over a Mac's Dock,

@@ -7,12 +7,13 @@ use std::sync::Once;
 use block2::RcBlock;
 use guipui::geometry::Point;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSEvent, NSEventMask, NSEventType, NSPanel, NSRunningApplication, NSView, NSWindow,
     NSWindowCollectionBehavior,
 };
+use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
 use winit::window::Window;
 
 use crate::proxy::Proxy;
@@ -93,9 +94,7 @@ pub fn take_keyboard(window: &dyn Window) {
 /// Gives what's typed back to the application in front.
 pub fn return_keyboard(window: &dyn Window) {
     let Some(main) = MainThreadMarker::new() else { return };
-    // `NSApplication` says it's active whenever a panel of its own has the keyboard.
-    let in_front = NSRunningApplication::currentApplication().isActive();
-    if !in_front && window_of(window).is_some_and(|shown| shown.isKeyWindow()) {
+    if !is_in_front() && window_of(window).is_some_and(|shown| shown.isKeyWindow()) {
         NSApplication::sharedApplication(main).deactivate();
     }
 }
@@ -109,6 +108,35 @@ pub fn pointer_in(window: &dyn Window) -> Option<Point> {
     let scale = window.scale_factor();
     let inside = at.x >= 0.0 && at.y >= 0.0 && at.x < size.width && at.y < size.height;
     inside.then(|| Point::new((at.x * scale) as f32, (at.y * scale) as f32))
+}
+
+/// Whether a press where the pointer is would go to this window. It wouldn't to one that lets the pointer through.
+pub fn is_topmost(window: &dyn Window) -> bool {
+    let Some((main, shown)) = MainThreadMarker::new().zip(window_of(window)) else { return false };
+    NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(NSEvent::mouseLocation(), 0, main) == shown.windowNumber()
+}
+
+/// `NSApplication` says it's active whenever a panel of its own has the keyboard.
+pub fn is_in_front() -> bool {
+    NSRunningApplication::currentApplication().isActive()
+}
+
+/// Keeps the system from slowing this application's timers while it's on, as it may for one that isn't in front. The Mac can
+/// still sleep.
+#[derive(Default)]
+pub struct Awake(Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>);
+
+impl Awake {
+    pub fn set(&mut self, on: bool) {
+        if on && self.0.is_none() {
+            let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep | NSActivityOptions::LatencyCritical;
+            let why = NSString::from_str("The pointer is over a window");
+            self.0 = Some(NSProcessInfo::processInfo().beginActivityWithOptions_reason(options, &why));
+        } else if !on && let Some(activity) = self.0.take() {
+            // SAFETY: it's what the system gave for this, and is only given back once.
+            unsafe { NSProcessInfo::processInfo().endActivity(&activity) };
+        }
+    }
 }
 
 pub fn is_pressing() -> bool {

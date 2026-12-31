@@ -1,6 +1,7 @@
 //! Interfaces made at random, for what nobody thought to test. `GUIPUI_SEEDS=20000` tries more of them.
 
 use std::env;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use guipui::component::{Cx, component};
@@ -32,6 +33,8 @@ const KEYS: [Key; 14] = [
 
 /// A field that no component keeps the text of, as what's typed there would be the difference.
 const STILL: usize = 203;
+/// Of the looks that ask for the focus.
+const AUTOFOCUS: Range<usize> = 44..47;
 
 /// Numbers that are the same every time, so what fails can be tried again.
 struct Dice(u64);
@@ -148,6 +151,10 @@ fn typed(cx: &mut Cx, spec: &Spec) -> Element<()> {
 fn stilled(spec: &Spec) -> Spec {
     let mut looks = spec.looks;
     looks[8] = STILL;
+    // A dialog scrolls to what asks for the focus as it opens, and not to what's added to it later.
+    if AUTOFOCUS.contains(&looks[7]) {
+        looks[7] = 60;
+    }
     if spec.kind == 11 {
         (looks[2], looks[3]) = (60, 60);
     }
@@ -213,7 +220,7 @@ fn made(spec: &Spec) -> Element<()> {
         16..20 => element.min_height(30),
         20..40 => element.on_press(()),
         40..44 => element.selectable(),
-        44..47 => element.autofocus(),
+        look if AUTOFOCUS.contains(&look) => element.autofocus(),
         47..50 => element.focus_scope(),
         50..54 => element.put_away(true),
         _ => element,

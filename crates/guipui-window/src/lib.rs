@@ -108,6 +108,10 @@ use crate::started::Started;
 use crate::system::carry::Carried;
 #[cfg(target_os = "macos")]
 use crate::system::links::Links;
+#[cfg(target_os = "macos")]
+use crate::system::macos::quitting::Quitting;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::system::stopped;
 #[cfg(feature = "tray")]
 use crate::tray::{OnTray, Tray};
 #[cfg(target_arch = "wasm32")]
@@ -701,8 +705,10 @@ pub type Tick = Box<dyn FnMut() -> Option<Duration>>;
 pub enum Closing {
     /// The window's close button, or the keys that do the same.
     Window,
-    /// Quit in a Mac's application menu, or Command and Q.
+    /// Quit in a Mac's application menu or its Dock, or Command and Q.
     Quit,
+    /// A Mac is logging out, restarting or shutting down, and staying open stops that.
+    System,
 }
 
 pub type CloseRequested<M> = Box<dyn FnMut(&mut Ui<M>, Closing) -> bool>;
@@ -969,7 +975,14 @@ fn start<M: Clone + 'static>(
     let Parts { root, on_message, hooks } = parts(waker, &mut window);
     let fonts = window.load_fonts();
     let failed = Failed::default();
-    let host = Box::new(Host::new(window, root, fonts, on_message, hooks, (proxy, hears), failed.clone()));
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Err(why) = stopped::listen(proxy.clone()) {
+        log::warn!("being asked to stop won't be heard: {why}");
+    }
+    let host = Host::new(window, root, fonts, on_message, hooks, (proxy, hears), failed.clone());
+    #[cfg(target_os = "macos")]
+    let (host, _quitting) = Quitting::hear(host);
+    let host = Box::new(host);
     #[cfg(target_arch = "wasm32")]
     match event_loop.into_register() {
         Ok(page) => page.register_app(host),
