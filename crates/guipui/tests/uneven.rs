@@ -246,3 +246,20 @@ fn tiles_flow_again_as_the_width_changes_and_few_are_made() {
     assert_eq!((tile.x, tile.width), (306.0, 92.0));
     assert!(tile.y >= 0.0 && tile.bottom() <= 200.0);
 }
+
+#[test]
+fn it_stays_at_its_start_as_rows_come_to_have_a_height() {
+    for empty in [2, 7] {
+        let page = |first: f32| {
+            let height = move |place: usize| if place < empty { first } else { 56.0 };
+            uneven_list(7, 20, move |place| column().key(format!("row{place}")).height(height(place)))
+                .key("list")
+                .width(100)
+                .height(60)
+        };
+        let mut ui: Ui<()> = Ui::new(VIEW, page(0.0));
+        ui.layout();
+        ui.set_root(page(56.0));
+        assert_eq!(top_of(&mut ui, 0), 0.0, "{empty} were empty");
+    }
+}

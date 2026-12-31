@@ -192,7 +192,7 @@ impl<M: Clone + 'static> Ui<M> {
         for id in around {
             if heard != Point::ZERO
                 && let Some(action) = self.scrolled_on(id, position, heard, notched)
-                && !matches!(action, Action::Nothing)
+                && !action.is_nothing()
             {
                 self.act(action, &mut messages);
                 return Response { messages, consumed: true };

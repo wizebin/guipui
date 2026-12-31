@@ -162,8 +162,16 @@ impl<M> Action<M> {
         }
     }
 
+    pub(crate) fn is_nothing(&self) -> bool {
+        match self {
+            Action::Nothing => true,
+            Action::Batch(actions) => actions.iter().all(Action::is_nothing),
+            _ => false,
+        }
+    }
+
     pub(crate) fn or_else(self, other: impl FnOnce() -> Action<M>) -> Action<M> {
-        if matches!(self, Action::Nothing) { other() } else { self }
+        if self.is_nothing() { other() } else { self }
     }
 }
 
@@ -525,7 +533,7 @@ impl States {
     /// Once everything has been laid out, has those rendered again that asked for a size that's no longer so.
     pub(crate) fn remeasure(&mut self) {
         for (owner, measured) in &self.measured {
-            if measured.values().any(|(place, size)| place.get().size() != *size) {
+            if measured.values().any(|(place, size)| place.size() != *size) {
                 self.dirty.insert(*owner);
             }
         }
@@ -732,7 +740,7 @@ impl<'a> Cx<'a> {
     #[doc(alias = "ResizeObserver")]
     pub fn measured(&mut self, name: &'static str) -> (Place, Size) {
         let (place, size) = self.states.measured.entry(self.id).or_default().entry(name).or_default();
-        *size = place.get().size();
+        *size = place.size();
         (place.clone(), *size)
     }
 

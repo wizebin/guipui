@@ -7,10 +7,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use guipui::component::{Cx, component};
 use guipui::element::{
-    Code, Element, column, grid, hscroll, input, list, row, scroll, stack, text, tiles, uneven_list, wrap,
+    Code, Element, column, grid, hscroll, input, list, native, row, scroll, stack, text, tiles, uneven_list, wrap,
 };
 use guipui::event::{Direction, Event, Key, Modifiers, PointerButton, PointerId, PointerKind};
 use guipui::geometry::{Point, Size};
+use guipui::native::Natives;
 use guipui::paint::{Color, Outline, Paint, Transform};
 use guipui::style::{Align, Float, Justify, Length};
 use guipui::text::fonts::Fonts;
@@ -213,6 +214,7 @@ fn made(spec: &Spec) -> Element<()> {
         1 if looks[8] == STILL => input(WORDS[spec.word]),
         1 => component(typed, spec.clone()),
         2 => text(WORDS[spec.word]).truncate(),
+        4 if spec.word == 7 => native("web", "").children(inside()),
         3 | 4 => column().children(inside()),
         5 | 6 => row().children(inside()),
         7 => stack().children(inside()),
@@ -481,6 +483,9 @@ fn whatever_happens_it_is_as_though_it_were_new() {
                     let id = (!nodes.is_empty()).then(|| nodes[dice.below(nodes.len())].id);
                     ui.set_focus(id);
                 }
+                8 => ui.set_natives(
+                    [Natives::None, Natives::All, Natives::Named(vec!["web".into()].into())][dice.below(3)].clone(),
+                ),
                 _ => happens(&mut ui, &mut dice),
             }
             ui.tick(1.0 / 60.0);

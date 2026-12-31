@@ -1,5 +1,7 @@
 //! What's shown is as it would be if it had just been made.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use guipui::component::{Cx, component};
 use guipui::element::{Element, column, hscroll, input, list, row, scroll, text, uneven_list};
 use guipui::event::Event;
@@ -153,4 +155,26 @@ fn a_handler_is_the_last_one_given_though_nothing_else_changed() {
     assert_eq!(ui.activate_key("one").messages, [2]);
     ui.set_root(column().size(20, 20).key("one"));
     assert!(ui.layout().find("one").unwrap().handlers.is_none());
+}
+
+static RENDERS: AtomicUsize = AtomicUsize::new(0);
+
+fn renders(cx: &mut Cx, _: &()) -> Element<()> {
+    RENDERS.fetch_add(1, Ordering::Relaxed);
+    let (place, _) = cx.measured("whole");
+    column().width(50).height(30.5).place_in(&place)
+}
+
+#[test]
+fn what_is_measured_stays_one_size_as_its_scrolled() {
+    let page = scroll().key("page").fill().child(component(renders, ())).child(column().height(900));
+    let mut ui: Ui<()> = Ui::new(ROOM, page);
+    ui.set_pixel_snap(Some(1.0));
+    ui.layout();
+    let before = RENDERS.load(Ordering::Relaxed);
+    for step in 1..60 {
+        ui.scroll_to("page", f64::from(step) * 0.25);
+        ui.layout();
+    }
+    assert_eq!(RENDERS.load(Ordering::Relaxed), before);
 }

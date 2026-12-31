@@ -228,7 +228,8 @@ impl Room {
         let held = event.modifierFlags() & NSEventModifierFlags::DeviceIndependentFlagsMask;
         let held = held & !NSEventModifierFlags::CapsLock;
         let shifted = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
-        let letter = event.charactersIgnoringModifiers().map(|letters| letters.to_string().to_lowercase());
+        // With Command, some layouts have other letters.
+        let letter = event.characters().map(|letters| letters.to_string().to_lowercase());
         let action: Sel = match letter.as_deref() {
             Some("z") if held == shifted => sel!(redo:),
             _ if held != NSEventModifierFlags::Command => return false,
@@ -328,7 +329,8 @@ define_class!(
 
         #[unsafe(method(canBecomeKeyView))]
         fn can_become_key_view(&self) -> bool {
-            true
+            // The system looks for one to give the focus to as a view is hidden.
+            !self.isHiddenOrHasHiddenAncestor()
         }
 
         #[unsafe(method(becomeFirstResponder))]
@@ -505,8 +507,21 @@ impl MacViews {
         self.give_focus(&ours, focused);
     }
 
+    /// For a window that can't show them any more.
+    pub fn clear(&mut self) {
+        let Some((room, gate)) = self.around.take() else { return };
+        if room.has_focus()
+            && let Some(window) = room.window()
+        {
+            window.makeFirstResponder(Some(&room.ivars().ours));
+        }
+        room.removeFromSuperview();
+        gate.removeFromSuperview();
+        *self = MacViews::default();
+    }
+
     fn give_focus(&mut self, ours: &NSView, focused: Option<NodeId>) {
-        let wanted = focused.filter(|id| self.known.contains_key(id));
+        let wanted = focused.filter(|id| self.known.get(id).is_some_and(|known| known.shown));
         if std::mem::replace(&mut self.focused, wanted) == wanted {
             return;
         }

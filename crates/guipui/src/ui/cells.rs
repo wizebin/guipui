@@ -83,7 +83,7 @@ impl<M: Clone + 'static> Ui<M> {
             clicks: press.clicks,
             modifiers: self.modifiers,
         });
-        let heard = !matches!(action, crate::component::Action::Nothing);
+        let heard = !action.is_nothing();
         self.act(action, messages);
         heard
     }

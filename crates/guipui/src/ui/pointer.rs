@@ -337,7 +337,7 @@ impl<M: Clone + 'static> Ui<M> {
             .filter_map(|id| self.layout.get(id).filter(|node| !node.disabled))
             .filter_map(|node| node.handlers.as_ref()?.context.clone())
             .map(|open| open(&position))
-            .find(|action| !matches!(action, Action::Nothing));
+            .find(|action| !action.is_nothing());
         let Some(open) = open else { return Response::ignored() };
         let mut messages = Vec::new();
         self.act(open, &mut messages);
@@ -753,7 +753,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Something that changes at once is let go of at once.
     pub(super) fn at_once(&self, id: NodeId, action: Action<M>) -> Action<M> {
-        match self.on_let_go(id).filter(|_| !matches!(action, Action::Nothing)) {
+        match self.on_let_go(id).filter(|_| !action.is_nothing()) {
             Some(let_go) => Action::Batch(vec![action, let_go]),
             None => action,
         }

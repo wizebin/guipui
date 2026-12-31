@@ -324,6 +324,11 @@ impl<M: Clone + 'static> Tree<M> {
         self.flush_orphans();
     }
 
+    /// Has every component rendered again, for what they can't tell has changed.
+    pub(crate) fn render_all(&mut self) {
+        self.owners.keys().for_each(|owner| self.components.states.touch(*owner));
+    }
+
     pub(crate) fn rerender(&mut self) {
         self.reclaim();
         loop {

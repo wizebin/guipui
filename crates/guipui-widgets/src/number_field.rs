@@ -30,7 +30,7 @@ pub struct NumberFieldProps<M> {
     pub most: f64,
     /// For an arrow, or a pixel of a drag. Shift makes a drag ten times finer.
     pub step: f64,
-    /// How many decimals it's rounded to. Those that are zero aren't shown.
+    /// How many decimals it's rounded to, which should be enough for a `step`. Those that are zero aren't shown.
     pub places: u32,
     /// Told of every value in a drag. `.on_let_go(..)` on the field, or on anything around it, hears the end of each change.
     pub on_change: Callback<f64, M>,
@@ -108,6 +108,9 @@ fn read(typed: &str) -> Option<f64> {
 
 #[derive(Clone, Copy)]
 struct Drag {
+    /// What Escape puts back.
+    before: f64,
+    /// That, or what was typed since.
     from: f64,
     /// In steps, along with those that don't add up to one yet.
     along: f64,
@@ -149,15 +152,18 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &NumberFieldProp
     let drag = cx.state("drag", || None::<Drag>);
     let (write, hold) = (draft.setter(), drag.setter());
     let (dragged, drafted) = (*drag.get(), draft.get().is_some());
-    let typed = draft.get().as_deref().and_then(read);
+    // What was typed may be as it's shown, which isn't all of it.
+    let typed = draft
+        .get()
+        .as_deref()
+        .and_then(read)
+        .filter(|typed| props.value.is_none_or(|value| props.shown(value) != props.shown(*typed)));
     let written = draft.get().clone().unwrap_or_else(|| props.value.map(|it| props.shown(it)).unwrap_or_default());
     let props = Arc::new(props.clone());
 
     let settle = {
         let props = props.clone();
         move || {
-            // What was typed may be as it's shown, which isn't all of it.
-            let typed = typed.filter(|typed| props.value.is_none_or(|value| props.shown(value) != props.shown(*typed)));
             let change = typed.map(|typed| props.change(props.near(typed)));
             drafted.then(|| (write.set(None), change))
         }
@@ -179,7 +185,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &NumberFieldProp
             _ if key != Key::Escape => None,
             Some(drag) if drag.phase == DragPhase::Moving => {
                 let over = Drag { phase: DragPhase::PutBack, ..drag };
-                Some((hold.set(Some(over)), props.change(drag.from)).into_action())
+                Some((hold.set(Some(over)), props.change(drag.before)).into_action())
             }
             _ => drafted.then(|| write.set(None).into_action()),
         }
@@ -188,9 +194,10 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &NumberFieldProp
         let props = props.clone();
         move |event: &PointerEvent| match (event.phase, dragged) {
             (PointerPhase::Down, _) => {
-                let started = props.value.map(|from| {
+                let started = props.value.map(|before| {
+                    let from = typed.map_or(before, |typed| props.near(typed));
                     let (last, phase) = (event.position.x, DragPhase::Pressed);
-                    hold.set(Some(Drag { from, along: 0.0, last, phase }))
+                    hold.set(Some(Drag { before, from, along: 0.0, last, phase }))
                 });
                 // A finger would bring the keyboard up.
                 let focus = (event.kind != PointerKind::Touch).then(|| focus_key(&*props.name));
@@ -200,7 +207,8 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &NumberFieldProp
             (PointerPhase::Move, None) => Action::Nothing,
             (PointerPhase::Move, Some(drag)) => {
                 let drag = drag.follow(event);
-                let to = props.near(drag.from + drag.steps(event.modifiers.shift) * props.step);
+                let steps = drag.steps(event.modifiers.shift);
+                let to = if steps == 0.0 { drag.from } else { props.near(drag.from + steps * props.step) };
                 let change = (drag.phase == DragPhase::Moving).then(|| (write.set(None), props.change(to)));
                 (hold.set(Some(drag)), change).into_action()
             }

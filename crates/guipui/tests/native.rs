@@ -1,5 +1,6 @@
+use guipui::component::{Cx, component};
 use guipui::element::{Element, column, native, row, scroll, stack, text};
-use guipui::event::{Event, Key, PointerId, PointerKind};
+use guipui::event::{Direction, Event, Key, PointerId, PointerKind};
 use guipui::geometry::{Point, Rect, Size};
 use guipui::native::{Data, Natives};
 use guipui::paint::Color;
@@ -199,4 +200,38 @@ fn a_finger_on_it_while_what_its_in_glides_is_for_that() {
     ui.handle(Event::PointerDown { pointer, position: touched, kind });
     ui.handle(Event::PointerUp { pointer, position: touched });
     assert!(!ui.coasting() && ui.native_at(touched).is_some());
+}
+
+#[test]
+fn arrows_go_past_one_that_tab_goes_into() {
+    let field = |key: &str| row().key(key).size(20, 20).on_press(key.to_owned());
+    let page = row().child(field("before")).child(web().size(20, 20)).child(field("after"));
+    let mut ui = Ui::new(Size::new(100.0, 100.0), page);
+    ui.set_natives(Natives::Named(["web".into()].into()));
+    ui.focus_key("before");
+    ui.handle(Event::Nav(Direction::Right));
+    assert_eq!(ui.focused_key().as_deref(), Some("after"));
+}
+
+fn holder(_: &mut Cx, _: &()) -> View {
+    web().child(text("Instead").key("instead"))
+}
+
+#[test]
+fn which_there_are_can_change_later_for_those_in_components() {
+    let mut ui = Ui::new(Size::new(100.0, 100.0), column().child(component(holder, ())));
+    for there in [false, true, false] {
+        ui.set_natives(there);
+        assert_eq!(ui.rect_of("instead").is_none(), there);
+        assert_eq!(ui.check(), Ok(()));
+    }
+}
+
+#[test]
+fn only_one_that_the_host_has_is_asked_to_go_back() {
+    let mut ui = Ui::new(Size::new(100.0, 100.0), web());
+    ui.set_natives(Natives::Named(["map".into()].into()));
+    assert_eq!(ui.native_back(&[]), None);
+    ui.set_natives(true);
+    assert!(ui.native_back(&[]).is_some());
 }

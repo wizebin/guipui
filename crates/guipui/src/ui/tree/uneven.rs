@@ -311,7 +311,8 @@ impl<M: Clone + 'static> Tree<M> {
             let from = (heights.start(*row) - offset) as f32;
             from >= 0.0 && from < view
         };
-        let row = (first..last).find(whole).unwrap_or(first);
+        // At the very start it stays there, whatever comes to have a height.
+        let row = if offset == 0.0 { 0 } else { (first..last).find(whole).unwrap_or(first) };
         let from = (heights.start(row) - offset) as f32;
         let known = wanted.iter().position(|wanted| *wanted == row).map(|place| self.at(rows[place]).id);
         let starts: Vec<f32> = wanted.iter().map(|row| (heights.start(*row) - base) as f32).collect();

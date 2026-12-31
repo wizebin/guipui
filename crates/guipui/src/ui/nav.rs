@@ -67,7 +67,8 @@ impl<M: Clone + 'static> Ui<M> {
 
     pub(super) fn members(&self, group: Option<usize>) -> Vec<usize> {
         let mut members: Vec<usize> = Vec::new();
-        for index in self.focus_order() {
+        // Tab alone goes into the system's own views.
+        for index in self.focus_order().into_iter().filter(|index| self.layout.nodes[*index].takes_focus()) {
             let mut member = index;
             let mut holder = self.group_of(member);
             while holder != group {

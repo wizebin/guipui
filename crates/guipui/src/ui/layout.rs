@@ -10,7 +10,7 @@ use std::any::TypeId;
 use crate::component::{Cx, Provided, Render, Screen, States};
 use crate::element::handlers::Handlers;
 use crate::element::{Element, InputContent, Motion, Shading, TextContent, TextEntry};
-use crate::geometry::{Axis, Insets, Point, Rect};
+use crate::geometry::{Axis, Insets, Point, Rect, Size};
 use crate::group::Group;
 use crate::id::{IdMap, NodeId, made_by};
 use crate::native::Native;
@@ -63,15 +63,20 @@ pub enum Content {
 /// Where an element was last laid out, for whatever happens later to read. Keep one with `cx.memo` and give it to an
 /// element with `.place_in`. Motion and transforms aren't in it.
 #[derive(Clone, Debug, Default)]
-pub struct Place(Arc<Mutex<Rect>>);
+pub struct Place(Arc<Mutex<(Rect, Size)>>);
 
 impl Place {
     pub fn get(&self) -> Rect {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).0
     }
 
-    pub(crate) fn set(&self, rect: Rect) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = rect;
+    /// Before it's rounded to whole pixels, which can differ as it moves.
+    pub(crate) fn size(&self) -> Size {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).1
+    }
+
+    pub(crate) fn set(&self, rect: Rect, size: Size) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = (rect, size);
     }
 }
 

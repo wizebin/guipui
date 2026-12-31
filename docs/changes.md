@@ -7,12 +7,14 @@ Any version may break the last. This says what to change for each, then what's n
 - **`cx.measured("name")`** gives a `Place` for one of a component's elements and how large that is, and renders the component again when it
   changes. A `line_chart` draws itself at a new width at once.
 - **Views of the Mac's own**, such as a web page, for `native` elements, with `guipui_window::mac_view`. See [native](native.md#on-a-mac).
-- **`ui.set_natives`** also takes the names a host has views for. What's in any other `native` element is shown.
+- **`ui.set_natives`** also takes the names a host has views for. What's in any other `native` element is shown. It can be
+  called at any time.
 - **`desktop_blur`** is in its place in a window with a `Zoom`.
 - **`Ui::check()`** lays everything out from nothing in a test, and says how what's shown differs from that. `GUIPUI_CHECK=1` does it for every
   layout in a debug build.
 - **Lists of uneven rows**: one that becomes empty no longer asks for its first row, and one with no height of its own is as long as its rows
-  once they're known. A row kept out of view for the focus has the right place, and goes when the focus is gone from it.
+  once they're known. One at its start stays there as empty rows come to have a height. A row kept out of
+  view for the focus has the right place, and goes when the focus is gone from it.
 - **A list as wide as its first row** follows that row wherever its width comes from, such as `Fill` in a row that scrolls.
 - **The menu on text** closes once what it was on is gone or has become something else, and shows what can be done now.
 - **A right click** that moves the focus no longer opens the menu of something else, or ends the application.

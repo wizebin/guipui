@@ -379,9 +379,8 @@ impl Renderer {
     }
 
     fn show(&mut self, picture: Picture, view: wgpu::TextureView) {
-        let picture = Some(picture);
-        self.groups.remove(&picture);
-        self.pictures.extend(picture.map(|picture| (picture, view)));
+        self.groups.remove(&Some(picture.clone()));
+        self.pictures.insert(picture, view);
     }
 
     /// Lets go of a picture's memory. Whatever still shows it draws nothing there.

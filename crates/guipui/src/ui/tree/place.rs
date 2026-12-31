@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::element::{Kind, Rows};
@@ -520,7 +521,7 @@ impl<M: Clone + 'static> Tree<M> {
             wanted.push(cell);
             self.at_mut(index).kept_for_focus = true;
         }
-        let built: std::collections::HashMap<(usize, usize), usize> =
+        let built: HashMap<(usize, usize), usize> =
             if stale { Default::default() } else { old_cells.into_iter().zip(old.iter().copied()).collect() };
         let outside = self.enter(index);
         let mut children = Vec::with_capacity(wanted.len());
@@ -533,7 +534,7 @@ impl<M: Clone + 'static> Tree<M> {
                 self.reconcile(Some(index), &cell, cell_id, &cell_scope)
             }));
         }
-        let kept: std::collections::HashSet<usize> = children.iter().copied().collect();
+        let kept: HashSet<usize> = children.iter().copied().collect();
         for child in old {
             if !kept.contains(&child) {
                 self.unmount(child);

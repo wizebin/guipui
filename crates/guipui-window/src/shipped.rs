@@ -28,7 +28,7 @@ const FOLDER: &str = "shipped";
 pub enum LoadError {
     /// It might lead out of the folder: use parts with `/` between them, none of which begins with a dot.
     BadPath(String),
-    /// The application has no `shipped` folder. A page and a phone can't tell that from `NotFound`.
+    /// The application has no `shipped` folder. A page and Android can't tell that from `NotFound`.
     NoFolder,
     NotFound(String),
     Failed {

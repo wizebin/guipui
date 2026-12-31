@@ -28,6 +28,7 @@ impl<M: Clone + 'static> Ui<M> {
         let natives = natives.into();
         if natives != self.tree.natives {
             self.tree.natives = natives;
+            self.tree.render_all();
             self.rebuild = true;
         }
     }
@@ -94,7 +95,8 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub fn is_native(&mut self, id: NodeId) -> bool {
-        self.layout().get(id).is_some_and(|node| node.native.is_some())
+        self.refresh();
+        self.layout.get(id).is_some_and(|node| self.tree.natives.have(&node.native))
     }
 
     /// A host calls this as a view takes the focus, such as when it's touched. It's where it's wanted already, so nothing
@@ -109,8 +111,9 @@ impl<M: Clone + 'static> Ui<M> {
     /// while something is open over them, or once all of them are among `stayed`, having had nothing to go back to.
     pub fn native_back(&mut self, stayed: &[NodeId]) -> Option<NodeId> {
         self.refresh();
-        let asks = |node: &Node<M>| node.native.is_some() && node.is_visible() && !stayed.contains(&node.id);
-        let node = &self.layout.nodes[self.goes_back_to(asks).filter(|_| self.tree.natives != Natives::None)?];
+        let asks =
+            |node: &Node<M>| self.tree.natives.have(&node.native) && node.is_visible() && !stayed.contains(&node.id);
+        let node = &self.layout.nodes[self.goes_back_to(asks)?];
         asks(node).then_some(node.id)
     }
 

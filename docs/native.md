@@ -230,6 +230,9 @@ Guipui.view("web") { view ->
 - For a test, `ui.set_natives(true)` and then `ui.native_views()` says which there are and where, and `ui.native_told(..)` speaks for one.
   `Called::view` is the key of the view that a call was for.
 
+In an Android emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
+[`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both, and the page on a Mac.
+
 ### On a Mac
 
 The view is made in Rust with [`objc2`](https://docs.rs/objc2). Say what makes it before the application is run:
@@ -267,9 +270,6 @@ mac_view("web", |main, _teller| Page(unsafe { WKWebView::new(main) }));
 - The wheel is for what the element is in wherever the view passes it on, as most that don't scroll do. A `WKWebView` keeps it, even at its
   page's end.
 - A window drawn without a GPU shows what's in the element.
-
-In an Android emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
-[`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both, and the page on a Mac.
 
 ## On a desk, and in a test
 

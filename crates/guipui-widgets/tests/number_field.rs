@@ -133,6 +133,16 @@ fn escape_puts_a_drag_back_and_the_rest_of_it_does_nothing() {
 }
 
 #[test]
+fn a_drag_goes_on_from_what_is_typed() {
+    let mut page = Page::new(10.0);
+    page.write("50");
+    page.down();
+    assert_eq!(page.to(4.0), [Set(50.0)]);
+    assert_eq!(page.to(6.0), [Set(52.0)]);
+    assert_eq!(page.press(Key::Escape), [Set(10.0)]);
+}
+
+#[test]
 fn what_is_typed_is_taken_on_enter_and_as_the_focus_leaves() {
     let mut page = Page::new(10.0);
     page.write("12,345");
@@ -164,6 +174,8 @@ fn a_value_with_more_decimals_than_show_is_left_alone() {
     assert_eq!(page.written(), "0.33");
     page.write("0.33");
     assert!(!page.press(Key::Enter).iter().any(|told| matches!(told, Set(_))));
+    page.down();
+    assert_eq!(page.to(4.0), [], "a drag that hasn't gone a step");
     assert_eq!(Page::new(-0.001).written(), "0");
 }
 

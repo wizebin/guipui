@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
-use guipui::component::{Cx, Emitter, component};
-use guipui::element::{Element, column, row, text};
+use guipui::component::{Action, Cx, Emitter, component};
+use guipui::element::{Element, column, input, row, text};
 use guipui::geometry::Size;
 use guipui::ui::Ui;
 
@@ -115,4 +115,17 @@ fn a_component_mapped_by_something_that_holds_nothing_is_rendered_once() {
     ui.layout();
     assert_eq!(RENDERS.load(Ordering::Relaxed), 1);
     assert!(ui.activate_key("nothing").messages.is_empty());
+}
+
+fn quiet(_: &mut Cx, _: &()) -> Element<&'static str> {
+    input("").key("field").on_own_focus(|_| Action::Nothing)
+}
+
+#[test]
+fn nothing_is_let_go_of_when_two_that_hear_the_focus_do_nothing() {
+    let field = column().on_let_go("let go").child(component(quiet, ()).on_own_focus(|_| Action::Nothing));
+    let mut ui = ui(column().child(field).child(row().key("other").size(50, 20).on_press("other")));
+    ui.focus_key("field");
+    ui.layout();
+    assert_eq!(ui.click_key("other").messages, ["other"]);
 }

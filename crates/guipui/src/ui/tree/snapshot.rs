@@ -84,7 +84,7 @@ impl<M: Clone + 'static> Tree<M> {
         let rect = Rect::new(corner.x, corner.y, node.size.width, node.size.height);
         let rect = taken.snap.map_or(rect, |scale| snapped(rect, scale));
         if node.gist.placed_in {
-            node.props.place.iter().for_each(|told| told.set(rect));
+            node.props.place.iter().for_each(|told| told.set(rect, node.size));
         }
         let track = |geometry: Geometry| {
             let Geometry { axis, viewport, edge, content, .. } = geometry;

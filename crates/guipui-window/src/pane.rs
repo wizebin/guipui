@@ -714,6 +714,9 @@ impl<M: Clone + 'static> Pane<M> {
         if let Some(names) = names() {
             let shows = matches!(open.screen, Screen::Gpu { .. });
             self.ui.set_natives(if shows { Natives::Named(names) } else { Natives::None });
+            if !shows {
+                self.mac_views.clear();
+            }
         }
         let commands = self.ui.display_list();
         #[cfg(any(target_os = "ios", target_os = "android"))]

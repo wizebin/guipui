@@ -145,7 +145,7 @@ impl<M: Clone + 'static> Ui<M> {
             Some(told(Some(&self.item_over(index)?)))
         };
         let mut answers = takers.iter().map(|index| (*index, answer(*index)));
-        let heard = answers.find(|(_, answer)| !matches!(answer, Some(Action::Nothing)));
+        let heard = answers.find(|(_, answer)| !answer.as_ref().is_some_and(Action::is_nothing));
         let (taker, action) = heard.unwrap_or((takers.first().copied().unwrap_or_default(), None));
         let over = (!takers.is_empty()).then(|| self.layout.nodes[taker].id);
         let before = self.lifted.as_mut().and_then(|lifted| std::mem::replace(&mut lifted.over, over));
@@ -174,13 +174,13 @@ impl<M: Clone + 'static> Ui<M> {
         }
         let receive = |index: usize| {
             let receive = self.layout.nodes[index].handlers.as_ref()?.item_drop.as_ref()?;
-            Some(receive(&self.item_over(index)?)).filter(|action| !matches!(action, Action::Nothing))
+            Some(receive(&self.item_over(index)?)).filter(|action| !action.is_nothing())
         };
         let taken = takers.into_iter().find_map(receive);
         let from = self.lifted.as_ref().and_then(|lifted| self.layout.get(lifted.id));
         let told = from.and_then(|node| node.handlers.as_ref()?.item_let_go.as_ref());
         let end = ItemEnd { position: at, taken: taken.is_some() };
-        let heard = told.map(|told| told(&end)).filter(|action| !matches!(action, Action::Nothing));
+        let heard = told.map(|told| told(&end)).filter(|action| !action.is_nothing());
         let mut response = self.put_back();
         if taken.is_some() || heard.is_some() {
             self.returning = None;
