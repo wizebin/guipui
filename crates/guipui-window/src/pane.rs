@@ -64,7 +64,7 @@ use crate::store::check;
 #[cfg(target_os = "macos")]
 use crate::system::macos::desktop_blur::DesktopBlurs;
 #[cfg(target_os = "macos")]
-use crate::system::macos::{self, dock};
+use crate::system::macos::{self, floating};
 use crate::viewport::Shown;
 #[cfg(target_arch = "wasm32")]
 use crate::web::reader::Adapter;
@@ -72,7 +72,7 @@ use crate::web::reader::Adapter;
 use crate::web::typing;
 #[cfg(target_arch = "wasm32")]
 use crate::web::{SystemClipboard, canvas, hear_files, make_graphics, page};
-use crate::{Clock, Frames, Kind, Request, Waker, Wakes, Window};
+use crate::{Clock, Frames, Request, Waker, Wakes, Window};
 
 const SHOT_FRAME: u32 = 30;
 /// Between frames that are drawn without the GPU, on a display that doesn't say how often it shows one.
@@ -137,7 +137,7 @@ pub struct Pane<M: Clone> {
     pub desktop_blurs: DesktopBlurs,
     /// The system was told where what's typed goes.
     typing: bool,
-    /// For a dock, which has it only while there's something to type in or for Escape to close.
+    /// For one that leaves the focus, while there's something to type in or for Escape to close.
     #[cfg(target_os = "macos")]
     holds_keyboard: bool,
     cursor: Cursor,
@@ -209,8 +209,8 @@ fn placed(attributes: WindowAttributes, settings: &Window, display: Option<&Moni
 impl Window {
     pub(crate) fn reveal(&self, window: &dyn WinitWindow, visible: bool) {
         #[cfg(target_os = "macos")]
-        if visible && self.kind != Kind::Usual {
-            return dock::show(window);
+        if visible && !self.takes_focus {
+            return floating::show(window);
         }
         window.set_visible(visible);
     }
@@ -370,7 +370,7 @@ impl<M: Clone> Pane<M> {
             .with_visible(settings.visible && !settings.accessible && !settings.cover)
             .with_window_level(level(settings.on_top));
         #[cfg(target_os = "macos")]
-        if settings.kind != Kind::Usual {
+        if !settings.takes_focus {
             let own = WindowAttributesMacOS::default().with_panel(true).with_has_shadow(false);
             attributes = attributes.with_platform_attributes(Box::new(own)).with_visible(false);
         }
@@ -409,9 +409,7 @@ impl<M: Clone> Pane<M> {
         }
         let window: Shared = Arc::from(event_loop.create_window(attributes).map_err(|why| why.to_string())?);
         #[cfg(target_os = "macos")]
-        if let Kind::Dock { above, over_full_screen } = settings.kind {
-            dock::settle(&*window, above, over_full_screen);
-        }
+        floating::settle(&*window, settings);
         // Screen readers have to be told of a window before it's first shown.
         let access = settings.accessible.then(|| {
             #[cfg(target_arch = "wasm32")]
@@ -430,7 +428,7 @@ impl<M: Clone> Pane<M> {
             adapter.map(|adapter| Access { adapter, bridge: Bridge::new(WINDOW_NODE), listening: false })
         });
         let access = access.flatten();
-        if !settings.accessible && settings.kind != Kind::Usual && !settings.cover {
+        if !settings.accessible && !settings.takes_focus && !settings.cover {
             settings.reveal(&*window, settings.visible);
         }
         #[cfg(target_arch = "wasm32")]
@@ -721,11 +719,11 @@ impl<M: Clone> Pane<M> {
             open.window.request_ime_update(ImeRequest::Disable).ok();
         }
         #[cfg(target_os = "macos")]
-        if self.settings.kind != Kind::Usual {
+        if !self.settings.takes_focus {
             let wants = self.typing || self.ui.is_open();
             match (std::mem::replace(&mut self.holds_keyboard, wants), wants) {
-                (false, true) => dock::take_keyboard(&*open.window),
-                (true, false) => dock::return_keyboard(&*open.window),
+                (false, true) => floating::take_keyboard(&*open.window),
+                (true, false) => floating::return_keyboard(&*open.window),
                 _ => {}
             }
         }

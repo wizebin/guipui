@@ -1085,7 +1085,8 @@ These methods of `App` hear of the rest:
 | `display` | The screen to open in the middle of, by its id in `windows.displays()`. |
 | `cover: true` | Covers that screen, menu bar and all. |
 | `on_top: true` | Stays over other windows. |
-| `kind` | `Kind::Dock { above, over_full_screen }` makes it part of a Mac's desktop. See [below](#a-window-thats-part-of-the-desktop). |
+| `every_desktop: true` | Shows on every desktop, and stays out of Mission Control, on a Mac. |
+| `takes_focus: false` | The application in front stays there, on a Mac. See [below](#a-window-that-floats). |
 | `passes_through: true` | What's behind gets the presses, scrolling and dragged files that nothing in the interface takes. Only on a Mac. |
 | `visible: false` | Opens hidden, to show later. |
 | `in_dock: false` | Stays out of the Dock or taskbar. |
@@ -1112,9 +1113,9 @@ or to stay in the tray. `Request::Close` closes it without asking. The others ar
 `ClickThrough` (the pointer goes to what's behind), `ShowFile` (in the file manager) and `Drag` (from a press on your own title bar, moves the window with the
 pointer). `Visit` opens a web page in the user's browser.
 
-### A window that's part of the desktop
+### A window that floats
 
-A dock, a shelf or a pet that walks about is a clear window with something in it:
+A palette, a shelf or a pet that walks about, on a Mac:
 
 ```rust
 let window = Window {
@@ -1122,24 +1123,20 @@ let window = Window {
     transparent: true,
     decorated: false,
     in_dock: false,
-    kind: Kind::Dock { above: 1, over_full_screen: false },
+    on_top: true,
+    every_desktop: true,
+    takes_focus: false,
     passes_through: true,
     ..Window::default()
 };
 ```
 
-- `Kind::Dock` is over other windows and on every space, and Mission Control leaves it out. `above` counts from the system's own Dock.
-  Whatever application is in front stays there as this is shown and pressed. A field in it can still be typed in, and takes the
-  keyboard only while it has the focus. So does whatever has `on_dismiss` while it's shown, for Escape and the arrows to reach a menu.
-  Leave that off what only the pointer opens, such as a label.
-- `passes_through` looks at what's under the pointer after everything has moved. Something takes the pointer if it hears of presses,
-  hovering, scrolling or the like, or has `blocks_pointer`. While anything with `on_dismiss` is open, all of the window does.
-- A press on another application closes what has `on_dismiss` in a dock, as it does for the system's own menus.
-- `.desktop_blur(Material::Menu)` on an element blurs the desktop behind it, in its own rounded shape. Give it a background that's partly
-  clear.
-- `free` of a display in `windows.displays()` is what the menu bar and the Dock leave of it. `App::windows` is called again as displays change.
-
-On other systems it's a usual window, and nothing passes through it.
+- With `takes_focus: false`, a field takes the keyboard while it has the focus, and what has `on_dismiss` while it's open. A press on
+  another application closes the latter.
+- With `passes_through`, what hears presses, hovering or scrolling, or has `blocks_pointer`, takes the pointer. While anything with
+  `on_dismiss` is open, the whole window does.
+- `.desktop_blur(Material::Menu)` blurs the desktop behind an element with a partly clear background.
+- `free` of a display in `windows.displays()` is what the menu bar and the Dock leave of it. `App::windows` is called as displays change.
 
 ### Links into it
 

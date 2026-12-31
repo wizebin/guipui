@@ -29,7 +29,7 @@ They're yours to change, and nothing writes over them.
 - macOS stops an application that uses the microphone, the camera and the like with no reason given. Say why in `Info.plist`, as with
   `NSMicrophoneUsageDescription`.
 - For [links into it](guide.md#links-into-it), add `CFBundleURLTypes`.
-- One that lives in the menu bar or is a dock has `LSUIElement` set to true there as well as `in_dock: false`, or its icon is seen in the
+- One that lives in the menu bar has `LSUIElement` set to true there as well as `in_dock: false`, or its icon is seen in the
   Dock as it starts.
 
 ## Giving it to others

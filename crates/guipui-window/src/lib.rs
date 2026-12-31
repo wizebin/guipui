@@ -191,22 +191,6 @@ impl Zoom {
     }
 }
 
-/// What part a window plays on the desktop.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Kind {
-    #[default]
-    Usual,
-    /// Part of the desktop, as a Mac's Dock is. It's over other windows, on every space, and out of Mission Control. Showing and pressing it leaves the application that's in front there, and a field
-    /// in it that has the focus is still typed in. Only a Mac has these, and elsewhere it's a usual window.
-    Dock {
-        /// How many levels it's above the system's own Dock, or below with less than none.
-        above: i32,
-        /// Whether it's also over an application that fills the screen.
-        over_full_screen: bool,
-    },
-}
-
 /// How a window opens. Begin with `..Window::default()`.
 pub struct Window {
     /// In the title bar, and on the tab of a browser.
@@ -250,7 +234,11 @@ pub struct Window {
     pub transparent: bool,
     /// Stays over other windows.
     pub on_top: bool,
-    pub kind: Kind,
+    /// Shows on every desktop, and stays out of Mission Control, on a Mac.
+    pub every_desktop: bool,
+    /// Off leaves the application in front there as this is shown and pressed, on a Mac. A field in it takes the keyboard while
+    /// it has the focus, and so does what has `on_dismiss` while it's open.
+    pub takes_focus: bool,
     /// Presses, scrolling and dragged files go to what's behind wherever nothing in the interface takes them, as beside
     /// something that floats with no window to be seen. Only on a Mac.
     pub passes_through: bool,
@@ -411,7 +399,8 @@ impl Default for Window {
             resizable: true,
             transparent: false,
             on_top: false,
-            kind: Kind::default(),
+            every_desktop: false,
+            takes_focus: true,
             passes_through: false,
             visible: true,
             fills_edges: false,
@@ -932,7 +921,7 @@ fn start<M: Clone + 'static>(
         if !window.in_dock {
             builder.with_activation_policy(ActivationPolicy::Accessory);
         }
-        if window.kind != Kind::Usual {
+        if !window.takes_focus {
             builder.with_activate_ignoring_other_apps(false);
         }
     }

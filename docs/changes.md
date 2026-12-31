@@ -4,8 +4,11 @@ Any version may break the last. This says what to change for each, then what's n
 
 ## Next
 
+- **`Window::kind` is gone.** For `Kind::Dock { .. }`, write `on_top: true, every_desktop: true, takes_focus: false`. To be over a Mac's Dock,
+  set the level of the `NSWindow`.
 - **A tab in a `dock` keeps its state** while it's hidden.
 - **`.put_away(true)`** leaves an element out and keeps its state. `Style` has `put_away` too.
+- On a Mac, a usual window hears the keyboard beside one that leaves the focus.
 
 ## 0.9.0
 

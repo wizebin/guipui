@@ -1,5 +1,5 @@
 pub mod desktop_blur;
-pub mod dock;
+pub mod floating;
 pub mod screens;
 
 use std::collections::HashSet;

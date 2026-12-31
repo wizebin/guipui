@@ -1,4 +1,4 @@
-//! Windows that are part of the desktop, as the Dock is, and pressing through a window.
+//! Windows that float over the desktop, and pressing through them.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -8,19 +8,17 @@ use block2::RcBlock;
 use guipui::geometry::Point;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::{MainThreadMarker, ffi, sel};
+use objc2::{ClassType, MainThreadMarker, ffi, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventMask, NSEventType, NSPanel, NSRunningApplication, NSWindow,
+    NSApplication, NSEvent, NSEventMask, NSEventType, NSPanel, NSRunningApplication, NSView, NSWindow,
     NSWindowCollectionBehavior,
 };
 use winit::window::Window;
 
-use crate::Wake;
 use crate::proxy::Proxy;
 use crate::system::macos::view;
+use crate::{Wake, Window as Settings};
 
-/// `kCGDockWindowLevel`, which hasn't moved since there was a Dock.
-const DOCK_LEVEL: isize = 20;
 /// How near the pointer has to come for it to matter to a window, as it may be moving fast.
 const NEAR: f64 = 64.0;
 
@@ -28,12 +26,20 @@ fn window_of(window: &dyn Window) -> Option<Retained<NSWindow>> {
     view(window)?.window()
 }
 
-/// A view that can be typed in has its panel take the keyboard at any press, and winit's always can be. Only a field needs
-/// it, and it asks.
+/// winit's view can be typed in, so any press gives its panel the keyboard. This has only a field ask for it. The class is
+/// every window's, so those that aren't such panels answer as `NSView` does.
 fn leave_keyboard(class: &AnyClass) {
     static TOLD: Once = Once::new();
-    extern "C-unwind" fn needs_keyboard(_view: *mut AnyObject, _asked: Sel) -> Bool {
-        Bool::NO
+    extern "C-unwind" fn needs_keyboard(view: *mut AnyObject, _asked: Sel) -> Bool {
+        // SAFETY: AppKit asks this of a live view, on the main thread, and the class is one of its views.
+        let view = unsafe { &*view.cast::<NSView>() };
+        let window = view.window();
+        let panel = window.as_ref().and_then(|window| window.downcast_ref::<NSPanel>());
+        if panel.is_some_and(|panel| panel.becomesKeyOnlyIfNeeded()) {
+            return Bool::NO;
+        }
+        // SAFETY: `NSView` has this, and is the view's superclass.
+        unsafe { msg_send![super(view, NSView::class()), needsPanelToBecomeKey] }
     }
     TOLD.call_once(|| {
         let answer: extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool = needs_keyboard;
@@ -47,27 +53,24 @@ fn leave_keyboard(class: &AnyClass) {
     });
 }
 
-/// Has it behave as the Dock does. It has to have been made a panel, and not to have been shown.
-pub fn settle(window: &dyn Window, above: i32, over_full_screen: bool) {
+/// One that leaves the focus has to have been made a panel. None may have been shown.
+pub fn settle(window: &dyn Window, settings: &Settings) {
     let Some((view, shown)) = view(window).zip(window_of(window)) else { return };
-    leave_keyboard(view.class());
-    let full = if over_full_screen {
-        NSWindowCollectionBehavior::FullScreenAuxiliary
-    } else {
-        NSWindowCollectionBehavior::FullScreenNone
-    };
-    shown.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | full
-            | NSWindowCollectionBehavior::Transient
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
-    shown.setHidesOnDeactivate(false);
-    if let Some(panel) = shown.downcast_ref::<NSPanel>() {
-        // Only a field that's typed in needs the keyboard, and it asks.
-        panel.setBecomesKeyOnlyIfNeeded(true);
+    if settings.every_desktop {
+        shown.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenNone
+                | NSWindowCollectionBehavior::Transient
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
     }
-    shown.setLevel(DOCK_LEVEL + above as isize);
+    if !settings.takes_focus {
+        leave_keyboard(view.class());
+        shown.setHidesOnDeactivate(false);
+        if let Some(panel) = shown.downcast_ref::<NSPanel>() {
+            panel.setBecomesKeyOnlyIfNeeded(true);
+        }
+    }
 }
 
 /// Shows it, and leaves the application that's in front there.

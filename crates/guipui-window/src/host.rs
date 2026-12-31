@@ -87,7 +87,7 @@ use crate::system::carry_out::carry_out;
 #[cfg(target_os = "macos")]
 use crate::system::macos::Covers;
 #[cfg(target_os = "macos")]
-use crate::system::macos::dock::{self, Watch};
+use crate::system::macos::floating::{self, Watch};
 #[cfg(target_os = "macos")]
 use crate::system::macos::screens::Changes;
 use crate::system::pen::pen_pressure;
@@ -111,9 +111,8 @@ use crate::web::typing::{follow, typed};
 #[cfg(target_arch = "wasm32")]
 use crate::web::{name_page, page_showing};
 use crate::{
-    Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, Kind, OnLink, OnMessage, OnPads,
-    OnPreferences, OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick, Wake,
-    Window,
+    Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
+    OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick, Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
@@ -574,13 +573,13 @@ impl<M: Clone> Host<M> {
         }
     }
 
-    /// Closes what a press outside of it does, as a dock keeps no focus for it to lose.
+    /// Closes what a press outside of it does, as one that leaves the focus has none to lose.
     #[cfg(target_os = "macos")]
     fn pressed_elsewhere(&mut self) {
         let (pointer, position) = (PointerId::MOUSE, Point::new(f32::MIN, f32::MIN));
         for at in 0..=self.windows.panes.len() {
             let pane = self.pane(at);
-            if pane.settings.kind != Kind::Usual && pane.open.is_some() && pane.ui.is_open() {
+            if !pane.settings.takes_focus && pane.open.is_some() && pane.ui.is_open() {
                 self.handle(at, Event::PointerDown { pointer, position, kind: PointerKind::Mouse });
                 self.handle(at, Event::PointerUp { pointer, position });
             }
@@ -592,18 +591,18 @@ impl<M: Clone> Host<M> {
     #[cfg(target_os = "macos")]
     fn let_through(&mut self) -> Option<Duration> {
         let panes = || std::iter::once(&self.main).chain(&self.windows.panes);
-        let watches = |pane: &Pane<M>| pane.settings.passes_through || pane.settings.kind != Kind::Usual;
+        let watches = |pane: &Pane<M>| pane.settings.passes_through || !pane.settings.takes_focus;
         if !panes().any(|pane| watches(pane) && pane.open.is_some()) {
             self.watch = None;
             return None;
         }
-        dock::watch(
+        floating::watch(
             panes()
                 .filter(|pane| pane.settings.passes_through)
                 .filter_map(|pane| pane.open.as_ref().map(|open| &*open.window)),
         );
         self.watch.get_or_insert_with(|| Watch::new(self.proxy.clone()));
-        let pressing = dock::is_pressing();
+        let pressing = floating::is_pressing();
         for at in 0..=self.windows.panes.len() {
             let pane = self.pane(at);
             let Some(window) = pane.open.as_ref().map(|open| open.window.clone()) else { continue };
@@ -611,7 +610,7 @@ impl<M: Clone> Host<M> {
                 continue;
             }
             let scale = pane.scale();
-            let place = dock::pointer_in(&*window).map(|at| Point::new(at.x / scale, at.y / scale));
+            let place = floating::pointer_in(&*window).map(|at| Point::new(at.x / scale, at.y / scale));
             pane.pressing &= pressing;
             let wanted = pane.pressing
                 || place.is_some_and(|place| pane.ui.claims(place) || pressing && pane.ui.takes_files(place));
@@ -627,7 +626,7 @@ impl<M: Clone> Host<M> {
                 self.handle(at, Event::PointerMove { pointer: PointerId::MOUSE, position, kind: PointerKind::Mouse });
             }
         }
-        (pressing && dock::is_near()).then_some(DRAG_POLL)
+        (pressing && floating::is_near()).then_some(DRAG_POLL)
     }
 
     /// Opens the main window, or on Android draws again on what's given back after being left.
@@ -1115,7 +1114,7 @@ impl<M: Clone> Host<M> {
             }
             Request::Visible(visible) => pane.settings.reveal(&**window, visible),
             #[cfg(target_os = "macos")]
-            Request::Focus if pane.settings.kind != Kind::Usual => dock::take_keyboard(&**window),
+            Request::Focus if !pane.settings.takes_focus => floating::take_keyboard(&**window),
             Request::Focus => {
                 window.set_minimized(false);
                 window.focus_window();
@@ -1147,7 +1146,7 @@ impl<M: Clone> Host<M> {
             #[cfg(not(target_os = "macos"))]
             Request::Cover(cover) => window.set_fullscreen(cover.then_some(Fullscreen::Borderless(None))),
             // What it is says how high it is.
-            Request::OnTop(_) if pane.settings.kind != Kind::Usual && cfg!(target_os = "macos") => {}
+            Request::OnTop(_) if !pane.settings.takes_focus && cfg!(target_os = "macos") => {}
             Request::OnTop(on_top) => window.set_window_level(level(on_top)),
             Request::ClickThrough(through) => {
                 window.set_cursor_hittest(!through).ok();
