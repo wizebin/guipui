@@ -2,7 +2,7 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.10.0
 
 - **`Window::kind` is gone.** For `Kind::Dock { .. }`, write `on_top: true, every_desktop: true, takes_focus: false`. To be over a Mac's Dock,
   set the level of the `NSWindow`.
