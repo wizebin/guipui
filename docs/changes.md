@@ -2,7 +2,7 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.12.1
 
 - **Undo and redo** in a field with nothing to undo or redo are left to your commands, as after a `number_field` is dragged.
 - **`history.end_run_at(&now)`** ends a run, and leaves no step if nothing is different after all, as when a drag is put back with Escape.

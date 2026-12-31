@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.12.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.12.1 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -18,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.12.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.12.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.12.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.12.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -1676,7 +1676,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.12.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.12.1 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```
