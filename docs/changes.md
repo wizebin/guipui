@@ -2,7 +2,7 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.11.0
 
 - **`Closing::System`** is a Mac logging out, restarting or shutting down, and refusing it stops that. Where you wrote `why == Closing::Quit`,
   write `why != Closing::Window`.

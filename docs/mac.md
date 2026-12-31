@@ -4,7 +4,7 @@
 its icon, its name and a signature. `cargo guipui` puts one together.
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.10.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.11.0 cargo-guipui
 cargo guipui add mac --id com.example.cardgame   # makes the mac folder, which `cargo guipui new` does too
 cargo guipui run mac                             # starts it from its .app
 cargo guipui build mac --release                 # makes one to keep, and says where it is
