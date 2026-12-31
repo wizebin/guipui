@@ -1271,8 +1271,7 @@ doesn't need it. An application that shows some other way, or skips what changes
 
 ### Notifications
 
-guipui doesn't send the system's notifications. A crate such as [notify-rust](https://docs.rs/notify-rust) does. A Mac shows them only
-from an application in a bundle.
+Send them with a crate such as [notify-rust](https://docs.rs/notify-rust). A Mac shows them only from an application in a bundle.
 
 ## Menus and shortcuts
 

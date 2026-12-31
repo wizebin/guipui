@@ -24,12 +24,7 @@ guipui is built for its author's own projects and shared in case it's useful. It
 warranty and no support. Versions don't follow semver: anything can change in any of them. Pin a tag, and if you need it
 to stay as it is, fork it.
 
-It's young, and some things aren't there:
-
-- iPhones and Android are new, and have mostly been tried in simulators. Files can't be chosen there yet.
-- Pens, controllers, screen readers and Safari have had far less use than a mouse and keyboard in Chrome or a window.
-- On Linux and in a browser, files can be dropped on a window but not dragged out of it.
-- It's a few hundred crates, mostly for text and the GPU, and a first build takes a minute or so.
+It's most used with a mouse and keyboard, on a desktop and in Chrome. A first build takes a minute or so.
 
 ## Using it
 

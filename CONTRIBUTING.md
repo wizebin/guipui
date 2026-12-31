@@ -29,6 +29,16 @@ The examples are a workspace of their own. Something new to use usually belongs 
 
 A module with others in it is `name.rs` beside a folder called `name`, and never `mod.rs`, except for what tests share.
 
+## Writing docs and comments
+
+- Be as short as possible. Readers pay in time, and models in tokens.
+- Say what it does, not what it doesn't.
+- Leave out history and reasons for a change. Only the notes on breaking changes in [changes.md](docs/changes.md) have any.
+
+## What belongs here
+
+Options that any interface could use. What one kind of application needs is made from them, in that application.
+
 ## Keep yourself out of it
 
 guipui and its sample apps shouldn't carry the details of whoever worked on them.
