@@ -14,7 +14,7 @@ pub enum Run {
     DragLayer(u64),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Step {
     pub document: Arc<Document>,
     pub frame: usize,

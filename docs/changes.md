@@ -2,6 +2,11 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- **Undo and redo** in a field with nothing to undo or redo are left to your commands, as after a `number_field` is dragged.
+- **`history.end_run_at(&now)`** ends a run, and leaves no step if nothing is different after all, as when a drag is put back with Escape.
+
 ## 0.12.0
 
 - **`cx.measured("name")`** gives a `Place` for one of a component's elements and how large that is, and renders the component again when it

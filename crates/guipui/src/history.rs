@@ -39,8 +39,8 @@ impl Change {
         Change { label: label.into(), ..Change::default() }
     }
 
-    /// Changes one after another with the same `run` are undone as one, as all those of one drag should be. `History::end_run`
-    /// and anything else recorded, undone or redone come between them.
+    /// Changes one after another with the same `run` are undone as one, as all those of one drag should be. `History::end_run`,
+    /// `end_run_at` and anything else recorded, undone or redone come between them.
     pub fn run(mut self, run: impl Into<String>) -> Change {
         self.run = Some(run.into());
         self
@@ -153,6 +153,20 @@ impl<State> History<State> {
     /// else ends.
     pub fn end_run(&mut self) {
         self.run.iter_mut().for_each(|run| run.ended = true);
+    }
+
+    /// As `end_run`, and forgets the run's step if everything is as it was before it, as when a drag is put back with Escape.
+    pub fn end_run_at(&mut self, now: &State)
+    where
+        State: PartialEq,
+    {
+        let going = self.run.as_ref().is_some_and(|run| !run.ended);
+        if going && self.past.back().is_some_and(|step| step.state == *now) {
+            self.past.pop_back();
+            self.run = None;
+        } else {
+            self.end_run();
+        }
     }
 
     /// Gives the state to go back to, and keeps `now` to come forward to.

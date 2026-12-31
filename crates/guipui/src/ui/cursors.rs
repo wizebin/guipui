@@ -572,14 +572,14 @@ impl<M: Clone + 'static> Ui<M> {
         for id in self.edits.keys().copied().collect::<Vec<NodeId>>() {
             self.settle_trial(id);
         }
+        // With nothing to take back here, it's for what the field is in, such as a document.
+        let Some(step) = self.edits.get(&id).and_then(|edit| edit.next_step(again)) else { return Response::ignored() };
+        let same = |id: &NodeId| self.edits.get(id).and_then(|edit| edit.next_step(again)) == Some(step);
+        let fields: Vec<usize> =
+            (0..self.layout.nodes.len()).filter(|index| same(&self.layout.nodes[*index].id)).collect();
         let mut messages = Vec::new();
-        if let Some(step) = self.edits.get(&id).and_then(|edit| edit.next_step(again)) {
-            let same = |id: &NodeId| self.edits.get(id).and_then(|edit| edit.next_step(again)) == Some(step);
-            let fields: Vec<usize> =
-                (0..self.layout.nodes.len()).filter(|index| same(&self.layout.nodes[*index].id)).collect();
-            for index in fields {
-                self.step_field(index, again, &mut messages);
-            }
+        for index in fields {
+            self.step_field(index, again, &mut messages);
         }
         Response { messages, consumed: true }
     }

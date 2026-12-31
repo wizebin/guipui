@@ -89,6 +89,15 @@ impl Edit {
         if again { self.redone.last() } else { self.undone.last() }.map(|was| was.step)
     }
 
+    /// Whether there's a step once what the application refused is put back.
+    pub(super) fn can_step(&self, text: &str, again: bool) -> bool {
+        match (self.untaken(text), again) {
+            (Some(trial), true) => !trial.redone.is_empty(),
+            (Some(trial), false) => trial.kept > 0,
+            (None, _) => self.next_step(again).is_some(),
+        }
+    }
+
     pub(super) fn keep_main(&mut self) {
         self.others.clear();
         self.typed_to = None;

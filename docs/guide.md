@@ -1375,7 +1375,7 @@ are worked out each time the text is drawn, so keep them quick.
 
 ### Undo in a document
 
-A field undoes its own typing. For a document, keep a `History` of what each step should bring back, and give it the state from
+A field undoes its own typing, and leaves the keys to your commands once it has none to undo. For a document, keep a `History` of what each step should bring back, and give it the state from
 before each change:
 
 ```rust
@@ -1396,7 +1396,7 @@ fn update(&mut self, message: Msg) {
             self.history.record(Change::new("Resize").run("wide"), self.page.clone());
             Arc::make_mut(&mut self.page).wide = wide;
         }
-        Msg::LetGo => self.history.end_run(),
+        Msg::LetGo => self.history.end_run_at(&self.page),
         Msg::Undo => {
             if let Some(page) = self.history.undo(self.page.clone()) {
                 self.page = page;
@@ -1406,8 +1406,8 @@ fn update(&mut self, message: Msg) {
 }
 ```
 
-Changes with the same `run` are undone as one until `end_run`, which belongs in `.on_let_go(..)` around the sliders and `number_field`s that
-make them. `undo_label()` is for a menu, as in "Undo Resize". It keeps 300 steps; `most_steps` and `most_weight` change that, and
+Changes with the same `run` are undone as one until `end_run_at`, which belongs in `.on_let_go(..)` around the sliders and `number_field`s that
+make them, and leaves no step if nothing is different after all. `undo_label()` is for a menu, as in "Undo Resize". It keeps 300 steps; `most_steps` and `most_weight` change that, and
 `rejoins` lets a run go on if the same thing changes again soon after.
 
 ### Styled text

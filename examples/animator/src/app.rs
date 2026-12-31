@@ -807,7 +807,7 @@ impl App {
                 }
             }
             Msg::MoveFrame(by) => self.move_frame(self.frame, by, None),
-            Msg::Dropped => self.history.end_run(),
+            Msg::Dropped => self.history.end_run_at(&self.step()),
             Msg::TogglePlay => self.toggle_play(),
             Msg::ToggleLoop => self.looping = !self.looping,
             Msg::Rate(rate) => self.edit(None, |document| document.rate = rate),

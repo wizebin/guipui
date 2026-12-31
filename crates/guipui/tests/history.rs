@@ -73,3 +73,19 @@ fn the_oldest_go_when_there_are_too_many_or_they_weigh_too_much() {
     (1..5).for_each(|state| history.record(dragged().weight(4), state));
     assert_eq!((history.undo(5), history.undo(1)), (Some(1), None), "a run weighs what all of it does");
 }
+
+#[test]
+fn a_run_that_came_to_nothing_is_no_step() {
+    let mut history = History::default();
+    history.record("Add", 0);
+    history.end_run_at(&0);
+    assert_eq!(history.undo_label(), Some("Add"), "only a run can come to nothing");
+    history.record(dragged(), 1);
+    history.record(dragged(), 5);
+    history.end_run_at(&1);
+    assert_eq!(history.undo_label(), Some("Add"));
+    history.record(dragged(), 1);
+    history.end_run_at(&2);
+    history.end_run_at(&1);
+    assert_eq!((history.undo(2), history.undo(1)), (Some(1), Some(0)));
+}

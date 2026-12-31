@@ -11,6 +11,7 @@ use crate::xml::Key;
 
 const SAME_CHANGE: Duration = Duration::from_millis(1200);
 
+#[derive(PartialEq)]
 struct Step {
     document: Document,
     selection: Vec<Key>,
@@ -90,7 +91,7 @@ impl Editor {
     }
 
     pub fn end_run(&mut self) {
-        self.history.end_run();
+        self.history.end_run_at(&self.now());
     }
 
     pub fn record(&mut self, change: impl Into<Change>, before: Document) {

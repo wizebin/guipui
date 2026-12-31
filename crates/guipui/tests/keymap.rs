@@ -105,6 +105,24 @@ fn choosing_undo_or_copy_from_a_menu_acts_on_the_field_being_typed_in() {
 }
 
 #[test]
+fn undo_is_for_the_document_once_a_field_has_nothing_to_take_back() {
+    let mut ui = ui();
+    ui.focus_key("field");
+    assert!(!ui.text_takes(&control('z')));
+    assert_eq!(ui.press_shortcut(&control('z')).messages, [Msg::Undo]);
+    assert_eq!(ui.choose_command("undo").messages, [Msg::Undo]);
+    ui.type_text("!");
+    assert!(!ui.text_takes(&control('z')), "a letter that's refused");
+    ui.type_text("!");
+    ui.set_root(holding("words!"));
+    ui.layout();
+    assert!(ui.text_takes(&control('z')));
+    assert_eq!(ui.press_shortcut(&control('z')).messages, [Msg::Typed("words".to_owned())]);
+    ui.set_root(holding("words"));
+    assert_eq!(ui.press_shortcut(&control('z')).messages, [Msg::Undo]);
+}
+
+#[test]
 fn whatever_is_choosing_a_shortcut_hears_every_key() {
     let mut ui = ui();
     ui.focus_key("button");

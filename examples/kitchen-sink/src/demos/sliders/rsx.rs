@@ -36,7 +36,7 @@ fn undo(page: Setter<Page>) -> Update {
 }
 
 fn let_go(page: Setter<Page>) -> Update {
-    page.update(|page| page.steps.end_run())
+    page.update(|page| page.steps.end_run_at(&page.wide))
 }
 
 #[component]

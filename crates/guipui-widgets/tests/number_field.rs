@@ -1,7 +1,8 @@
 use guipui::access::{AccessAction, Role};
+use guipui::command::Command;
 use guipui::component::Callback;
 use guipui::element::{column, row, text};
-use guipui::event::{Event, Key, Modifiers, PointerId, PointerKind};
+use guipui::event::{Event, Key, Modifiers, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
 use guipui::ui::Ui;
 use guipui_widgets::number_field::{NumberFieldProps, number_field};
@@ -11,6 +12,7 @@ enum Msg {
     Set(f64),
     LetGo,
     Save,
+    Undo,
 }
 
 use Msg::{LetGo, Set};
@@ -66,7 +68,7 @@ impl Page {
 
     fn write(&mut self, words: &str) {
         self.ui.focus_key("wide");
-        self.ui.press_shortcut(&guipui::event::Shortcut::main(Key::Character('a')));
+        self.ui.press_shortcut(&Shortcut::main(Key::Character('a')));
         assert_eq!(self.handle(Event::Text(words.to_owned())), []);
     }
 
@@ -212,4 +214,18 @@ fn a_screen_reader_steps_and_sets_it() {
     let id = node.id;
     assert_eq!(page.ui.perform(id, &AccessAction::Increment).unwrap().messages, [Set(11.0), LetGo]);
     assert_eq!(page.ui.perform(id, &AccessAction::SetValue(0.1)).unwrap().messages, [Set(0.1), LetGo]);
+}
+
+#[test]
+fn undo_is_for_the_document_right_after_a_drag() {
+    let undo = Shortcut::main(Key::Character('z'));
+    let props = NumberFieldProps::new("wide", "Width", 10.0, Callback::new(Set));
+    let page = column().command(Command::simple("undo", "", Msg::Undo).shortcut(undo)).child(number_field(props));
+    let mut ui = Ui::new(Size::new(300.0, 100.0), page);
+    let field = ui.rect("wide");
+    let from = Point::new(field.x - 15.0, field.center().y);
+    ui.drag_mouse(from, from + Point::new(20.0, 0.0), 5);
+    assert_eq!(ui.focused_key().as_deref(), Some("wide"));
+    assert_eq!(ui.press_shortcut(&undo).messages, [Msg::Undo]);
+    assert_eq!(ui.choose_command("undo").messages, [Msg::Undo]);
 }

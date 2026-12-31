@@ -246,7 +246,8 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &NumberFieldProp
 /// A number after its name, which is dragged to change it: a step for each pixel, or a tenth of one with Shift, and Escape puts
 /// it back. What's typed is taken on Enter or as the focus leaves, and Escape takes that back too. Up and Down go by a step.
 ///
-/// To undo a drag in one go, give each change to a `History` with a `run`, and end that in `.on_let_go(..)`.
+/// To undo a drag in one go, give each change to a `History` with a `run`, and end that in `.on_let_go(..)`, with
+/// `end_run_at`, so that one put back is no step.
 pub fn number_field<M: Clone + Send + Sync + 'static>(props: NumberFieldProps<M>) -> Element<M> {
     component(render::<M>, props)
 }

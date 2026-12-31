@@ -152,9 +152,14 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn text_takes(&mut self, pressed: &Shortcut) -> bool {
         self.refresh();
         if let Some((index, content)) = self.focused_input() {
-            let taken = self.text_bound(index, &content, pressed);
-            let selects = matches!(taken, Some(Taken::Own(TextCommand::SelectNext | TextCommand::SelectMatches)));
-            return taken.is_some() && !(selects && content.masked);
+            let edit = self.edits.get(&self.layout.nodes[index].id);
+            let steps = |again: bool| edit.is_some_and(|edit| edit.can_step(&content.text.text, again));
+            return match self.text_bound(index, &content, pressed) {
+                Some(Taken::Own(TextCommand::SelectNext | TextCommand::SelectMatches)) => !content.masked,
+                Some(Taken::Own(TextCommand::Undo)) => steps(false),
+                Some(Taken::Own(TextCommand::Redo)) => steps(true),
+                taken => taken.is_some(),
+            };
         }
         match self.own_command(pressed, |command| !command.only_for_code()) {
             Some(TextCommand::Copy) => self.has_marked(),

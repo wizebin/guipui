@@ -576,4 +576,12 @@ fn a_number_is_dragged_by_its_name_in_one_step() {
     bench.tell(Msg::Do(Command::Undo));
     close(bench.bounds(), Rect::new(550.0, 350.0, 650.0, 450.0));
     assert!(bench.app.editor.undo_label().is_none());
+    bench.event(Event::PointerDown { pointer, position: at(0.0), kind });
+    for along in [5.0, 30.0] {
+        bench.event(Event::PointerMove { pointer, position: at(along), kind });
+    }
+    bench.event(Event::Key(Press::Escape));
+    bench.event(Event::PointerUp { pointer, position: at(30.0) });
+    close(bench.bounds(), Rect::new(550.0, 350.0, 650.0, 450.0));
+    assert!(bench.app.editor.undo_label().is_none(), "one that's put back is no step");
 }

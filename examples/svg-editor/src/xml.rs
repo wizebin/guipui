@@ -27,7 +27,7 @@ pub struct Attribute {
     raw: Option<Arc<str>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Element {
     pub key: Key,
     pub name: Arc<str>,
@@ -38,7 +38,7 @@ pub struct Element {
     closing: Arc<str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Element(Arc<Element>),
     Raw(Arc<str>),
@@ -250,7 +250,7 @@ impl Element {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tree {
     pub prolog: Arc<str>,
     pub root: Arc<Element>,

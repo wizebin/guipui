@@ -10,7 +10,7 @@ use crate::xml::{Element, Key, Node, Tree, parse};
 pub const NAMESPACE: &str = "http://www.w3.org/2000/svg";
 const INDENT: &str = "  ";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Document {
     pub tree: Tree,
     pub sheets: Arc<Sheets>,

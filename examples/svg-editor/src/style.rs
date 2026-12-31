@@ -63,7 +63,7 @@ impl Selector {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sheets {
     rules: Vec<(Selector, Arc<str>)>,
     all: String,
