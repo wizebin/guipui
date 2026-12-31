@@ -64,17 +64,20 @@ pub(crate) fn go(address: &str) {
     }
 }
 
-/// A file that's served along with the page.
-pub(crate) async fn fetched(address: &str) -> Result<Vec<u8>, String> {
+/// A file that's served along with the page, or none if there isn't one.
+pub(crate) async fn fetched(address: &str) -> Result<Option<Vec<u8>>, String> {
     let window = web_sys::window().ok_or("there's no page")?;
     let said = |why: JsValue| why.dyn_ref::<Error>().map_or_else(String::new, |why| why.message().into());
     let response = JsFuture::from(window.fetch_with_str(address)).await.map_err(said)?;
     let response: Response = response.dyn_into().map_err(said)?;
+    if response.status() == 404 {
+        return Ok(None);
+    }
     if !response.ok() {
         return Err(format!("the server said {}", response.status()));
     }
     let held = JsFuture::from(response.array_buffer().map_err(said)?).await.map_err(said)?;
-    Ok(Uint8Array::new(&held).to_vec())
+    Ok(Some(Uint8Array::new(&held).to_vec()))
 }
 
 /// Once the page has had time to draw, and no sooner than this.

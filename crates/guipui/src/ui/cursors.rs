@@ -217,7 +217,7 @@ fn next_match(found: &[Span], spans: &[Span]) -> (Option<Span>, Option<Span>) {
     (free.clone().find(|found| found.start() >= after).copied(), free.next().copied())
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn sites(&self, index: usize, content: &InputContent) -> Vec<(usize, InputContent)> {
         let own = self.layout.nodes[index].id;
         let mut linked: Vec<(usize, InputContent)> = self

@@ -27,7 +27,7 @@ struct Near {
     inside: bool,
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// The cell nearest to somewhere. One that stays put is only taken where the rest are at their start, or the press
     /// began in one, as it's in the way of what's scrolled under it.
     fn cell_near(&self, holder: usize, position: Point, began: Option<[bool; 2]>) -> Option<Near> {

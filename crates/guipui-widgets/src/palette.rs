@@ -53,7 +53,7 @@ impl<M> PartialEq for PaletteProps<M> {
     }
 }
 
-fn line<M>(theme: &Theme, info: &CommandInfo, lit: bool, place: (usize, usize), run: Action<M>) -> Element<M> {
+fn line<M: Clone>(theme: &Theme, info: &CommandInfo, lit: bool, place: (usize, usize), run: Action<M>) -> Element<M> {
     let glow = theme.accent.with_alpha(0.25);
     let why = info.unavailable.clone();
     let ink = if why.is_some() { theme.muted } else { theme.text };
@@ -90,7 +90,7 @@ fn line<M>(theme: &Theme, info: &CommandInfo, lit: bool, place: (usize, usize), 
     kept(line.label(info.title.to_string()).description(description.to_string()), info)
 }
 
-fn kept<M>(element: Element<M>, info: &CommandInfo) -> Element<M> {
+fn kept<M: Clone>(element: Element<M>, info: &CommandInfo) -> Element<M> {
     let element = if info.confirm { element.needs_confirmation() } else { element };
     if info.private { element.private() } else { element }
 }

@@ -33,7 +33,7 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
-    pub fn show<M: Clone>(look: Tray, ui: &mut Ui<M>) -> Result<Shown, String> {
+    pub fn show<M: Clone + 'static>(look: Tray, ui: &mut Ui<M>) -> Result<Shown, String> {
         let mut items = Items::apart();
         let builder = TrayIconBuilder::new().with_id(look.name.clone()).with_tooltip(look.hint());
         let mut builder = builder.with_menu_on_left_click(!look.hears_presses);
@@ -49,7 +49,7 @@ impl Shown {
         Ok(shown)
     }
 
-    pub fn change<M: Clone>(&mut self, look: Tray, ui: &mut Ui<M>) {
+    pub fn change<M: Clone + 'static>(&mut self, look: Tray, ui: &mut Ui<M>) {
         let before = std::mem::replace(&mut self.look, look);
         if (&before.icon, before.template) != (&self.look.icon, self.look.template) {
             self.draw();

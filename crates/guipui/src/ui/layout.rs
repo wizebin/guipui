@@ -1,12 +1,15 @@
 //! Everything on screen in the order it's painted, with where it is.
 
+pub(crate) mod marks;
+
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use std::any::TypeId;
 
 use crate::component::{Cx, Provided, Render, Screen, States};
-use crate::element::{Element, Handlers, InputContent, Motion, Shading, TextContent, TextEntry};
+use crate::element::handlers::Handlers;
+use crate::element::{Element, InputContent, Motion, Shading, TextContent, TextEntry};
 use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::group::Group;
 use crate::id::{IdMap, NodeId, made_by};
@@ -16,6 +19,7 @@ use crate::paint::stroke::Strokes;
 use crate::paint::{Color, Paint, StatePaint, Transform};
 use crate::platform::Cursor;
 use crate::platform::Preferences;
+use crate::ui::layout::marks::{Found, Gist, Mark};
 
 /// Something that scrolls one way, and how far it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,12 +82,11 @@ impl PartialEq for Place {
 }
 
 #[derive(Clone)]
-pub struct Props<M> {
+pub struct Props {
     pub key: Option<String>,
     pub content: Content,
     pub paint: Paint,
     pub states: Option<Box<StatePaint>>,
-    pub handlers: Option<Box<Handlers<M>>>,
     pub focusable: bool,
     pub blocks_pointer: bool,
     pub motion: Option<Motion>,
@@ -133,7 +136,9 @@ pub struct Node<M> {
     pub(crate) place_among: (usize, usize),
     /// The parts of `rect` it's in, one for each line, for something over text. Empty when it's all of it.
     pub pieces: Vec<Rect>,
-    pub(crate) props: Arc<Props<M>>,
+    pub(crate) props: Arc<Props>,
+    pub handlers: Option<Arc<Handlers<M>>>,
+    pub(crate) gist: Gist,
     /// What its words are drawn in: its own colour, or that of the nearest thing around it that has one.
     pub ink: Color,
     /// The keys of the components it was rendered by.
@@ -141,19 +146,24 @@ pub struct Node<M> {
 }
 
 impl<M> Deref for Node<M> {
-    type Target = Props<M>;
+    type Target = Props;
 
-    fn deref(&self) -> &Props<M> {
+    fn deref(&self) -> &Props {
         &self.props
     }
 }
 
 impl<M> Node<M> {
+    /// What it moves, fades and is cut with. What floats is only with the window.
+    pub(crate) fn drawn_in(&self) -> Option<usize> {
+        self.parent.filter(|_| !self.floating)
+    }
+
     pub fn child_clip(&self) -> Option<Rect> {
         match (self.scroll, self.across) {
             (Some(info), Some(across)) => Some(info.clip().intersect(&across.clip())),
             (Some(info), None) => Some(info.clip()),
-            _ => self.clips.then_some(self.rect),
+            _ => self.gist.clips.then_some(self.rect),
         }
     }
 
@@ -191,7 +201,7 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn moves(&self) -> bool {
-        self.motion.is_some() || self.transform.is_some()
+        self.gist.has(Mark::Moves)
     }
 
     pub(crate) fn own_clip(&self) -> Rect {
@@ -263,18 +273,25 @@ impl<M> Node<M> {
 
 impl<M> Clone for Node<M> {
     fn clone(&self) -> Node<M> {
-        Node { pieces: self.pieces.clone(), props: self.props.clone(), called: self.called.clone(), ..*self }
+        Node {
+            pieces: self.pieces.clone(),
+            props: self.props.clone(),
+            handlers: self.handlers.clone(),
+            called: self.called.clone(),
+            ..*self
+        }
     }
 }
 
 pub struct Layout<M> {
     pub nodes: Vec<Node<M>>,
     pub index: IdMap<usize>,
+    pub(crate) found: Found,
 }
 
 impl<M> Default for Layout<M> {
     fn default() -> Layout<M> {
-        Layout { nodes: Vec::new(), index: IdMap::default() }
+        Layout { nodes: Vec::new(), index: IdMap::default(), found: Found::default() }
     }
 }
 
@@ -290,8 +307,7 @@ impl<M> Layout<M> {
             nodes.push(Node { parent: Some(parent), within, ..node.clone() });
             kept.push(at);
         }
-        let index = nodes.iter().enumerate().map(|(place, node)| (node.id, place)).collect();
-        Layout { nodes, index }
+        Layout::of(nodes)
     }
 
     pub fn get(&self, id: NodeId) -> Option<&Node<M>> {

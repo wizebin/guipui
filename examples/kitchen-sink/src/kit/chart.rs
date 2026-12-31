@@ -142,15 +142,15 @@ fn paint_plot(painter: &mut Painter, plot: &Plot) {
     paint_bars(painter, plot, slot, size.height);
 }
 
-fn small<M>(theme: &Theme, words: impl Into<String>) -> Element<M> {
+fn small<M: Clone>(theme: &Theme, words: impl Into<String>) -> Element<M> {
     text(words).font_size(theme.text_size - 2.0).color(theme.muted)
 }
 
-fn key_mark<M>(color: Color) -> Element<M> {
+fn key_mark<M: Clone>(color: Color) -> Element<M> {
     row().size(12, 10).shrink(0).radius(3).background(color)
 }
 
-pub fn chart_tooltip<M>(theme: &Theme, title: &str, rows: Vec<(Element<M>, String, String)>) -> Element<M> {
+pub fn chart_tooltip<M: Clone>(theme: &Theme, title: &str, rows: Vec<(Element<M>, String, String)>) -> Element<M> {
     let (color, offset, blur) = shadow(theme);
     let line = |(mark, value, name): (Element<M>, String, String)| {
         row()
@@ -171,7 +171,7 @@ pub fn chart_tooltip<M>(theme: &Theme, title: &str, rows: Vec<(Element<M>, Strin
         .children(rows.into_iter().map(line))
 }
 
-fn table<M>(theme: &Theme, labels: &[Arc<str>], series: &[Series], unit: &str, height: f32) -> Element<M> {
+fn table<M: Clone>(theme: &Theme, labels: &[Arc<str>], series: &[Series], unit: &str, height: f32) -> Element<M> {
     let cell = |words: String, strong: bool, end: bool| {
         text(words)
             .expand(1)

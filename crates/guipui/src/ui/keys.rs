@@ -6,13 +6,14 @@ use crate::event::{Direction, Event, Key, Modifiers, Response, Shortcut, steer};
 use crate::geometry::Axis;
 use crate::keymap::Keymap;
 use crate::text::commands::{SeenKey, TextCommand};
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Node, ScrollInfo};
 use crate::ui::{Bound, Ui};
 
 /// How much of what shows a page goes by, so the last of it can still be seen.
 const PAGE_STEP: f32 = 0.875;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
     }
@@ -46,7 +47,7 @@ impl<M: Clone> Ui<M> {
         let told = node.and_then(|node| node.handlers.as_ref()?.shortcut.clone());
         let mut messages = Vec::new();
         if let Some(told) = told {
-            self.act(told(pressed), &mut messages);
+            self.act(told(&pressed), &mut messages);
         }
         Response { messages, consumed: true }
     }
@@ -97,7 +98,8 @@ impl<M: Clone> Ui<M> {
         let within = self.chain(self.focused_index().map(|index| self.layout.nodes[index].id));
         let hears = |node: &&Node<M>| within.is_empty() || within.contains(&node.id);
         let told = |node: &Node<M>| node.handlers.as_ref()?.keys.clone();
-        let listening: Vec<_> = self.layout.nodes.iter().filter(hears).filter_map(told).collect();
+        let listening: Vec<_> =
+            self.layout.marked(Mark::Keys).map(|(_, node)| node).filter(hears).filter_map(told).collect();
         self.did = None;
         let mut response = act(self);
         let seen = SeenKey { shortcut, command: self.did.take() };
@@ -135,7 +137,7 @@ impl<M: Clone> Ui<M> {
         for id in self.chain(self.focus) {
             let node = self.layout.get(id).filter(|node| !node.disabled);
             let handler = node.and_then(|node| node.handlers.as_ref()?.key.clone());
-            if let Some(action) = handler.and_then(|handler| handler(key)) {
+            if let Some(action) = handler.and_then(|handler| handler(&key)) {
                 return self.answer(action);
             }
         }
@@ -164,7 +166,7 @@ impl<M: Clone> Ui<M> {
     /// What the focused element, or what it's in, does with an arrow.
     pub(super) fn steered(&self, direction: Direction) -> Option<Action<M>> {
         let nodes = &self.layout.nodes;
-        let up = |index: &usize| nodes[*index].parent.filter(|_| !nodes[*index].floating);
+        let up = |index: &usize| nodes[*index].drawn_in();
         let chain = successors(self.focused_index(), up).map(|index| &nodes[index]);
         chain.filter(|node| !node.disabled).find_map(|node| self.steer(node, direction))
     }
@@ -211,7 +213,7 @@ impl<M: Clone> Ui<M> {
 
     fn bound_where(&self, pressed: &Shortcut, fixed: bool, wanted: impl Fn(&Offer<M>) -> bool) -> Option<Bound<M>> {
         let answering = self.answering();
-        self.layout.nodes.iter().enumerate().rev().filter(|(_, node)| !node.disabled).find_map(|(index, node)| {
+        self.layout.marked(Mark::Commands).rev().filter(|(_, node)| !node.disabled).find_map(|(index, node)| {
             let handlers = node.handlers.as_ref()?;
             if answering.is_some_and(|scope| !self.layout.is_within(index, scope)) {
                 return None;

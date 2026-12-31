@@ -24,7 +24,7 @@ pub struct TextMenu {
     pub around: Option<Rect>,
 }
 
-fn line<M>(item: &TextMenuItem, ink: Color, faint: Color, by_finger: bool) -> Element<M> {
+fn line<M: Clone>(item: &TextMenuItem, ink: Color, faint: Color, by_finger: bool) -> Element<M> {
     let title = item.command.title();
     let shortcuts = item.command.shortcuts();
     let lit = |paint| Paint { background: Some(Color::hex(0x3b_82f6).with_alpha(0.3)), ..paint };
@@ -48,7 +48,7 @@ fn line<M>(item: &TextMenuItem, ink: Color, faint: Color, by_finger: bool) -> El
     }
 }
 
-pub fn text_menu<M>(menu: &TextMenu) -> Element<M> {
+pub fn text_menu<M: Clone>(menu: &TextMenu) -> Element<M> {
     let dark = menu.ink.red + menu.ink.green + menu.ink.blue > 1.5;
     let (back, edge, ink) = match dark {
         true => (Color::hex(0x24_2832), Color::hex(0x3d_4350), Color::hex(0xe8_eaf0)),

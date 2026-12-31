@@ -32,6 +32,11 @@ pub(super) fn tiles_across(across: f32, min: f32, gap: f32) -> usize {
     if across.is_finite() { (((across + gap) / (min + gap).max(1.0)).floor() as usize).max(1) } else { 1 }
 }
 
+/// How tall a row is thought to be until it's been seen.
+pub(super) fn guessed(extent: f32) -> f32 {
+    if extent.is_nan() { 1.0 } else { extent.clamp(1.0, 1.0e6) }
+}
+
 pub(super) fn list_length(count: usize, extent: f32, gap: f32) -> f64 {
     count as f64 * f64::from(extent) + count.saturating_sub(1) as f64 * f64::from(gap)
 }

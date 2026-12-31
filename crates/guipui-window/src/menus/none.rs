@@ -13,7 +13,7 @@ pub(crate) struct Items;
 impl Items {
     pub fn forget(&mut self, _command: &str) {}
 
-    pub fn update<M: Clone>(&mut self, _ui: &mut Ui<M>) {}
+    pub fn update<M: Clone + 'static>(&mut self, _ui: &mut Ui<M>) {}
 }
 
 pub(crate) fn listen(_send: impl Fn(Chosen) + Send + Sync + 'static) {}

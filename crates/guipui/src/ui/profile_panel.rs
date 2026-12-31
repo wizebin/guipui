@@ -79,7 +79,7 @@ fn laid_along(frame: &Frame) -> Vec<(f32, &Span)> {
     placed
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub fn set_profiling(&mut self, on: bool) {
         self.profile_panel = on.then(Panel::default);
         if on {

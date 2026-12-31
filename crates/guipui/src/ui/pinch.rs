@@ -10,7 +10,7 @@ pub(super) struct Pinching {
     fingers: [(PointerId, Point); 2],
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     fn pinched(&self, index: usize) -> Option<usize> {
         let hears =
             |node: &Node<M>| !node.disabled && node.handlers.as_ref().is_some_and(|handlers| handlers.pinch.is_some());

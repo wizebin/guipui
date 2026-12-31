@@ -207,7 +207,7 @@ fn an_empty_input_shows_its_placeholder_and_a_password_shows_dots() {
     assert_eq!(clipboard.contents(), None);
 }
 
-fn hold_any<M: Clone>(ui: &mut Ui<M>, modifiers: Modifiers) {
+fn hold_any<M: Clone + 'static>(ui: &mut Ui<M>, modifiers: Modifiers) {
     ui.handle(Event::Modifiers(modifiers));
 }
 

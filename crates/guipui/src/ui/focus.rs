@@ -5,11 +5,12 @@ use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, Node};
 use crate::ui::wishes::Wish;
 use crate::ui::{Blink, Ui};
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub fn focused(&self) -> Option<NodeId> {
         self.focus
     }
@@ -116,11 +117,14 @@ impl<M: Clone> Ui<M> {
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
         let away = |index: usize| moved.as_ref().is_some_and(|moved| moved[index] == Projection::NOWHERE);
         let reachable = |index: &usize| {
-            nodes[*index].takes_focus()
-                && !away(*index)
-                && scope.is_none_or(|scope| self.layout.is_within(*index, scope))
+            !nodes[*index].disabled && !away(*index) && scope.is_none_or(|scope| self.layout.is_within(*index, scope))
         };
-        (0..nodes.len()).filter(reachable).collect()
+        let entered = |(_, node): &(usize, &Node<M>)| !node.focusable && self.tree.natives.enters(&node.native);
+        let natives = self.layout.marked(Mark::Native).filter(entered);
+        let found = self.layout.marked(Mark::Focusable).chain(natives).map(|(index, _)| index);
+        let mut order: Vec<usize> = found.filter(reachable).collect();
+        order.sort_unstable();
+        order
     }
 
     pub(super) fn tab(&mut self, forward: bool) -> bool {
@@ -139,8 +143,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn sync_scopes(&mut self) {
-        let present: Vec<NodeId> =
-            self.layout.nodes.iter().filter(|node| node.focus_scope).map(|node| node.id).collect();
+        let present: Vec<NodeId> = self.layout.marked(Mark::Scope).map(|(_, node)| node.id).collect();
         while let Some((id, before)) = self.scopes.last().copied() {
             if present.contains(&id) {
                 break;
@@ -163,7 +166,7 @@ impl<M: Clone> Ui<M> {
     }
 
     fn focus_arrivals(&mut self) {
-        let asking: Vec<NodeId> = self.layout.nodes.iter().filter(|node| node.autofocus).map(|node| node.id).collect();
+        let asking: Vec<NodeId> = self.layout.marked(Mark::Autofocus).map(|(_, node)| node.id).collect();
         let known = std::mem::replace(&mut self.autofocused, asking);
         // Rows of a list in a dialog come and go as it's scrolled or searched, and mustn't take the focus from it.
         if !self.scopes.is_empty() || self.autofocused.iter().all(|id| known.contains(id)) {

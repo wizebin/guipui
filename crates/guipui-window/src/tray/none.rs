@@ -11,11 +11,11 @@ pub(crate) struct Shown {
 }
 
 impl Shown {
-    pub fn show<M: Clone>(_look: Tray, _ui: &mut Ui<M>) -> Result<Shown, String> {
+    pub fn show<M: Clone + 'static>(_look: Tray, _ui: &mut Ui<M>) -> Result<Shown, String> {
         Err("a page has no tray".to_owned())
     }
 
-    pub fn change<M: Clone>(&mut self, _look: Tray, _ui: &mut Ui<M>) {}
+    pub fn change<M: Clone + 'static>(&mut self, _look: Tray, _ui: &mut Ui<M>) {}
 
     pub fn hears(&self) -> bool {
         false

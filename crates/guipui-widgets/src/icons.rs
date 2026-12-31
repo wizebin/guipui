@@ -408,7 +408,7 @@ fn paint(painter: &mut Painter, (icon, color): &(Icon, Color)) {
 }
 
 /// One of the icons, for an element that says in words what it does.
-pub fn icon<M>(icon: Icon, side: f32, color: Color) -> Element<M> {
+pub fn icon<M: Clone>(icon: Icon, side: f32, color: Color) -> Element<M> {
     painted((icon, color), paint).size(side, side).shrink(0).decorative()
 }
 
@@ -431,10 +431,10 @@ fn draw_chevron(painter: &mut Painter, color: &Color) {
     drawn(painter, [(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)], 2.0, *color);
 }
 
-pub fn check<M>(side: f32, color: Color) -> Element<M> {
+pub fn check<M: Clone>(side: f32, color: Color) -> Element<M> {
     painted(color, draw_check).size(side, side)
 }
 
-pub fn chevron<M>(side: f32, color: Color) -> Element<M> {
+pub fn chevron<M: Clone>(side: f32, color: Color) -> Element<M> {
     painted(color, draw_chevron).size(side, side)
 }

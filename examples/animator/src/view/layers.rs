@@ -121,13 +121,9 @@ pub fn panel(app: &App) -> Element<Msg> {
                 .child(Tool::new(Icon::Bin, "Delete layer").enabled(layers.len() > 1).button(26.0, Msg::DeleteLayer))
                 .child(Tool::new(Icon::Plus, "Add layer").button(26.0, Msg::AddLayer)),
         )
-        .child(row().pad_xy(12, 0).height(32).align(Align::Center).child(gauge(
-            "Opacity",
-            share,
-            116.0,
-            format!("{:.0}%", share * 100.0),
-            Msg::LayerOpacity,
-        )))
+        .child(row().pad_xy(12, 0).height(32).align(Align::Center).child(
+            gauge("Opacity", share, 116.0, format!("{:.0}%", share * 100.0), Msg::LayerOpacity).on_let_go(Msg::Dropped),
+        ))
         .child(
             scroll()
                 .key("layers")

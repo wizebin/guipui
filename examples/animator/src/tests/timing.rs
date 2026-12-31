@@ -7,7 +7,7 @@ use guipui::paint::canvas::{Canvas, Painter};
 use guipui::style::Length;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
-use guipui_wgpu::{Renderer, headless};
+use guipui_wgpu::{Drawing, Renderer, headless};
 
 use crate::app::Msg;
 use crate::brush::{Brush, Stroke, Tip};
@@ -81,10 +81,11 @@ impl Screen {
         Some(Screen { renderer: Renderer::new(device, queue, format), target, fonts, size: (width, height) })
     }
 
-    fn draw<M: Clone>(&mut self, ui: &mut Ui<M>) {
+    fn draw<M: Clone + 'static>(&mut self, ui: &mut Ui<M>) {
         let commands = ui.display_list();
         let (width, height) = self.size;
-        self.renderer.draw(&commands, &self.fonts, &self.target, width, height, SCALE, None);
+        let drawing = Drawing { commands: &commands, fonts: &self.fonts, width, height, scale: SCALE, clear: None };
+        self.renderer.draw(&self.target, &drawing);
         self.renderer.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
     }
 }

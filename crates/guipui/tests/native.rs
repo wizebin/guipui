@@ -1,12 +1,12 @@
 use guipui::element::{Element, column, native, row, scroll, stack, text};
-use guipui::event::{Event, PointerId, PointerKind};
+use guipui::event::{Event, Key, PointerId, PointerKind};
 use guipui::geometry::{Point, Rect, Size};
-use guipui::native::Data;
+use guipui::native::{Data, Natives};
 use guipui::paint::Color;
 use guipui::paint::image::{Pixmap, Textures};
 use guipui::style::Float;
 use guipui::text::fonts::Fonts;
-use guipui::ui::Ui;
+use guipui::ui::{Options, Ui};
 
 type View = Element<String>;
 
@@ -147,6 +147,22 @@ fn touching_a_view_scrolls_nothing() {
     ui.native_focused(before.id);
     assert_eq!(ui.focused(), Some(before.id));
     assert_eq!(ui.native_views()[0].rect, before.rect);
+}
+
+#[test]
+fn only_the_named_have_views_and_tab_goes_into_them() {
+    let field = |key: &str| column().size(20, 20).key(key).focusable(true);
+    let map = native("map", "").key("map").child(field("instead"));
+    let page = row().child(field("before")).child(web()).child(map).child(field("after"));
+    let options = Options { tab_moves_focus: true, ..Options::default() };
+    let mut ui = Ui::new(Size::new(100.0, 100.0), page).with_options(options);
+    ui.set_natives(Natives::Named(["web".into()].into()));
+    assert_eq!(ui.native_views().len(), 1);
+    let mut stops = || {
+        ui.handle(Event::Key(Key::Tab));
+        ui.focused_key().unwrap()
+    };
+    assert_eq!([(); 5].map(|()| stops()), ["before", "web", "instead", "after", "before"]);
 }
 
 #[test]

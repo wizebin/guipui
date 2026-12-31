@@ -559,3 +559,21 @@ fn the_grid_suits_the_zoom_and_can_be_put_away() {
     bench.tell(Msg::Do(Command::Grid));
     assert_eq!(lines(&mut bench), 0);
 }
+
+#[test]
+fn a_number_is_dragged_by_its_name_in_one_step() {
+    let mut bench = Bench::with(TWO);
+    bench.click(600.0, 400.0);
+    let field = bench.ui.rect("field-Left");
+    let at = |along: f32| UiPoint::new(field.x - 12.0 + along, field.y + field.height / 2.0);
+    let (pointer, kind) = (PointerId::MOUSE, PointerKind::Mouse);
+    bench.event(Event::PointerDown { pointer, position: at(0.0), kind });
+    for along in [5.0, 30.0, 65.0] {
+        bench.event(Event::PointerMove { pointer, position: at(along), kind });
+    }
+    bench.event(Event::PointerUp { pointer, position: at(65.0) });
+    close(bench.bounds(), Rect::new(610.0, 350.0, 710.0, 450.0));
+    bench.tell(Msg::Do(Command::Undo));
+    close(bench.bounds(), Rect::new(550.0, 350.0, 650.0, 450.0));
+    assert!(bench.app.editor.undo_label().is_none());
+}

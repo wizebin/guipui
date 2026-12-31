@@ -1,6 +1,11 @@
-//! Views of the phone's own among guipui's: a page of the web, a map and what the camera sees. They're made in
-//! `ios/App/Calls.swift` and `Calls.kt`.
+//! Views of the system's own among guipui's: a page of the web, a map and what the camera sees. They're made in
+//! `ios/App/Calls.swift` and `Calls.kt`, and the page on a Mac in `mac.rs`.
 
+#[cfg(target_os = "macos")]
+mod mac;
+
+#[cfg(target_os = "macos")]
+use crate::mac::Page;
 use guipui::element::{Element, column, input, native, row, scroll, stack, text};
 use guipui::native::Data;
 use guipui::platform::Preferences;
@@ -12,6 +17,8 @@ use guipui_widgets::dialog::dialog;
 use guipui_widgets::icons::Icon;
 use guipui_widgets::theme::Theme;
 use guipui_window::app::{App, Handle, run_app};
+#[cfg(target_os = "macos")]
+use guipui_window::mac_view::mac_view;
 use guipui_window::{Request, RunError, Window};
 
 const PAGE: &str = include_str!("page.html");
@@ -78,7 +85,7 @@ impl NativeViews {
             .key(key)
             .label("A page of the web")
             .on_told("title", |title: &Data| Message::Title(title.text().into_owned()))
-            .child(self.instead("A page of the web, on a phone"))
+            .child(self.instead("A page of the web, on a phone or a Mac"))
     }
 
     fn feed(&self) -> Element<Message> {
@@ -182,6 +189,8 @@ impl App for NativeViews {
 /// # Errors
 /// If a window can't be opened.
 pub fn run() -> Result<(), RunError> {
+    #[cfg(target_os = "macos")]
+    mac_view("web", Page::new);
     let window =
         Window { title: "Native views".to_owned(), width: 420, height: 760, fills_edges: true, ..Window::default() };
     run_app(window, |handle, _window| NativeViews::new(handle))

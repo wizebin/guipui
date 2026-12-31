@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fmt::{Debug, Formatter, Result as Written};
 use std::sync::Arc;
 
-use crate::geometry::{Rect, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::id::NodeId;
 
 /// What goes either way between Rust and Swift or Kotlin: words, or anything else as bytes.
@@ -59,6 +59,47 @@ impl From<&[u8]> for Data {
 pub struct Native {
     pub name: Arc<str>,
     pub given: Data,
+}
+
+/// Which `native` elements a host has views for. What's in any other is shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Natives {
+    #[default]
+    None,
+    All,
+    /// Those with these names, which Tab goes into.
+    Named(Arc<[Arc<str>]>),
+}
+
+impl From<bool> for Natives {
+    fn from(all: bool) -> Natives {
+        if all { Natives::All } else { Natives::None }
+    }
+}
+
+impl Natives {
+    pub(crate) fn have(&self, native: &Option<Arc<Native>>) -> bool {
+        let Some(native) = native else { return false };
+        match self {
+            Natives::None => false,
+            Natives::All => true,
+            Natives::Named(names) => names.contains(&native.name),
+        }
+    }
+
+    pub(crate) fn enters(&self, native: &Option<Arc<Native>>) -> bool {
+        matches!(self, Natives::Named(_)) && self.have(native)
+    }
+}
+
+/// The one of `views` that a press at this point is for, if it's for one.
+pub fn native_at<'views>(
+    views: impl DoubleEndedIterator<Item = &'views NativeView>,
+    point: Point,
+) -> Option<&'views NativeView> {
+    let found = views.rev().find(|view| view.seen.contains(point))?;
+    let covered = found.covers.iter().any(|cover| cover.contains(point));
+    Some(found).filter(|view| view.reachable && !view.ways.gliding && !covered)
 }
 
 /// The ways a finger could move over it for something around it to scroll.

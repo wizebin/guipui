@@ -11,7 +11,7 @@ pub(crate) mod reader;
 pub(crate) mod told;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(not(feature = "controllers"), allow(dead_code))]
+#[cfg_attr(not(feature = "controllers"), allow(dead_code, reason = "nothing else makes them"))]
 pub(crate) enum Lean {
     LeftAcross,
     LeftUp,
@@ -20,7 +20,7 @@ pub(crate) enum Lean {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(feature = "controllers"), allow(dead_code))]
+#[cfg_attr(not(feature = "controllers"), allow(dead_code, reason = "nothing else makes them"))]
 pub(crate) enum Moved {
     Down(PadButton),
     Up(PadButton),
@@ -67,7 +67,10 @@ impl Pad {
 }
 
 /// What was done to a controller for it to have gone from one to the other.
-#[cfg_attr(not(all(feature = "controllers", any(target_os = "ios", target_os = "android"))), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "controllers", any(target_os = "ios", target_os = "android"))),
+    allow(dead_code, reason = "nothing else makes them")
+)]
 pub(crate) fn moves(before: &Pad, now: &Pad) -> Vec<Moved> {
     let let_go = before.buttons.iter().filter(|button| !now.is_down(**button)).map(|button| Moved::Up(*button));
     let pressed = now.buttons.iter().filter(|button| !before.is_down(**button)).map(|button| Moved::Down(*button));

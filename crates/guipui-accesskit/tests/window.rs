@@ -2,7 +2,7 @@ use accesskit::{
     Action, ActionData, ActionRequest, NodeId, Role, TextPosition, TextSelection, Toggled, TreeId, TreeUpdate,
 };
 use accesskit_consumer::Tree;
-use guipui::access::{AccessAction, Live};
+use guipui::access::{AccessAction, Live, Role as Said};
 use guipui::element::{Element, column, input, list, row, text};
 use guipui::geometry::Size;
 use guipui::style::Float;
@@ -214,4 +214,16 @@ fn what_is_called_something_else_is_known_until_it_goes() {
     reader.ui.set_root(column());
     reader.update();
     assert_eq!(reader.bridge.renamed().count(), 0);
+}
+
+#[test]
+fn a_number_that_is_typed_is_read_as_both_and_says_only_the_ends_it_has() {
+    let field = input("12").label("Width").on_change(|text: &str| Msg::Typed(text.to_owned()));
+    let field =
+        field.role(Said::SpinButton).value(12.0).range(1, f32::INFINITY, 1).on_set_value(|to| Msg::Set(to as i32));
+    let reader = Reader::new(column().child(field));
+    let width = reader.seen("Width");
+    assert_eq!((width.role(), width.numeric_value()), (Role::SpinButton, Some(12.0)));
+    assert_eq!((width.min_numeric_value(), width.max_numeric_value()), (Some(1.0), None));
+    assert_eq!(width.document_range().text(), "12");
 }

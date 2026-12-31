@@ -21,7 +21,7 @@ pub fn fading(edges: Insets) -> Effect {
 
 /// Fills what it's in with `page`, faded out within so far of each edge, whatever is behind it. Give it `cx.safe_area()` or a
 /// part of that, and it goes around what scrolls rather than in it. It's an effect, so without a GPU nothing fades.
-pub fn fade_edges<M>(edges: Insets, page: Element<M>) -> Element<M> {
+pub fn fade_edges<M: Clone>(edges: Insets, page: Element<M>) -> Element<M> {
     let around = stack().fill().child(page);
     if edges == Insets::ZERO { around } else { around.effect(fading(edges)) }
 }

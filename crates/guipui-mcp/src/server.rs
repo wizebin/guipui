@@ -197,7 +197,7 @@ fn command_tool(info: &CommandInfo) -> Json {
     })
 }
 
-fn focused_private<M: Clone>(ui: &mut Ui<M>) -> bool {
+fn focused_private<M: Clone + 'static>(ui: &mut Ui<M>) -> bool {
     ui.access_tree().iter().any(|node| node.focused && node.private)
 }
 
@@ -208,7 +208,7 @@ struct Seen {
 }
 
 /// What's behind a dialog counts as still there, or opening one would read as everything else going.
-fn seen<M: Clone>(ui: &mut Ui<M>) -> Seen {
+fn seen<M: Clone + 'static>(ui: &mut Ui<M>) -> Seen {
     let mut tree = ui.access_tree();
     let covered = tree.iter().any(|node| node.blocked);
     tree.iter_mut().for_each(|node| node.blocked = false);
@@ -224,7 +224,7 @@ fn changes(before: &Seen, after: &Seen) -> (&'static str, String) {
     (cover, difference(&before.lines, &after.lines, MOST_CHANGED))
 }
 
-fn aimed<M: Clone>(ui: &mut Ui<M>, id: NodeId, at: Option<Point>) -> Result<Aim, String> {
+fn aimed<M: Clone + 'static>(ui: &mut Ui<M>, id: NodeId, at: Option<Point>) -> Result<Aim, String> {
     match ui.aim(id, at) {
         Ok(aim) if aim.private => Err("what's there is private".to_owned()),
         Ok(aim) => Ok(aim),
@@ -243,7 +243,7 @@ fn listed(keys: &[Shortcut]) -> String {
     keys.iter().map(|key| key.to_string()).collect::<Vec<_>>().join(", ")
 }
 
-impl<M: Clone> Server<M> {
+impl<M: Clone + 'static> Server<M> {
     pub fn serve(&mut self, ui: &mut Ui<M>) -> Vec<M> {
         let arrived = self.shared.take();
         if arrived.is_empty() && self.links.is_empty() {

@@ -1,5 +1,7 @@
 //! What an interface is made of: `column`, `row`, `text`, `input` and the rest, and everything an `Element` can be told.
 
+pub(crate) mod handlers;
+
 use std::fmt;
 use std::ops;
 use std::sync::Arc;
@@ -9,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::access::{Live, Range, Role, Semantics};
 use crate::command::Command;
 use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
+use crate::element::handlers::{Handler, Handlers, NamedAction, Swiper};
 use crate::event::{
     CellEvent, Direction, FilesOver, ItemEnd, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent,
     ScrollEvent, Shortcut, Swipe, SwipeWay,
@@ -285,254 +288,6 @@ pub enum Kind<M> {
     Hole,
 }
 
-#[derive(Clone)]
-pub struct Handlers<M> {
-    pub(crate) press: Option<Action<M>>,
-    pub(crate) nav: Option<Steered<M>>,
-    pub(crate) let_go: Option<Action<M>>,
-    pub(crate) text: Option<Changed<M>>,
-    pub(crate) key: Option<Pressed<M>>,
-    pub(crate) back: Option<Action<M>>,
-    pub(crate) appear: Option<(f32, Action<M>)>,
-    pub(crate) rest: Option<Action<M>>,
-    pub(crate) placed: Option<Placed<M>>,
-    pub(crate) scrolled: Option<Told<ScrollInfo, M>>,
-    pub(crate) hover: Option<Toggled<M>>,
-    pub(crate) focus: Option<Toggled<M>>,
-    pub(crate) own_focus: Option<Toggled<M>>,
-    pub(crate) files_over: Option<FilesMoved<M>>,
-    pub(crate) drop: Option<Received<M>>,
-    pub(crate) pointer: Option<Followed<M>>,
-    pub(crate) track: Option<Followed<M>>,
-    pub(crate) buttons: Vec<(PointerButton, Followed<M>)>,
-    pub(crate) double: Option<Action<M>>,
-    pub(crate) key_change: Option<KeyChanged<M>>,
-    pub(crate) carry: Option<Carries>,
-    pub(crate) item: Option<Arc<str>>,
-    pub(crate) cells: Option<Told<CellEvent, M>>,
-    pub(crate) item_lifted: Option<Told<bool, M>>,
-    pub(crate) item_let_go: Option<Told<ItemEnd, M>>,
-    pub(crate) item_over: Option<ItemMoved<M>>,
-    pub(crate) item_drop: Option<Told<ItemOver, M>>,
-    pub(crate) pinch: Option<Told<Pinch, M>>,
-    pub(crate) scroll: Option<Scrolled<M>>,
-    pub(crate) swipes: Vec<Swiper<M>>,
-    pub(crate) shortcuts: Vec<(Shortcut, Action<M>)>,
-    pub(crate) change: Option<Changed<M>>,
-    pub(crate) submit: Option<Action<M>>,
-    pub(crate) dismiss: Option<Action<M>>,
-    pub(crate) context: Option<Located<M>>,
-    pub(crate) adjust: Option<Adjusted<M>>,
-    pub(crate) actions: Vec<NamedAction<M>>,
-    pub(crate) commands: Vec<Command<M>>,
-    pub(crate) shortcut: Option<Arc<dyn Fn(Shortcut) -> Action<M> + Send + Sync>>,
-    pub(crate) keys: Option<KeysSeen<M>>,
-    pub(crate) plugins: Vec<Plugin>,
-    pub(crate) link: Option<Changed<M>>,
-    pub(crate) edited: Option<Told<Edits, M>>,
-    pub(crate) rich: Option<Told<RichText, M>>,
-    pub(crate) selected: Option<Told<Selected, M>>,
-    pub(crate) compose: Option<Changed<M>>,
-    pub(crate) paste: Option<Changed<M>>,
-    pub(crate) replaced: Option<Told<Replaced, M>>,
-    pub(crate) told: Vec<(Arc<str>, Told<Data, M>)>,
-}
-
-#[derive(Clone)]
-pub struct NamedAction<M> {
-    pub name: Arc<str>,
-    pub description: Arc<str>,
-    pub action: Action<M>,
-}
-
-pub type Adjusted<M> = Arc<dyn Fn(f32) -> Action<M> + Send + Sync>;
-
-pub type Located<M> = Arc<dyn Fn(Point) -> Action<M> + Send + Sync>;
-
-pub type Pressed<M> = Arc<dyn Fn(Key) -> Option<Action<M>> + Send + Sync>;
-pub type Steered<M> = Arc<dyn Fn(Direction) -> Option<Action<M>> + Send + Sync>;
-
-pub type KeysSeen<M> = Arc<dyn Fn(&SeenKey) -> Action<M> + Send + Sync>;
-
-pub type Told<What, M> = Arc<dyn Fn(&What) -> Action<M> + Send + Sync>;
-
-pub type Changed<M> = Arc<dyn Fn(&str) -> Action<M> + Send + Sync>;
-
-pub type Followed<M> = Arc<dyn Fn(&PointerEvent) -> Action<M> + Send + Sync>;
-
-pub type KeyChanged<M> = Arc<dyn Fn(&KeyChange) -> Action<M> + Send + Sync>;
-
-pub type Carries = Arc<dyn Fn() -> Vec<File> + Send + Sync>;
-
-#[derive(Clone)]
-pub(crate) struct Swiper<M> {
-    pub(crate) way: SwipeWay,
-    /// Only from this near to that side.
-    pub(crate) from: Option<(Edge, f32)>,
-    pub(crate) follow: Swiped<M>,
-}
-
-pub type Swiped<M> = Arc<dyn Fn(&Swipe) -> Action<M> + Send + Sync>;
-
-pub type Scrolled<M> = Arc<dyn Fn(&ScrollEvent) -> Action<M> + Send + Sync>;
-
-pub type ItemMoved<M> = Arc<dyn Fn(Option<&ItemOver>) -> Action<M> + Send + Sync>;
-pub type FilesMoved<M> = Arc<dyn Fn(Option<&FilesOver>) -> Action<M> + Send + Sync>;
-pub type Received<M> = Arc<dyn Fn(&[File], &FilesOver) -> Action<M> + Send + Sync>;
-
-pub type Placed<M> = Arc<dyn Fn(Rect) -> Action<M> + Send + Sync>;
-pub type Toggled<M> = Arc<dyn Fn(bool) -> Action<M> + Send + Sync>;
-
-type Join<Heard> = fn(Heard, Heard) -> Heard;
-
-/// How two handlers of the same thing become one, which a component can say as its messages last long enough for it.
-pub struct Joins<M> {
-    toggled: Join<Toggled<M>>,
-    files_over: Join<FilesMoved<M>>,
-    placed: Join<Placed<M>>,
-    told: Join<Told<ScrollInfo, M>>,
-    steered: Join<Steered<M>>,
-    pressed: Join<Pressed<M>>,
-    scrolled: Join<Scrolled<M>>,
-    located: Join<Located<M>>,
-}
-
-impl<M: 'static> Joins<M> {
-    /// What only tells of something goes to both. What can be left alone goes to the inner one if it is.
-    pub(crate) fn new() -> Joins<M> {
-        Joins {
-            toggled: |outer, inner| Arc::new(move |now| Action::Batch(vec![inner(now), outer(now)])),
-            files_over: |outer, inner| Arc::new(move |over| Action::Batch(vec![inner(over), outer(over)])),
-            placed: |outer, inner| Arc::new(move |at| Action::Batch(vec![inner(at), outer(at)])),
-            told: |outer, inner| Arc::new(move |info| Action::Batch(vec![inner(info), outer(info)])),
-            steered: |outer, inner| Arc::new(move |way| outer(way).or_else(|| inner(way))),
-            pressed: |outer, inner| Arc::new(move |key| outer(key).or_else(|| inner(key))),
-            scrolled: |outer, inner| Arc::new(move |event| outer(event).or_else(|| inner(event))),
-            located: |outer, inner| Arc::new(move |at| outer(at).or_else(|| inner(at))),
-        }
-    }
-}
-
-fn both<Heard: Clone>(outer: &Option<Heard>, inner: &Option<Heard>, join: Join<Heard>) -> Option<Heard> {
-    match (outer, inner) {
-        (Some(outer), Some(inner)) => Some(join(outer.clone(), inner.clone())),
-        (outer, inner) => outer.clone().or_else(|| inner.clone()),
-    }
-}
-
-impl<M: Clone> Handlers<M> {
-    /// Those put on a component go over its own.
-    fn over(&self, inner: &Handlers<M>, joins: &Joins<M>) -> Handlers<M> {
-        Handlers {
-            press: self.press.clone().or_else(|| inner.press.clone()),
-            nav: both(&self.nav, &inner.nav, joins.steered),
-            let_go: self.let_go.clone().or_else(|| inner.let_go.clone()),
-            text: self.text.clone().or_else(|| inner.text.clone()),
-            key: both(&self.key, &inner.key, joins.pressed),
-            back: self.back.clone().or_else(|| inner.back.clone()),
-            appear: self.appear.clone().or_else(|| inner.appear.clone()),
-            rest: self.rest.clone().or_else(|| inner.rest.clone()),
-            placed: both(&self.placed, &inner.placed, joins.placed),
-            scrolled: both(&self.scrolled, &inner.scrolled, joins.told),
-            hover: both(&self.hover, &inner.hover, joins.toggled),
-            focus: both(&self.focus, &inner.focus, joins.toggled),
-            own_focus: both(&self.own_focus, &inner.own_focus, joins.toggled),
-            files_over: both(&self.files_over, &inner.files_over, joins.files_over),
-            drop: self.drop.clone().or_else(|| inner.drop.clone()),
-            pointer: self.pointer.clone().or_else(|| inner.pointer.clone()),
-            track: self.track.clone().or_else(|| inner.track.clone()),
-            double: self.double.clone().or_else(|| inner.double.clone()),
-            key_change: self.key_change.clone().or_else(|| inner.key_change.clone()),
-            carry: self.carry.clone().or_else(|| inner.carry.clone()),
-            item: self.item.clone().or_else(|| inner.item.clone()),
-            cells: self.cells.clone().or_else(|| inner.cells.clone()),
-            item_lifted: self.item_lifted.clone().or_else(|| inner.item_lifted.clone()),
-            item_let_go: self.item_let_go.clone().or_else(|| inner.item_let_go.clone()),
-            item_over: self.item_over.clone().or_else(|| inner.item_over.clone()),
-            item_drop: self.item_drop.clone().or_else(|| inner.item_drop.clone()),
-            pinch: self.pinch.clone().or_else(|| inner.pinch.clone()),
-            scroll: both(&self.scroll, &inner.scroll, joins.scrolled),
-            change: self.change.clone().or_else(|| inner.change.clone()),
-            submit: self.submit.clone().or_else(|| inner.submit.clone()),
-            dismiss: self.dismiss.clone().or_else(|| inner.dismiss.clone()),
-            context: both(&self.context, &inner.context, joins.located),
-            adjust: self.adjust.clone().or_else(|| inner.adjust.clone()),
-            shortcut: self.shortcut.clone().or_else(|| inner.shortcut.clone()),
-            keys: self.keys.clone().or_else(|| inner.keys.clone()),
-            link: self.link.clone().or_else(|| inner.link.clone()),
-            edited: self.edited.clone().or_else(|| inner.edited.clone()),
-            rich: self.rich.clone().or_else(|| inner.rich.clone()),
-            selected: self.selected.clone().or_else(|| inner.selected.clone()),
-            compose: self.compose.clone().or_else(|| inner.compose.clone()),
-            paste: self.paste.clone().or_else(|| inner.paste.clone()),
-            replaced: self.replaced.clone().or_else(|| inner.replaced.clone()),
-            buttons: self.buttons.iter().chain(&inner.buttons).cloned().collect(),
-            swipes: self.swipes.iter().chain(&inner.swipes).cloned().collect(),
-            shortcuts: self.shortcuts.iter().chain(&inner.shortcuts).cloned().collect(),
-            actions: self.actions.iter().chain(&inner.actions).cloned().collect(),
-            commands: self.commands.iter().chain(&inner.commands).cloned().collect(),
-            plugins: self.plugins.iter().chain(&inner.plugins).cloned().collect(),
-            told: self.told.iter().chain(&inner.told).cloned().collect(),
-        }
-    }
-}
-
-impl<M> Default for Handlers<M> {
-    fn default() -> Handlers<M> {
-        Handlers {
-            press: None,
-            nav: None,
-            let_go: None,
-            text: None,
-            key: None,
-            back: None,
-            appear: None,
-            rest: None,
-            placed: None,
-            scrolled: None,
-            hover: None,
-            focus: None,
-            own_focus: None,
-            files_over: None,
-            drop: None,
-            pointer: None,
-            track: None,
-            buttons: Vec::new(),
-            swipes: Vec::new(),
-            double: None,
-            key_change: None,
-            carry: None,
-            item: None,
-            cells: None,
-            item_lifted: None,
-            item_let_go: None,
-            item_over: None,
-            item_drop: None,
-            pinch: None,
-            scroll: None,
-            shortcuts: Vec::new(),
-            change: None,
-            submit: None,
-            dismiss: None,
-            context: None,
-            adjust: None,
-            actions: Vec::new(),
-            commands: Vec::new(),
-            shortcut: None,
-            keys: None,
-            plugins: Vec::new(),
-            link: None,
-            edited: None,
-            rich: None,
-            selected: None,
-            compose: None,
-            paste: None,
-            replaced: None,
-            told: Vec::new(),
-        }
-    }
-}
-
 /// A part of an interface, as plain data. `M` is the application's message, which its handlers give back.
 ///
 /// Make one with [`column()`], [`row`], [`text`], [`input`], [`list`] and the rest here, or a ready-made control from
@@ -547,7 +302,7 @@ pub struct Element<M> {
     /// The component that gave it the key.
     pub(crate) maker: NodeId,
     pub(crate) children: Vec<Element<M>>,
-    pub(crate) handlers: Option<Box<Handlers<M>>>,
+    pub(crate) handlers: Option<Arc<Handlers<M>>>,
     pub(crate) focusable: bool,
     pub(crate) blocks_pointer: bool,
     pub(crate) motion: Option<Motion>,
@@ -574,16 +329,19 @@ pub struct Element<M> {
 }
 
 /// Its children one under another. A plain box is one of these too.
+#[doc(alias("vstack", "flex", "div"))]
 pub fn column<M>() -> Element<M> {
     Element::from_kind(Kind::Line { axis: Axis::Vertical })
 }
 
 /// Its children side by side.
+#[doc(alias("hstack", "flex"))]
 pub fn row<M>() -> Element<M> {
     Element::from_kind(Kind::Line { axis: Axis::Horizontal })
 }
 
 /// Side by side, starting another line when there's no more room.
+#[doc(alias = "flex-wrap")]
 pub fn wrap<M>() -> Element<M> {
     Element::from_kind(Kind::Wrap { axis: Axis::Horizontal })
 }
@@ -594,6 +352,7 @@ pub fn tiles<M>(min: impl Number) -> Element<M> {
 }
 
 /// Its children on top of each other, the last in front.
+#[doc(alias("zstack", "overlay"))]
 pub fn stack<M>() -> Element<M> {
     Element::from_kind(Kind::Stack)
 }
@@ -696,7 +455,7 @@ pub fn input<M>(value: impl Into<String>) -> Element<M> {
 }
 
 /// A field of text with styles in it. `on_rich_change` is told what it would become after each edit.
-pub fn rich_input<M>(words: &RichText) -> Element<M> {
+pub fn rich_input<M: Clone>(words: &RichText) -> Element<M> {
     let mut element = input(words.text()).multiline().spans(words.spans());
     if let Kind::Input(content) = &mut element.kind {
         content.rich = true;
@@ -715,15 +474,16 @@ pub fn image<M>(id: ImageId, size: Size) -> Element<M> {
 }
 
 /// Room for something the application draws there itself on the GPU.
-pub fn viewport<M>(id: ImageId) -> Element<M> {
+pub fn viewport<M: Clone>(id: ImageId) -> Element<M> {
     image(id, Size::ZERO).size(Length::Fill(1.0), Length::Fill(1.0))
 }
 
 /// Room for a view of the system's own, such as a web page, a map or what a camera sees. The application's Swift and Kotlin
-/// make it, under this name, and are told of `given` each time that changes. It's over what's behind this element and under
+/// make it, or on a Mac what it gives to `guipui_window::mac_view`, under this name, and are told of `given` each time that
+/// changes. It's over what's behind this element and under
 /// what's in front, and is there for as long as the element is. Its children are shown in its place where there's no such
-/// view, as on a desk and in a test.
-pub fn native<M>(name: impl Into<Arc<str>>, given: impl Into<Data>) -> Element<M> {
+/// view, as on Windows and in a test.
+pub fn native<M: Clone>(name: impl Into<Arc<str>>, given: impl Into<Data>) -> Element<M> {
     let mut element = stack().size(Length::Fill(1.0), Length::Fill(1.0));
     element.native = Some(Arc::new(Native { name: name.into(), given: given.into() }));
     element
@@ -758,7 +518,7 @@ pub fn tiled<M>(path: impl Into<Arc<str>>, tile: Size) -> Element<M> {
 }
 
 /// Takes up the room left over, which pushes what's after it to the end.
-pub fn spacer<M>() -> Element<M> {
+pub fn spacer<M: Clone>() -> Element<M> {
     column().expand(1)
 }
 
@@ -798,9 +558,11 @@ impl<M> Element<M> {
             provides: Vec::new(),
         }
     }
+}
 
+impl<M: Clone> Element<M> {
     fn handlers_mut(&mut self) -> &mut Handlers<M> {
-        self.handlers.get_or_insert_with(Default::default)
+        Arc::make_mut(self.handlers.get_or_insert_with(Default::default))
     }
 
     fn states_mut(&mut self) -> &mut StatePaint {
@@ -906,13 +668,13 @@ impl<M> Element<M> {
     }
 
     /// As though the calls on `outer` had been made on this one, after its own.
-    pub(crate) fn within(self, outer: &Element<M>, joins: &Joins<M>) -> Element<M>
+    pub(crate) fn within(self, outer: &Element<M>) -> Element<M>
     where
-        M: Clone,
+        M: Clone + 'static,
     {
         let outer = outer.clone();
         let handlers = match (outer.handlers, self.handlers) {
-            (Some(outer), Some(inner)) => Some(Box::new(outer.over(&inner, joins))),
+            (Some(outer), Some(inner)) => Some(Arc::new(Arc::unwrap_or_clone(outer).over(Arc::unwrap_or_clone(inner)))),
             (outer, inner) => outer.or(inner),
         };
         let states = match (outer.states, self.states) {
@@ -1018,6 +780,7 @@ impl<M> Element<M> {
     }
 
     /// Its share of the room left over along its parent's line.
+    #[doc(alias = "flex-grow")]
     pub fn expand(mut self, weight: impl Number) -> Self {
         self.style.expand = weight.to_f32();
         self
@@ -1036,6 +799,7 @@ impl<M> Element<M> {
     }
 
     /// Room inside its edges, on every side.
+    #[doc(alias = "padding")]
     pub fn pad(self, amount: impl Number) -> Self {
         self.padding(Insets::all(amount.to_f32()))
     }
@@ -1109,6 +873,7 @@ impl<M> Element<M> {
 
     /// A click, a tap, Enter, Space, or a controller's button. It takes the focus and says it's a button, unless told
     /// otherwise.
+    #[doc(alias("onclick", "click", "tap"))]
     pub fn on_press<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().press = Some(action.into_action());
         self.focusable = true;
@@ -1121,7 +886,7 @@ impl<M> Element<M> {
         mut self,
         nav: impl Fn(Direction) -> Option<Done> + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().nav = Some(Arc::new(move |direction| nav(direction).map(IntoAction::into_action)));
+        self.handlers_mut().nav = Some(Arc::new(move |direction| nav(*direction).map(IntoAction::into_action)));
         self
     }
 
@@ -1140,7 +905,7 @@ impl<M> Element<M> {
         mut self,
         key: impl Fn(Key) -> Option<Done> + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().key = Some(Arc::new(move |pressed| key(pressed).map(IntoAction::into_action)));
+        self.handlers_mut().key = Some(Arc::new(move |pressed| key(*pressed).map(IntoAction::into_action)));
         self
     }
 
@@ -1149,7 +914,7 @@ impl<M> Element<M> {
         mut self,
         told: impl Fn(Shortcut) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().shortcut = Some(Arc::new(move |pressed| told(pressed).into_action()));
+        self.handlers_mut().shortcut = Some(Arc::new(move |pressed| told(*pressed).into_action()));
         self.focusable = true;
         self
     }
@@ -1180,7 +945,7 @@ impl<M> Element<M> {
         mut self,
         change: impl Fn(bool) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().hover = Some(Arc::new(move |over| change(over).into_action()));
+        self.handlers_mut().hover = Some(Arc::new(move |over| change(*over).into_action()));
         self
     }
 
@@ -1189,7 +954,7 @@ impl<M> Element<M> {
         mut self,
         focus: impl Fn(bool) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().own_focus = Some(Arc::new(move |has| focus(has).into_action()));
+        self.handlers_mut().own_focus = Some(Arc::new(move |has| focus(*has).into_action()));
         self
     }
 
@@ -1198,7 +963,7 @@ impl<M> Element<M> {
         mut self,
         change: impl Fn(bool) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().focus = Some(Arc::new(move |focused| change(focused).into_action()));
+        self.handlers_mut().focus = Some(Arc::new(move |focused| change(*focused).into_action()));
         self
     }
 
@@ -1368,7 +1133,7 @@ impl<M> Element<M> {
         self.swiper(way, Some((edge, reach.to_f32())), Arc::new(move |swipe| follow(swipe).into_action()))
     }
 
-    fn swiper(mut self, way: SwipeWay, from: Option<(Edge, f32)>, follow: Swiped<M>) -> Self {
+    fn swiper(mut self, way: SwipeWay, from: Option<(Edge, f32)>, follow: Handler<Swipe, M>) -> Self {
         self.handlers_mut().swipes.push(Swiper { way, from, follow });
         self
     }
@@ -1397,6 +1162,7 @@ impl<M> Element<M> {
     }
 
     /// Told what a field's text would become. Nothing changes until the next `input(value)` says so.
+    #[doc(alias = "oninput")]
     pub fn on_change<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         change: impl Fn(&str) -> Done + Send + Sync + 'static,
@@ -1570,6 +1336,7 @@ impl<M> Element<M> {
     }
 
     /// Words that show beside it once the pointer has rested on it, or while it has the focus.
+    #[doc(alias("tooltip", "title"))]
     pub fn hint(mut self, words: impl Into<Arc<str>>) -> Self {
         self.hint = Some(words.into());
         self
@@ -1585,6 +1352,7 @@ impl<M> Element<M> {
     }
 
     /// What a screen reader calls it. Without one it's called by the words inside it.
+    #[doc(alias = "aria-label")]
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.semantics_mut().label = Some(label.into());
         self
@@ -1621,9 +1389,10 @@ impl<M> Element<M> {
         self
     }
 
-    /// The end of what `on_pointer` follows, wherever the pointer is by then, or right after `on_nav` or `on_set_value`
-    /// changes something at once. One step of undo goes from one of these to the next. Something around several controls
+    /// The end of what `on_pointer` follows, wherever the pointer is by then, or right after
+    /// something is changed at once by `on_nav`, `on_set_value`, `on_submit`, or `on_own_focus` as the focus leaves. One step of undo goes from one of these to the next. Something around several controls
     /// hears it of all of them, as around a `color_picker` or a panel of sliders.
+    #[doc(alias("pointerup", "commit"))]
     pub fn on_let_go<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().let_go = Some(action.into_action());
         self
@@ -1634,7 +1403,7 @@ impl<M> Element<M> {
         mut self,
         set: impl Fn(f32) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().adjust = Some(Arc::new(move |value| set(value).into_action()));
+        self.handlers_mut().adjust = Some(Arc::new(move |value| set(*value).into_action()));
         self
     }
 
@@ -1707,6 +1476,7 @@ impl<M> Element<M> {
     }
 
     /// Keeps where it is in `place`, for a handler to read.
+    #[doc(alias = "ref")]
     pub fn place_in(mut self, place: &Place) -> Self {
         self.place = Some(place.clone());
         self
@@ -1725,6 +1495,7 @@ impl<M> Element<M> {
 
     /// Keeps it and all that's in it from screen readers, for a picture that says nothing the words don't, or a page that's
     /// out of sight.
+    #[doc(alias = "aria-hidden")]
     pub fn decorative(mut self) -> Self {
         self.semantics_mut().hidden = true;
         self
@@ -1768,6 +1539,7 @@ impl<M> Element<M> {
     }
 
     /// Lifts it over everything, beside its parent or at a point, and out of the layout.
+    #[doc(alias("popover", "anchor"))]
     pub fn float(mut self, float: Float) -> Self {
         self.style.float = Some(float);
         self
@@ -1782,11 +1554,12 @@ impl<M> Element<M> {
     /// A right click, a finger held still, or a keyboard's or controller's menu button, with where the menu goes. Shift and
     /// F10 is a keyboard's too, unless something has it. A finger opens one as it lifts where it could also be dragging, and
     /// not at all where `on_pointer` follows it.
+    #[doc(alias("contextmenu", "right-click"))]
     pub fn on_context<Marker, Done: IntoAction<M, Marker>>(
         mut self,
         open: impl Fn(Point) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().context = Some(Arc::new(move |at| open(at).into_action()));
+        self.handlers_mut().context = Some(Arc::new(move |at| open(*at).into_action()));
         self
     }
 
@@ -1819,7 +1592,7 @@ impl<M> Element<M> {
         mut self,
         placed: impl Fn(Rect) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().placed = Some(Arc::new(move |at| placed(at).into_action()));
+        self.handlers_mut().placed = Some(Arc::new(move |at| placed(*at).into_action()));
         self
     }
 
@@ -1846,6 +1619,7 @@ impl<M> Element<M> {
     }
 
     /// Keeps the pointer from what's behind it, though it does nothing itself.
+    #[doc(alias = "pointer-events")]
     pub fn blocks_pointer(mut self, blocks: bool) -> Self {
         self.blocks_pointer = blocks;
         self
@@ -1896,6 +1670,7 @@ impl<M> Element<M> {
     }
 
     /// Hands a value to every component inside it, which reads it with `cx.context::<T>()`.
+    #[doc(alias = "context")]
     pub fn provide<T: PartialEq + Send + Sync + 'static>(mut self, value: T) -> Self {
         self.provides.push(Provided::new(value));
         self
@@ -2003,6 +1778,7 @@ impl<M> Element<M> {
     }
 
     /// Keeps text to one line, with an ellipsis where it's cut.
+    #[doc(alias = "ellipsis")]
     pub fn truncate(mut self) -> Self {
         if let Kind::Text(content) = &mut self.kind {
             content.truncate = Truncate::End;
@@ -2205,161 +1981,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             Kind::Component(inner) => Kind::Component(Arc::new(Mapped { inner, map: map.clone() })),
             Kind::Hole => Kind::Hole,
         };
-        let handlers = self.handlers.map(|handlers| {
-            let Handlers {
-                press,
-                nav,
-                let_go,
-                text,
-                key,
-                back,
-                appear,
-                rest,
-                placed,
-                scrolled,
-                hover,
-                focus,
-                own_focus,
-                files_over,
-                drop,
-                pointer,
-                track,
-                buttons,
-                double,
-                key_change,
-                carry,
-                item,
-                cells,
-                item_lifted,
-                item_let_go,
-                item_over,
-                item_drop,
-                pinch,
-                scroll,
-                swipes,
-                shortcuts,
-                change,
-                submit,
-                dismiss,
-                context,
-                adjust,
-                actions,
-                commands,
-                shortcut,
-                keys,
-                plugins,
-                link,
-                edited,
-                rich,
-                selected,
-                compose,
-                paste,
-                replaced,
-                told,
-            } = *handlers;
-            let toggled = |handler: Toggled<M>| carrying!(map, Toggled<N>, move |on| handler(on).mapped(&map));
-            let followed = |follow: Followed<M>| {
-                carrying!(map, Followed<N>, move |event: &PointerEvent| follow(event).mapped(&map))
-            };
-            Box::new(Handlers {
-                press: press.map(|action| action.mapped(map)),
-                let_go: let_go.map(|action| action.mapped(map)),
-                nav: nav.map(|nav| {
-                    carrying!(map, Steered<N>, move |direction| nav(direction).map(|action| action.mapped(&map)))
-                }),
-                text: text.map(|text| carrying!(map, Changed<N>, move |typed: &str| text(typed).mapped(&map))),
-                key: key.map(|key| {
-                    carrying!(map, Pressed<N>, move |pressed| key(pressed).map(|action| action.mapped(&map)))
-                }),
-                back: back.map(|action| action.mapped(map)),
-                appear: appear.map(|(delay, action)| (delay, action.mapped(map))),
-                rest: rest.map(|action| action.mapped(map)),
-                scrolled: scrolled.map(|scrolled| {
-                    carrying!(map, Told<ScrollInfo, N>, move |info: &ScrollInfo| scrolled(info).mapped(&map))
-                }),
-                placed: placed.map(|placed| {
-                    carrying!(map, Placed<N>, move |at| placed(at).mapped(&map))
-                }),
-                hover: hover.map(toggled),
-                focus: focus.map(toggled),
-                own_focus: own_focus.map(toggled),
-                files_over: files_over
-.map(|told| carrying!(map, FilesMoved<N>, move |over: Option<&FilesOver>| told(over).mapped(&map))),
-                drop: drop.map(|drop| carrying!(map, Received<N>, move |files: &[File], over: &FilesOver| drop(files, over).mapped(&map))),
-                pointer: pointer.map(followed),
-                track: track.map(followed),
-                buttons: buttons.into_iter().map(|(button, follow)| (button, followed(follow))).collect(),
-                double: double.map(|action| action.mapped(map)),
-                key_change: key_change
-                    .map(|told| carrying!(map, KeyChanged<N>, move |change: &KeyChange| told(change).mapped(&map))),
-                carry,
-                item,
-                cells: cells
-                    .map(|told| carrying!(map, Told<CellEvent, N>, move |over: &CellEvent| told(over).mapped(&map))),
-                item_lifted: item_lifted
-                    .map(|told| carrying!(map, Told<bool, N>, move |lifted: &bool| told(lifted).mapped(&map))),
-                item_let_go: item_let_go
-                    .map(|told| carrying!(map, Told<ItemEnd, N>, move |end: &ItemEnd| told(end).mapped(&map))),
-                item_over: item_over
-                    .map(|told| carrying!(map, ItemMoved<N>, move |over: Option<&ItemOver>| told(over).mapped(&map))),
-                item_drop: item_drop
-                    .map(|told| carrying!(map, Told<ItemOver, N>, move |over: &ItemOver| told(over).mapped(&map))),
-                pinch: pinch.map(|told| carrying!(map, Told<Pinch, N>, move |pinch: &Pinch| told(pinch).mapped(&map))),
-                scroll: scroll
-                    .map(|scroll| carrying!(map, Scrolled<N>, move |event: &ScrollEvent| scroll(event).mapped(&map))),
-                swipes: swipes
-                    .into_iter()
-                    .map(|Swiper { way, from, follow }| Swiper {
-                        way,
-                        from,
-                        follow: carrying!(map, Swiped<N>, move |swipe: &Swipe| follow(swipe).mapped(&map)),
-                    })
-                    .collect(),
-                shortcuts: shortcuts.into_iter().map(|(shortcut, action)| (shortcut, action.mapped(map))).collect(),
-                change: change.map(|change| carrying!(map, Changed<N>, move |text: &str| change(text).mapped(&map))),
-                submit: submit.map(|action| action.mapped(map)),
-                dismiss: dismiss.map(|action| action.mapped(map)),
-                context: context.map(|context| carrying!(map, Located<N>, move |at: Point| context(at).mapped(&map))),
-                adjust: adjust.map(|adjust| carrying!(map, Adjusted<N>, move |value: f32| adjust(value).mapped(&map))),
-                commands: commands.into_iter().map(|command| command.mapped(map)).collect(),
-                shortcut: shortcut.map(|told| {
-                    carrying!(map, Arc<dyn Fn(Shortcut) -> Action<N> + Send + Sync>, move |pressed: Shortcut| told(
-                        pressed
-                    )
-                    .mapped(&map))
-                }),
-                keys: keys.map(|told| carrying!(map, KeysSeen<N>, move |seen: &SeenKey| told(seen).mapped(&map))),
-                plugins,
-                link: link.map(|link| carrying!(map, Changed<N>, move |to: &str| link(to).mapped(&map))),
-                edited: edited
-                    .map(|edited| carrying!(map, Told<Edits, N>, move |edits: &Edits| edited(edits).mapped(&map))),
-                rich: rich
-                    .map(|rich| carrying!(map, Told<RichText, N>, move |words: &RichText| rich(words).mapped(&map))),
-                selected: selected.map(
-                    |selected| carrying!(map, Told<Selected, N>, move |now: &Selected| selected(now).mapped(&map)),
-                ),
-                compose: compose
-                    .map(|compose| carrying!(map, Changed<N>, move |text: &str| compose(text).mapped(&map))),
-                paste: paste.map(|paste| carrying!(map, Changed<N>, move |text: &str| paste(text).mapped(&map))),
-                replaced: replaced.map(
-                    |replaced| carrying!(map, Told<Replaced, N>, move |what: &Replaced| replaced(what).mapped(&map)),
-                ),
-                told: told
-                    .into_iter()
-                    .map(|(name, told)| {
-                        (name, carrying!(map, Told<Data, N>, move |data: &Data| told(data).mapped(&map)))
-                    })
-                    .collect(),
-                actions: actions
-                    .into_iter()
-                    .map(|NamedAction { name, description, action }| NamedAction {
-                        name,
-                        description,
-                        action: action.mapped(map),
-                    })
-                    .collect(),
-            })
-        });
+        let handlers = self.handlers.map(|handlers| Arc::new(Arc::unwrap_or_clone(handlers).mapped(map)));
         Element {
             kind,
             style: self.style,

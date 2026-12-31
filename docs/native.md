@@ -7,7 +7,7 @@ Rust asks for it by name, and gets a message with the answer. This is for an app
 | --- | --- | --- |
 | ask for something once | `handle.call(name, given, message)` | `Guipui.on(name)` |
 | be told of something as it happens | `handle.on_told(name, message)` | `Guipui.tell(name, data)` |
-| show a view of the phone's own | `native(name, given)` | `Guipui.view(name)` |
+| show a view of the system's own | `native(name, given)` | `Guipui.view(name)`, or `mac_view(name, ..)` in Rust |
 | ask one of those views for something | `handle.call_view(key, name, given, message)` | `view.on(name)` |
 | be told of something by a view | `.on_told(name, message)` | `view.tell(name, data)` |
 
@@ -163,9 +163,9 @@ fun MainActivity.addCalls() {
 }
 ```
 
-## Views of the phone's own
+## Views of the system's own
 
-A page of the web, a map or what a camera sees is a view that the phone already has. Give it room with `native`:
+A page of the web, a map or what a camera sees is a view that the phone, or the Mac, already has. Give it room with `native`:
 
 ```rust,ignore
 native("web", "https://example.com")
@@ -175,7 +175,7 @@ native("web", "https://example.com")
     .child(text("The page is on your phone"))
 ```
 
-What's in it, here the text, is shown instead on a desk and in a test. `addCalls` in `Calls.swift` says what makes the view:
+What's in it, here the text, is shown instead where nothing makes such a view, as on Windows and Linux and in a test. `addCalls` in `Calls.swift` says what makes the view:
 
 ```swift
 Guipui.view("web") { view in
@@ -230,11 +230,49 @@ Guipui.view("web") { view ->
 - For a test, `ui.set_natives(true)` and then `ui.native_views()` says which there are and where, and `ui.native_told(..)` speaks for one.
   `Called::view` is the key of the view that a call was for.
 
+### On a Mac
+
+The view is made in Rust with [`objc2`](https://docs.rs/objc2). Say what makes it before the application is run:
+
+```rust,ignore
+use guipui_window::mac_view::{Call, MacView, Teller, mac_view};
+
+struct Page(Retained<WKWebView>);
+
+impl MacView for Page {
+    fn view(&self) -> &NSView {
+        &self.0
+    }
+
+    fn given(&mut self, address: &Data) {
+        load(&self.0, &address.text());
+    }
+
+    fn asked(&mut self, call: Call) {
+        if call.name == "reload" {
+            unsafe { self.0.reload() };
+            call.answer("");
+        }
+    }
+}
+
+mac_view("web", |main, _teller| Page(unsafe { WKWebView::new(main) }));
+```
+
+- `given`, `asked` and `shown` are `onData`, `on(name)` and `onShown`, and `Drop` is `onGone`. `teller.tell("title", title)` is `view.tell`.
+- Keep a `Call` to answer it later, from any thread. One let go of is answered with `NativeError::Missing`.
+- Each window has its own. `call_view` asks the first view with that key, the main window's before the others'.
+- Tab goes into a view as into any other control, and out at its end, if `view()` itself takes the keyboard. Cmd with X, C, V, A and Z
+  work in it without an Edit menu.
+- The wheel is for what the element is in wherever the view passes it on, as most that don't scroll do. A `WKWebView` keeps it, even at its
+  page's end.
+- A window drawn without a GPU shows what's in the element.
+
 In an Android emulator, which can't blend them, a view is cut out with square corners, and is black behind a dialog.
-[`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both.
+[`examples/native-views`](../examples/native-views) shows a page, a map and a camera on both, and the page on a Mac.
 
 ## On a desk, and in a test
 
-On a desk every call is answered with `NativeError::Missing`. In a test, `Bench::called` is what was asked for,
+On a desk every call is answered with `NativeError::Missing`, except one to a [view on a Mac](#on-a-mac). In a test, `Bench::called` is what was asked for,
 `Bench::answer` answers it, and `Bench::tell` says what `Guipui.tell` would. [`examples/native-calls`](../examples/native-calls) shares, unlocks with a face or a finger, picks a photo and
 shows a screen of its own on both.

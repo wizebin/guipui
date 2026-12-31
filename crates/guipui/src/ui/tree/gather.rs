@@ -47,7 +47,7 @@ impl<'a> Gathered<'a> {
     }
 }
 
-impl<M: Clone> Tree<M> {
+impl<M: Clone + 'static> Tree<M> {
     pub(crate) fn way_to(&self, group: NodeId, id: NodeId) -> Option<Way> {
         let mut at = *self.index.get(&id)?;
         let mut way = Way::new();
@@ -147,17 +147,13 @@ impl<M: Clone> Tree<M> {
             _ => return,
         };
         let (id, shown) = (node.id, node.children.clone());
-        let outer = self.boundary.replace(index);
-        let handed_down = self.context_at(index, true);
-        let outside = std::mem::replace(&mut self.context, handed_down);
-        self.epoch += 1;
+        let outside = self.enter(index);
         self.keep_seen(id, shown);
         let (own, scope) = child_id(id, &self.at(index).scope.rows(id), &element, place);
         let child = self.reconcile(Some(index), &element, own, &scope);
         self.gather_from(child, way, gathered);
         self.unmount(child);
         self.reclaim();
-        self.context = outside;
-        self.boundary = outer;
+        self.leave(outside);
     }
 }

@@ -18,7 +18,7 @@ pub enum Wish {
     End(String),
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// Does it to what's there now, and once more to the next interface if that comes before anything else happens.
     pub(super) fn wish(&mut self, wish: Wish) -> bool {
         let done = self.grant(&wish);

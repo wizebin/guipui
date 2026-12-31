@@ -3,6 +3,7 @@ use crate::id::NodeId;
 use crate::paint::display::{paint_of, transforms};
 use crate::paint::{Corners, Material};
 use crate::ui::Ui;
+use crate::ui::layout::marks::Mark;
 
 /// Where the desktop behind the window is seen blurred, for a host to have the system do, from
 /// [`Ui::desktop_blurs`](crate::ui::Ui::desktop_blurs).
@@ -18,12 +19,11 @@ pub struct DesktopBlur {
     pub opacity: f32,
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// Those in sight now, in the order they're drawn.
     pub fn desktop_blurs(&mut self) -> Vec<DesktopBlur> {
         self.refresh();
-        let nodes = &self.layout.nodes;
-        if nodes.iter().all(|node| node.paint.desktop_blur.is_none()) {
+        if !self.layout.has(Mark::Blurs) {
             return Vec::new();
         }
         self.with_interaction(|interaction| {
@@ -32,7 +32,7 @@ impl<M: Clone> Ui<M> {
                 Some(moved) if !rect.is_empty() => moved[index].bounds(rect),
                 _ => Some(*rect),
             };
-            let found = nodes.iter().enumerate().filter_map(|(index, node)| {
+            let found = self.layout.marked(Mark::Blurs).filter_map(|(index, node)| {
                 let material = node.paint.desktop_blur?;
                 let (rect, seen) = (shown(index, &node.rect)?, shown(index, &node.visible_rect())?);
                 let paint = paint_of(node, interaction);

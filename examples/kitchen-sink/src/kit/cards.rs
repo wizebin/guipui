@@ -476,7 +476,7 @@ pub fn game(cx: &mut Cx) -> State<Game> {
     game
 }
 
-fn mark<M>(card: Card) -> Element<M> {
+fn mark<M: Clone>(card: Card) -> Element<M> {
     column()
         .align(Align::Center)
         .gap(1)
@@ -484,12 +484,12 @@ fn mark<M>(card: Card) -> Element<M> {
         .child(svg(SUITS[card.suit as usize].clone()).size(13, 13))
 }
 
-fn sheet<M>(key: &str) -> Element<M> {
+fn sheet<M: Clone>(key: &str) -> Element<M> {
     let shade = Color::BLACK.with_alpha(0.35);
     column().key(key).absolute().size(CARD.width, CARD.height).radius(10).soft_shadow(shade, Point::new(0.0, 3.0), 10)
 }
 
-fn front<M>(card: Card, focus: Color) -> Element<M> {
+fn front<M: Clone>(card: Card, focus: Color) -> Element<M> {
     let ring = move |paint: Paint| Paint { border: Some(Border { width: 3.0, colors: Sides::all(focus) }), ..paint };
     let other_way_up = Transform { rotate: PI, ..Transform::default() };
     sheet("front")
@@ -508,7 +508,7 @@ fn front<M>(card: Card, focus: Color) -> Element<M> {
         .child(row().child(spacer()).child(mark(card).transform(other_way_up)))
 }
 
-fn back<M>() -> Element<M> {
+fn back<M: Clone>() -> Element<M> {
     let (light, dark) = (Color::hex(0x4a_63c4), Color::hex(0x25_3277));
     let inside = column().expand(1).radius(5).border(1.5, PAPER.with_alpha(0.45));
     sheet("back").pad(7).gradient(light, dark, 1.0).border(2, PAPER).decorative().child(inside)
@@ -522,7 +522,7 @@ struct Seat {
 }
 
 impl Seat {
-    fn sides<M>(self, front: Element<M>) -> Element<M> {
+    fn sides<M: Clone>(self, front: Element<M>) -> Element<M> {
         let Seat { dealt, spot, tilt, table } = self;
         let (under, below) = (dealt.moving.clone(), table.clone());
         let shown = front.motion(move |input| dealt.moving.pose(input, spot, table.get(), tilt, false));
@@ -623,7 +623,7 @@ pub fn cards<M: Clone + Send + Sync + 'static>(
         .child(held)
 }
 
-fn shining<M>(card: Card, front: Element<M>) -> Element<M> {
+fn shining<M: Clone>(card: Card, front: Element<M>) -> Element<M> {
     if card.shines() { front.effect(foil().reach(SHADOW)) } else { front }
 }
 

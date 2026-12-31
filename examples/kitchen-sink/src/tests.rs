@@ -940,3 +940,18 @@ fn a_page_keeps_what_was_typed_as_the_window_grows_and_shrinks() {
         assert!(driven.ui.visible_texts().iter().any(|text| text.contains("ZEBRA")), "lost at {width}");
     }
 }
+
+#[test]
+fn a_number_is_dragged_and_undone_in_one_step() {
+    let mut driven = Driven::on("sliders");
+    let field = driven.ui.rect("wide");
+    let from = Point::new(field.x - 12.0, field.y + field.height / 2.0);
+    let written = |driven: &mut Driven| {
+        let tree = driven.ui.access_tree();
+        tree.into_iter().find(|node| node.key.as_deref() == Some("wide")).and_then(|node| node.text).unwrap()
+    };
+    driven.ui.drag_mouse(from, Point::new(from.x + 80.0, from.y), 8);
+    assert_eq!(written(&mut driven), "190");
+    driven.click("undo-wide");
+    assert_eq!(written(&mut driven), "120");
+}

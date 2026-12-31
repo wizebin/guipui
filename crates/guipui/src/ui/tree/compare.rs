@@ -1,7 +1,6 @@
 use crate::element::{Element, Kind};
-use crate::style::{Length, Style};
 use crate::ui::layout::{Content, Props};
-use crate::ui::tree::sizing::{content_inset, length_on};
+use crate::ui::tree::sizing::content_inset;
 
 pub(super) fn border_of<M>(element: &Element<M>) -> f32 {
     element.paint.border.map_or(0.0, |border| border.width)
@@ -17,13 +16,12 @@ fn content_of<M>(element: &Element<M>) -> Content {
     }
 }
 
-pub(super) fn props_of<M: Clone>(element: &Element<M>) -> Props<M> {
+pub(super) fn props_of<M>(element: &Element<M>) -> Props {
     Props {
         key: element.key.clone(),
         content: content_of(element),
         paint: element.paint,
         states: element.states.clone(),
-        handlers: element.handlers.clone(),
         focusable: element.focusable,
         blocks_pointer: element.blocks_pointer,
         motion: element.motion.clone(),
@@ -50,12 +48,8 @@ pub(super) fn props_of<M: Clone>(element: &Element<M>) -> Props<M> {
     }
 }
 
-pub(super) fn fits_rows<M>(kind: &Kind<M>, style: &Style) -> bool {
-    matches!(kind, Kind::List { axis, .. } if length_on(style, axis.other()) == Length::Fit)
-}
-
-/// Handlers and motions are closures, which can't be compared, so an element with either counts as changed.
-pub(super) fn same_props<M>(props: &Props<M>, element: &Element<M>) -> bool {
+/// A motion is a closure, which can't be compared, so an element with one counts as changed.
+pub(super) fn same_props<M>(props: &Props, element: &Element<M>) -> bool {
     let same_content = match (&props.content, &element.kind) {
         (Content::Text(shown), Kind::Text(content)) => shown == content,
         (Content::Input(shown), Kind::Input(content)) => shown == content,
@@ -64,9 +58,7 @@ pub(super) fn same_props<M>(props: &Props<M>, element: &Element<M>) -> bool {
         (Content::None, kind) => !matches!(kind, Kind::Text(_) | Kind::Input(_) | Kind::Image(_) | Kind::Strokes(_)),
         _ => false,
     };
-    props.handlers.is_none()
-        && element.handlers.is_none()
-        && props.motion.is_none()
+    props.motion.is_none()
         && element.motion.is_none()
         && same_content
         && props.key == element.key

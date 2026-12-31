@@ -85,7 +85,7 @@ pub(super) struct Returning {
     age: f32,
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// What's being dragged, as it was given to `drag_item`.
     pub fn dragged_item(&self) -> Option<&str> {
         self.lifted.as_ref().map(|lifted| &*lifted.item)

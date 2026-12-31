@@ -8,7 +8,7 @@ use crate::text::menu::{TextMenu, TextMenuItem, text_menu};
 use crate::ui::cursors::Span;
 use crate::ui::edit::Marked;
 use crate::ui::edit::{Edit, word_round};
-use crate::ui::layout::Content;
+use crate::ui::layout::{Content, Node};
 use crate::ui::{MenuLook, Ui};
 
 /// About a line, over where a finger pressed.
@@ -21,13 +21,7 @@ pub(super) struct Opened {
     pub focus: Option<NodeId>,
 }
 
-impl Opened {
-    pub fn target(&self) -> NodeId {
-        self.target
-    }
-}
-
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// Changes how the menu on text looks, or with `None` leaves right clicks on text to the application.
     pub fn set_text_menu(&mut self, draw: Option<impl Fn(&TextMenu) -> Element<M> + Send + Sync + 'static>) {
         self.text_menu_look = draw.map_or(MenuLook::Off, |draw| MenuLook::Own(Box::new(draw)));
@@ -154,17 +148,32 @@ impl<M: Clone> Ui<M> {
         ]
     }
 
-    pub(super) fn drawn_text_menu(&self) -> Option<Element<M>> {
+    fn offered(&self) -> Option<TextMenu> {
         let opened = self.text_menu.as_ref()?;
         let ink = self.layout.get(opened.target)?.ink;
-        let around = opened.around;
-        let menu = TextMenu { at: opened.at, items: self.text_menu_items(opened.target), ink, around };
+        Some(TextMenu { at: opened.at, items: self.text_menu_items(opened.target), ink, around: opened.around })
+    }
+
+    /// What it's on may have changed under it.
+    pub(super) fn follow_text_menu(&mut self) {
+        let target = self.text_menu.as_ref().and_then(|opened| self.layout.get(opened.target));
+        if !target.is_some_and(Node::has_text_menu) {
+            self.text_menu = None;
+        }
+        let offered = self.offered();
+        if offered != self.shown_menu {
+            (self.shown_menu, self.redraw_text_menu) = (offered, true);
+        }
+    }
+
+    pub(super) fn drawn_text_menu(&self) -> Option<Element<M>> {
+        let menu = self.shown_menu.as_ref()?;
         let drawn = match &self.text_menu_look {
-            MenuLook::Usual => text_menu(&menu),
-            MenuLook::Own(draw) => draw(&menu),
+            MenuLook::Usual => text_menu(menu),
+            MenuLook::Own(draw) => draw(menu),
             MenuLook::Off => return None,
         };
-        let place = drawn.style.float.unwrap_or(around.map_or(Float::at(opened.at), Float::around));
+        let place = drawn.style.float.unwrap_or(menu.around.map_or(Float::at(menu.at), Float::around));
         Some(drawn.float(place))
     }
 

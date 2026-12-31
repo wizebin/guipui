@@ -15,7 +15,7 @@ fn lit(theme: &Theme, down: bool, radius: f32) -> Paint {
     Paint { radius, ..theme.boxed(face, if down { theme.accent } else { theme.line }) }
 }
 
-fn key<M>(theme: &Theme, pad: &Pad, button: PadButton, words: &str, width: f32) -> Element<M> {
+fn key<M: Clone>(theme: &Theme, pad: &Pad, button: PadButton, words: &str, width: f32) -> Element<M> {
     let down = pad.is_down(button);
     row()
         .size(width, KEY)
@@ -25,12 +25,12 @@ fn key<M>(theme: &Theme, pad: &Pad, button: PadButton, words: &str, width: f32) 
         .child(text(words).font_size(theme.text_size - 2.0).color(if down { theme.on_accent } else { theme.muted }))
 }
 
-fn cross<M>(theme: &Theme, pad: &Pad, keys: [(PadButton, &str); 4]) -> Element<M> {
+fn cross<M: Clone>(theme: &Theme, pad: &Pad, keys: [(PadButton, &str); 4]) -> Element<M> {
     let [top, left, right, bottom] = keys.map(|(button, words)| key(theme, pad, button, words, KEY));
     column().align(Align::Center).child(top).child(row().gap(KEY).child(left).child(right)).child(bottom)
 }
 
-fn stick<M>(theme: &Theme, at: Point, pressed: bool) -> Element<M> {
+fn stick<M: Clone>(theme: &Theme, at: Point, pressed: bool) -> Element<M> {
     let reach = (WELL - KNOB) * 0.5;
     // A square's corners are further than a round stick goes.
     let at = if at.length() > 1.0 { Point::new(at.x / at.length(), at.y / at.length()) } else { at };
@@ -45,7 +45,7 @@ fn stick<M>(theme: &Theme, at: Point, pressed: bool) -> Element<M> {
     )
 }
 
-fn trigger<M>(theme: &Theme, pulled: f32) -> Element<M> {
+fn trigger<M: Clone>(theme: &Theme, pulled: f32) -> Element<M> {
     let fill = Paint { background: Some(theme.accent), radius: 4.0, ..Paint::default() };
     row()
         .size(WELL, 10)
@@ -59,11 +59,11 @@ fn trigger<M>(theme: &Theme, pulled: f32) -> Element<M> {
         .child(row().width(WELL * pulled.clamp(0.0, 1.0)).height(Length::Fill(1.0)).paint(fill))
 }
 
-fn side<M>(theme: &Theme, children: [Element<M>; 4]) -> Element<M> {
+fn side<M: Clone>(theme: &Theme, children: [Element<M>; 4]) -> Element<M> {
     column().gap(10).align(Align::Center).children(children).min_width(theme.control * 3.0)
 }
 
-pub fn pad<M>(theme: &Theme, pad: &Pad) -> Element<M> {
+pub fn pad<M: Clone>(theme: &Theme, pad: &Pad) -> Element<M> {
     let arrows = [
         (PadButton::Up, "\u{2191}"),
         (PadButton::Left, "\u{2190}"),

@@ -1,7 +1,7 @@
 use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::paint::display::{
-    Affected, DrawCommand, Interaction, display_list, pose_of, redacted_list, settled_paint, transforms,
+    Affected, DrawCommand, Interaction, Moved, display_list, pose_of, redacted_list, settled_paint, transforms,
 };
 use crate::paint::image::{Pixmap, Textures};
 use crate::paint::projection::Projection;
@@ -10,12 +10,13 @@ use crate::paint::shader::Overlay;
 use crate::profile;
 use crate::profile::Phase;
 use crate::text::fonts::Fonts;
+use crate::ui::layout::marks::Mark;
 use crate::ui::{Fade, Ui};
 use std::iter::successors;
 
 const SETTLES: f64 = 0.1;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// What to draw now. Pictures made by `painted` are only places in it, for the renderer to have filled.
     pub fn display_list(&mut self) -> Vec<DrawCommand> {
         self.wishes.clear();
@@ -49,7 +50,7 @@ impl<M: Clone> Ui<M> {
     fn follow_poses(&mut self) {
         let now = self.now;
         let poses = self.with_interaction(|interaction| {
-            let posed = self.layout.nodes.iter().filter_map(|node| {
+            let posed = self.layout.marked(Mark::Moves).filter_map(|(_, node)| {
                 let shown = pose_of(node, interaction)?.transform.projection(&node.rect);
                 let since = match self.poses.get(&node.id) {
                     Some((before, since)) => {
@@ -78,7 +79,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn follows_pointer(&self) -> bool {
-        self.shades && (self.overlay.is_some() || self.layout.nodes.iter().any(|node| node.effect.is_some()))
+        self.shades && (self.overlay.is_some() || self.layout.has(Mark::Shades))
     }
 
     /// A shader over everything the window shows.
@@ -98,7 +99,7 @@ impl<M: Clone> Ui<M> {
     pub(super) fn ease_paints(&mut self) {
         let now = self.now;
         let (focused, hovered, pressed) = (self.shown_focus(), self.hover, self.pressed());
-        for node in &self.layout.nodes {
+        for (_, node) in self.layout.marked(Mark::Eases) {
             let Some(seconds) = node.transition else { continue };
             let to = settled_paint(node, focused, hovered, pressed);
             match self.fades.get_mut(&node.id) {
@@ -137,7 +138,7 @@ impl<M: Clone> Ui<M> {
             pointer: self.pointer_at,
             pressed_at: self.pressed_at,
             still: &|id| self.poses.get(&id).is_none_or(|(_, since)| now - since >= SETTLES),
-            natives: self.tree.natives,
+            natives: &self.tree.natives,
         })
     }
 
@@ -183,10 +184,10 @@ impl<M: Clone> Ui<M> {
     }
 
     /// The part of a node that isn't cut away, where it shows.
-    fn shown_part(&self, moved: Option<&[Projection]>, index: usize) -> Rect {
+    fn shown_part(&self, moved: Option<&Moved<M>>, index: usize) -> Rect {
         let nodes = &self.layout.nodes;
         let Some(moved) = moved else { return nodes[index].visible_rect() };
-        let above = |index: usize| nodes[index].parent.filter(|_| !nodes[index].floating);
+        let above = |index: usize| nodes[index].drawn_in();
         let placed = |index: Option<usize>, part: Rect| {
             index.map_or(Some(part), |index| moved[index].bounds(&part)).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0))
         };
@@ -199,7 +200,7 @@ impl<M: Clone> Ui<M> {
 
     pub(crate) fn is_shown(&self, index: usize) -> bool {
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        !self.shown_part(moved.as_deref(), index).is_empty()
+        !self.shown_part(moved.as_ref(), index).is_empty()
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -207,6 +208,6 @@ impl<M: Clone> Ui<M> {
         self.refresh();
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
         let all = 0..self.layout.nodes.len();
-        all.filter(|index| !self.shown_part(moved.as_deref(), *index).is_empty()).collect()
+        all.filter(|index| !self.shown_part(moved.as_ref(), *index).is_empty()).collect()
     }
 }

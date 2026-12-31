@@ -5,7 +5,7 @@ use crate::ui::Ui;
 use crate::ui::layout::Node;
 use crate::ui::scroll::scroll_step;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn nav_target(&self, current: usize, direction: Direction) -> Option<usize> {
         let nodes = &self.layout.nodes;
         let mut member = current;
@@ -207,7 +207,7 @@ fn is_free(group: &crate::group::Group) -> bool {
     group.flow == Flow::Free
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn navigate(&mut self, direction: Direction) -> Response<M> {
         let Some(current) = self.focused_index() else {
             let order = self.focus_order();

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use guipui::event::{PointerEvent, PointerPhase, ScrollEvent};
 use guipui::file::File;
 use guipui::geometry::{Point, Size};
+use guipui::history::History;
 use web_time::Instant;
 
 use crate::brush::{Brush, Stroke, Tip};
@@ -14,7 +15,7 @@ use crate::document::{Anchor, Copied, Document, LARGEST_SIDE, LONGEST_HOLD, MOST
 use crate::export::{Kind, Order, Stopped, Watch};
 use crate::fill::fill;
 use crate::format::{EXTENSION, Project};
-use crate::history::{History, Run, Step};
+use crate::history::{MOST_KEPT, Run, Step, change};
 use crate::platform::KINDS;
 use crate::playback::Playback;
 use crate::raster::{Area, CLEAR, Raster, Tiling};
@@ -236,7 +237,7 @@ pub struct App {
     after_saving: Option<Then>,
     stroke: Option<Stroke>,
     panned_from: Option<Point>,
-    history: History,
+    history: History<Step>,
 }
 
 fn percent(share: f32) -> f32 {
@@ -259,6 +260,10 @@ fn with_extension(file: File, extension: &str) -> Result<File, String> {
         true => Err(format!("There's already a file called {}.", name.to_string_lossy())),
         false => Ok(File::at(full)),
     }
+}
+
+fn new_history() -> History<Step> {
+    History::default().most_weight(MOST_KEPT)
 }
 
 impl App {
@@ -295,7 +300,7 @@ impl App {
             after_saving: None,
             stroke: None,
             panned_from: None,
-            history: History::default(),
+            history: new_history(),
             document,
         }
     }
@@ -374,18 +379,18 @@ impl App {
         self.selected_from = self.frame;
     }
 
-    fn step(&self, run: Option<Run>, tiles: usize) -> Step {
-        Step::new(self.document.clone(), self.frame, self.layer, run, tiles)
+    fn step(&self) -> Step {
+        Step { document: self.document.clone(), frame: self.frame, layer: self.layer }
     }
 
-    fn edit(&mut self, run: Option<Run>, change: impl FnOnce(&mut Document)) {
-        self.history.record(self.step(run, 0));
-        change(Arc::make_mut(&mut self.document));
+    fn edit(&mut self, run: Option<Run>, act: impl FnOnce(&mut Document)) {
+        self.history.record(change(run, 0), self.step());
+        act(Arc::make_mut(&mut self.document));
     }
 
     fn put_drawing(&mut self, raster: Raster) {
         let tiles = raster.changed_tiles(self.document.cell(self.layer, self.frame)).len();
-        self.history.record(self.step(None, tiles));
+        self.history.record(change(None, tiles), self.step());
         Arc::make_mut(&mut self.document).set_cell(self.layer, self.frame, raster);
     }
 
@@ -551,7 +556,7 @@ impl App {
         self.looping = project.looping;
         self.layer = project.layer;
         self.go(project.frame);
-        self.history = History::default();
+        self.history = new_history();
         self.renaming = None;
         self.notice = None;
         self.file = file;
@@ -861,13 +866,13 @@ impl App {
             Msg::RenameCancel => self.renaming = None,
             Msg::Undo => {
                 if self.stroke.take().is_none()
-                    && let Some(step) = self.history.undo(self.step(None, 0))
+                    && let Some(step) = self.history.undo(self.step())
                 {
                     self.restore(step);
                 }
             }
             Msg::Redo => {
-                if let Some(step) = self.history.redo(self.step(None, 0)) {
+                if let Some(step) = self.history.redo(self.step()) {
                     self.restore(step);
                 }
             }

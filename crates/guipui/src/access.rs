@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::element::{Handlers, NamedAction};
+use crate::element::handlers::{Handlers, NamedAction};
 use crate::geometry::{Axis, Point, Rect, Size};
 use crate::id::NodeId;
 use crate::text::rich::HOLE;

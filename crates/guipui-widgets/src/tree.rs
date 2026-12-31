@@ -482,7 +482,7 @@ fn moved_about<M: Clone + Send + Sync + 'static>(
 }
 
 /// Shows where a branch would land.
-fn mark<M>(theme: &Theme, spot: Spot) -> Element<M> {
+fn mark<M: Clone>(theme: &Theme, spot: Spot) -> Element<M> {
     let bar = || row().absolute().height(2).radius(1).width(Length::Fill(1.0)).background(theme.focus);
     match spot {
         Spot::Before => bar().align_y(Align::Start),

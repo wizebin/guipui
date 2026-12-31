@@ -147,7 +147,7 @@ impl<M> ReorderProps<M> {
     }
 }
 
-fn mark<M>(theme: &Theme) -> Element<M> {
+fn mark<M: Clone>(theme: &Theme) -> Element<M> {
     row().absolute().height(MARK).radius(MARK * 0.5).width(Length::Fill(1.0)).background(theme.focus).decorative()
 }
 

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use web_time::Instant;
+use guipui::history::{Change, History};
 
 use crate::document::Document;
 use crate::drawing::Drawing;
@@ -9,11 +9,9 @@ use crate::operate::outline::{Entry, outline};
 use crate::render::Typefaces;
 use crate::xml::Key;
 
-const MOST_STEPS: usize = 300;
 const SAME_CHANGE: Duration = Duration::from_millis(1200);
 
 struct Step {
-    label: String,
     document: Document,
     selection: Vec<Key>,
 }
@@ -21,9 +19,7 @@ struct Step {
 pub struct Editor {
     pub drawing: Drawing,
     selection: Vec<Key>,
-    undo: Vec<Step>,
-    redo: Vec<Step>,
-    adjusting: Option<(String, Instant)>,
+    history: History<Step>,
     saved: String,
     saved_at: u64,
     differed_at: u64,
@@ -37,9 +33,7 @@ impl Editor {
         Editor {
             drawing,
             selection: Vec::new(),
-            undo: Vec::new(),
-            redo: Vec::new(),
-            adjusting: None,
+            history: History::default().rejoins(SAME_CHANGE),
             saved,
             saved_at,
             differed_at: 0,
@@ -69,12 +63,16 @@ impl Editor {
         (outline(&mut self.drawing), self.selection.clone())
     }
 
-    pub fn perform<T>(&mut self, label: &str, act: impl FnOnce(&mut Drawing) -> Outcome<T>) -> Outcome<T> {
+    pub fn perform<T>(
+        &mut self,
+        change: impl Into<Change>,
+        act: impl FnOnce(&mut Drawing) -> Outcome<T>,
+    ) -> Outcome<T> {
         let (before, revision) = (self.drawing.document().clone(), self.drawing.revision());
         match act(&mut self.drawing) {
             Ok(done) => {
                 if self.drawing.revision() != revision {
-                    self.record(label, before);
+                    self.record(change, before);
                 }
                 Ok(done)
             }
@@ -88,60 +86,47 @@ impl Editor {
     }
 
     pub fn adjust<T>(&mut self, label: &str, tag: &str, act: impl FnOnce(&mut Drawing) -> Outcome<T>) -> Outcome<T> {
-        let tag = format!("{tag} {:?}", self.selection);
-        let going_on = self.adjusting.as_ref().is_some_and(|(last, at)| *last == tag && at.elapsed() < SAME_CHANGE);
-        let steps = self.undo.len();
-        let done = self.perform(label, act);
-        if done.is_ok() {
-            if going_on && self.undo.len() > steps && steps > 0 {
-                self.undo.pop();
-            }
-            self.adjusting = Some((tag, Instant::now()));
-        }
-        done
+        self.perform(Change::new(label).run(format!("{tag} {:?}", self.selection)), act)
     }
 
-    pub fn record(&mut self, label: &str, before: Document) {
-        self.undo.push(Step { label: label.to_owned(), document: before, selection: self.selection.clone() });
-        if self.undo.len() > MOST_STEPS {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-        self.adjusting = None;
+    pub fn end_run(&mut self) {
+        self.history.end_run();
+    }
+
+    pub fn record(&mut self, change: impl Into<Change>, before: Document) {
+        self.history.record(change, Step { document: before, selection: self.selection.clone() });
         self.select(self.selection.clone());
     }
 
-    fn swap(&mut self, step: Step) -> Step {
-        let label = step.label;
-        let undone = Step { label, document: self.drawing.document().clone(), selection: self.selection.clone() };
+    fn now(&self) -> Step {
+        Step { document: self.drawing.document().clone(), selection: self.selection.clone() }
+    }
+
+    fn restore(&mut self, step: Step) {
         self.drawing.replace(step.document);
-        self.adjusting = None;
         self.select(step.selection);
-        undone
     }
 
     pub fn undo(&mut self) -> Option<String> {
-        let step = self.undo.pop()?;
-        let label = step.label.clone();
-        let undone = self.swap(step);
-        self.redo.push(undone);
+        let label = self.history.undo_label()?.to_owned();
+        let step = self.history.undo(self.now())?;
+        self.restore(step);
         Some(label)
     }
 
     pub fn redo(&mut self) -> Option<String> {
-        let step = self.redo.pop()?;
-        let label = step.label.clone();
-        let done = self.swap(step);
-        self.undo.push(done);
+        let label = self.history.redo_label()?.to_owned();
+        let step = self.history.redo(self.now())?;
+        self.restore(step);
         Some(label)
     }
 
     pub fn undo_label(&self) -> Option<&str> {
-        self.undo.last().map(|step| step.label.as_str())
+        self.history.undo_label()
     }
 
     pub fn redo_label(&self) -> Option<&str> {
-        self.redo.last().map(|step| step.label.as_str())
+        self.history.redo_label()
     }
 
     pub fn is_unsaved(&mut self) -> bool {

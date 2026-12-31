@@ -21,7 +21,7 @@ pub fn log_key(log: &mut Vec<Logged>, key: &SeenKey) {
     log.truncate(KEPT);
 }
 
-fn line<M>(theme: &Theme, logged: &Logged) -> Element<M> {
+fn line<M: Clone>(theme: &Theme, logged: &Logged) -> Element<M> {
     let Logged { key, times } = logged;
     let small = theme.text_size - 1.0;
     let cap = row()
@@ -42,7 +42,7 @@ fn line<M>(theme: &Theme, logged: &Logged) -> Element<M> {
         .child(again)
 }
 
-pub fn key_log<M>(theme: &Theme, log: &[Logged]) -> Element<M> {
+pub fn key_log<M: Clone>(theme: &Theme, log: &[Logged]) -> Element<M> {
     let empty = log.is_empty().then(|| text("Press some keys").font_size(theme.text_size).color(theme.muted));
     let lines: Vec<Element<M>> = log.iter().map(|logged| line(theme, logged)).collect();
     column().gap(6).live(Live::Polite).child(empty).children(lines)

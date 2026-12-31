@@ -36,6 +36,7 @@
 //! | [`style`], [`geometry`] | `Length`, `Align`, `Justify`, `Float`; points, sizes and rectangles |
 //! | [`paint`] | Colours, borders, transforms, shaders and canvases |
 //! | [`event`], [`keymap`], [`command`] | Keys, pointers and shortcuts |
+//! | [`history`] | Undo and redo for a document |
 //!
 //! `guipui-window` opens a window with one in it, and `guipui-widgets` has ready-made controls. The guide in the repository
 //! goes through a whole application.
@@ -49,6 +50,7 @@ pub mod event;
 pub mod file;
 pub mod geometry;
 pub mod group;
+pub mod history;
 pub mod id;
 pub mod keymap;
 pub mod menu;

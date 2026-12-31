@@ -59,7 +59,7 @@ fn shade_all(painter: &mut Painter, falls: f32, color: impl Fn(f32) -> Color) {
     }
 }
 
-fn knob<M>(at: Point, fill: Color) -> Element<M> {
+fn knob<M: Clone>(at: Point, fill: Color) -> Element<M> {
     let half = KNOB * 0.5;
     column()
         .absolute()
@@ -74,7 +74,7 @@ fn knob<M>(at: Point, fill: Color) -> Element<M> {
         .soft_shadow(Color::BLACK.with_alpha(0.6), Point::ZERO, 3)
 }
 
-fn holder<M>(theme: &Theme, size: Size) -> Element<M> {
+fn holder<M: Clone>(theme: &Theme, size: Size) -> Element<M> {
     let theme = *theme;
     stack()
         .size(size.width, size.height)

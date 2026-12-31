@@ -18,7 +18,7 @@ const HUES: [Color; 6] = [
 ];
 
 /// A word or two about something, such as what state it's in.
-pub fn badge<M, Words>(theme: &Theme, label: impl IntoText<Words>, tint: Tint) -> Element<M> {
+pub fn badge<M: Clone, Words>(theme: &Theme, label: impl IntoText<Words>, tint: Tint) -> Element<M> {
     let ink = tint.color(theme);
     row()
         .pad_xy(8, 3)
@@ -29,7 +29,7 @@ pub fn badge<M, Words>(theme: &Theme, label: impl IntoText<Words>, tint: Tint) -
 }
 
 /// How many are waiting, or nothing when none are.
-pub fn count_badge<M>(theme: &Theme, count: usize) -> Option<Element<M>> {
+pub fn count_badge<M: Clone>(theme: &Theme, count: usize) -> Option<Element<M>> {
     let words = if count > 99 { "99+".to_owned() } else { count.to_string() };
     (count > 0).then(|| {
         row()
@@ -57,7 +57,7 @@ fn hue_of(name: &str) -> usize {
 }
 
 /// A round face with a person's initials, in a colour that's always the same for the same name.
-pub fn avatar<M>(name: &str, side: f32) -> Element<M> {
+pub fn avatar<M: Clone>(name: &str, side: f32) -> Element<M> {
     let fill = HUES[hue_of(name)];
     row()
         .size(side, side)
@@ -72,7 +72,7 @@ pub fn avatar<M>(name: &str, side: f32) -> Element<M> {
 }
 
 /// An `avatar` with a dot in its corner. `status` is what a screen reader says of it.
-pub fn avatar_with_status<M>(theme: &Theme, name: &str, side: f32, tint: Tint, status: &str) -> Element<M> {
+pub fn avatar_with_status<M: Clone>(theme: &Theme, name: &str, side: f32, tint: Tint, status: &str) -> Element<M> {
     let dot = (side * 0.3).max(8.0);
     let ring = Border { width: 2.0, colors: Sides::all(theme.surface) };
     stack()
@@ -90,7 +90,7 @@ pub fn avatar_with_status<M>(theme: &Theme, name: &str, side: f32, tint: Tint, s
 }
 
 /// Overlapping, and with how many more there are once there are `most`.
-pub fn avatar_group<M>(theme: &Theme, names: &[&str], side: f32, most: usize) -> Element<M> {
+pub fn avatar_group<M: Clone>(theme: &Theme, names: &[&str], side: f32, most: usize) -> Element<M> {
     let ring = Border { width: 2.0, colors: Sides::all(theme.surface) };
     let ringed = |place: usize, inside: Element<M>| {
         let left = if place > 0 { -side * 0.3 } else { 0.0 };

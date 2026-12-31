@@ -118,11 +118,11 @@ fn words(day: &Contribution) -> String {
     format!("{} on {} {}", counted(day.count), MONTHS[day.date.month() as usize - 1], day.date.day())
 }
 
-fn swatch<M>(look: &ContributionLook, level: usize) -> Element<M> {
+fn swatch<M: Clone>(look: &ContributionLook, level: usize) -> Element<M> {
     column().size(CELL, CELL).shrink(0).radius(2).background(look.levels[level])
 }
 
-fn bubble<M>(look: &ContributionLook, day: &Contribution) -> Element<M> {
+fn bubble<M: Clone>(look: &ContributionLook, day: &Contribution) -> Element<M> {
     row()
         .key("bubble")
         .pad_xy(9, 6)

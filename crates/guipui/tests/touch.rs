@@ -195,13 +195,13 @@ fn with_menus() -> Ui<&'static str> {
     Ui::new(Size::new(400.0, 300.0), page)
 }
 
-fn held<M: Clone>(ui: &mut Ui<M>, y: f32) -> Vec<M> {
+fn held<M: Clone + 'static>(ui: &mut Ui<M>, y: f32) -> Vec<M> {
     let position = Point::new(20.0, y);
     ui.handle(Event::PointerDown { pointer: FINGER, position, kind: PointerKind::Touch });
     (0..30).flat_map(|_| ui.tick(1.0 / 60.0)).collect()
 }
 
-fn lifted<M: Clone>(ui: &mut Ui<M>, y: f32) -> Vec<M> {
+fn lifted<M: Clone + 'static>(ui: &mut Ui<M>, y: f32) -> Vec<M> {
     ui.handle(Event::PointerUp { pointer: FINGER, position: Point::new(20.0, y) }).messages
 }
 

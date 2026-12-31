@@ -59,7 +59,7 @@ impl<M> PartialEq for RichEditorProps<M> {
 
 /// Changes the look of whatever is selected in the field being typed in. It doesn't take the focus, which would leave
 /// nothing selected.
-pub fn style_tool<M>(theme: &Theme, sign: RichText, label: &str, on: bool, change: Restyle) -> Element<M> {
+pub fn style_tool<M: Clone>(theme: &Theme, sign: RichText, label: &str, on: bool, change: Restyle) -> Element<M> {
     let (lit, fill) = (theme.raised, if on { theme.raised } else { theme.surface });
     row()
         .size(TOOL_SIZE, TOOL_SIZE)

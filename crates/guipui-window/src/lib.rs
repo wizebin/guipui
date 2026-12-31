@@ -22,6 +22,8 @@ mod host;
 mod input;
 pub mod link;
 mod logger;
+#[cfg(target_os = "macos")]
+pub mod mac_view;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 mod menus;
 pub mod multi_window;
@@ -89,6 +91,8 @@ use crate::link::Link;
 use crate::link::address_among;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::link::is_scheme;
+#[cfg(target_os = "macos")]
+use crate::mac_view::{Call, Saying};
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
 use crate::menus::items::Chosen;
 use crate::multi_window::Windows;
@@ -520,6 +524,11 @@ enum Wake {
     Reopened,
     #[cfg(target_os = "macos")]
     PressedElsewhere,
+    #[cfg(target_os = "macos")]
+    MacView(Saying),
+    /// Of the view with this key.
+    #[cfg(target_os = "macos")]
+    AskMacView(String, Call),
 }
 
 /// What an application can ask of its window while it's open, through a `Handle`.
@@ -623,7 +632,7 @@ impl ViewportFrame<'_> {
 }
 
 /// What `App` is made with, as closures.
-pub struct Hooks<M: Clone> {
+pub struct Hooks<M: Clone + 'static> {
     pub each_frame: Option<EachFrame<M>>,
     pub idle: Option<Between<M>>,
     /// Runs `idle` at least this often. Asked again each time anything
@@ -649,7 +658,7 @@ pub struct Hooks<M: Clone> {
     pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
 }
 
-impl<M: Clone> Default for Hooks<M> {
+impl<M: Clone + 'static> Default for Hooks<M> {
     fn default() -> Hooks<M> {
         Hooks {
             each_frame: None,
@@ -877,7 +886,7 @@ pub fn run_hooked<M: Clone + 'static>(
     start(window, move |waker, _| Parts { root, on_message: Box::new(on_message), hooks: hooks(waker) })
 }
 
-struct Parts<M: Clone> {
+struct Parts<M: Clone + 'static> {
     root: Element<M>,
     on_message: OnMessage<M>,
     hooks: Hooks<M>,
@@ -942,6 +951,8 @@ fn start<M: Clone + 'static>(
     ios::hear(proxy.clone());
     #[cfg(any(target_os = "ios", target_os = "android"))]
     views::hear(proxy.clone());
+    #[cfg(target_os = "macos")]
+    mac_view::hear(proxy.clone());
     #[cfg(target_os = "macos")]
     let links = window.scheme.as_ref().and_then(|_| Links::hear(proxy.clone()));
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]

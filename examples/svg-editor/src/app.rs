@@ -166,6 +166,7 @@ pub enum Msg {
     DialogSave,
     DialogDiscard,
     Set(Field, f64),
+    LetGo,
     SetWords(Words, String),
     Paint(Channel, Coat),
     SwitchGradient { channel: Channel, radial: bool },
@@ -389,7 +390,12 @@ impl App {
         if let Msg::Hover(at) = message {
             return self.hover_at(at);
         }
+        // Only a number is told when it's let go of.
+        let goes_on = matches!(message, Msg::Set(..));
         self.act(message);
+        if !goes_on {
+            self.editor.end_run();
+        }
         self.refresh();
         true
     }
@@ -465,6 +471,7 @@ impl App {
                 _ => {}
             },
             Msg::Set(field, value) => self.set_field(field, value),
+            Msg::LetGo => {}
             Msg::SetWords(words, text) => self.set_words(words, &text),
             Msg::Paint(channel, coat) => self.paint(channel, &coat, "paint"),
             Msg::SwitchGradient { channel, radial } => self.switch_gradient(channel, radial),

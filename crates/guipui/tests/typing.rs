@@ -4,6 +4,7 @@ use guipui::geometry::{Point, Size};
 use guipui::paint::image::Textures;
 use guipui::platform::{MemoryClipboard, Platform};
 use guipui::style::{Align, Float};
+use guipui::text::commands::{Motion, TextCommand};
 use guipui::text::fonts::Fonts;
 use guipui::text::rich::{RichText, TextStyle};
 use guipui::ui::Ui;
@@ -106,6 +107,63 @@ fn arrows_cross_text_read_the_other_way() {
             }
             ui.press(across);
             assert_eq!(across_to(&mut ui), last, "{words:?} ends");
+        }
+    }
+}
+
+#[test]
+fn a_word_move_ends_beside_lines_read_the_other_way() {
+    for words in ["\nשלום עולם \n", "\nשלום עולם abc", "a\nשלום abc\n\nc", "שלום\n \nשלום", "\n\nשלום\n\n"]
+    {
+        for at in words.char_indices().map(|(at, _)| at).chain([words.len()]) {
+            for motion in [Motion::WordLeft, Motion::WordRight] {
+                let mut ui = ui(field(words).multiline());
+                ui.select("field", at..at);
+                ui.run_text_command(TextCommand::Move(motion));
+                assert!(words.is_char_boundary(caret(&mut ui)), "{words:?} from {at}");
+            }
+        }
+    }
+    let words = "\nשלום\n";
+    for (from, motion, to) in [(1, Motion::WordRight, 0), (words.len() - 1, Motion::WordLeft, words.len())] {
+        let mut ui = ui(field(words).multiline());
+        ui.select("field", from..from);
+        ui.run_text_command(TextCommand::Move(motion));
+        assert_eq!(caret(&mut ui), to);
+    }
+}
+
+#[test]
+fn the_caret_passes_lines_too_narrow_for_a_letter() {
+    let words = "שלום עולם héllo 👨\u{200d}👩\u{200d}👧 wörlde\u{301}\u{301} x";
+    let narrow = Fonts::new();
+    narrow.load(include_bytes!("fonts/Anton-Regular.ttf").to_vec());
+    let ends = [0, words.len()];
+    for (motion, [from, to]) in [
+        (Motion::Left, ends),
+        (Motion::WordLeft, ends),
+        (Motion::Right, [ends[1], ends[0]]),
+        (Motion::WordRight, [ends[1], ends[0]]),
+    ] {
+        for width in 10..60 {
+            let mut ui = ui(column().child(field(words).multiline().width(width))).with_measure(narrow.clone());
+            let line_of = |ui: &mut Ui<Msg>, at: usize| {
+                ui.select("field", at..at);
+                ui.caret_area().unwrap().y
+            };
+            let last = line_of(&mut ui, to);
+            let mut line = line_of(&mut ui, from);
+            assert!(line.min(last) < 5.0, "{motion:?} at {width}: the first letter is {line} or {last} down");
+            for step in 0..words.len() {
+                ui.run_text_command(TextCommand::Move(motion));
+                let now = ui.caret_area().unwrap().y;
+                assert!(
+                    (now - last).abs() <= (line - last).abs(),
+                    "{motion:?} at {width}, step {step}: {line} then {now}"
+                );
+                line = now;
+            }
+            assert_eq!(line, last, "{motion:?} at {width}");
         }
     }
 }

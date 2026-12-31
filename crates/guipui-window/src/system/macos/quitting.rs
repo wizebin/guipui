@@ -22,7 +22,7 @@ const REASON: u32 = u32::from_be_bytes(*b"why?");
 
 /// The host, where the system can reach it as well as winit. Either can come while the other is at work, as when an
 /// application shows a dialog of the system's and waits.
-pub struct Shared<M: Clone>(Rc<RefCell<Host<M>>>);
+pub struct Shared<M: Clone + 'static>(Rc<RefCell<Host<M>>>);
 
 trait Quits {
     fn may_quit(&self, why: Closing) -> bool;
@@ -83,7 +83,7 @@ impl Quitting {
     }
 }
 
-impl<M: Clone> Quits for Weak<RefCell<Host<M>>> {
+impl<M: Clone + 'static> Quits for Weak<RefCell<Host<M>>> {
     fn may_quit(&self, why: Closing) -> bool {
         self.upgrade().is_none_or(|host| host.try_borrow_mut().is_ok_and(|mut host| host.may_close(why)))
     }
@@ -97,7 +97,7 @@ impl<M: Clone> Quits for Weak<RefCell<Host<M>>> {
     }
 }
 
-impl<M: Clone> Shared<M> {
+impl<M: Clone + 'static> Shared<M> {
     fn with(&self, tell: impl FnOnce(&mut Host<M>)) {
         if let Ok(mut host) = self.0.try_borrow_mut() {
             tell(&mut host);
@@ -105,7 +105,7 @@ impl<M: Clone> Shared<M> {
     }
 }
 
-impl<M: Clone> ApplicationHandler for Shared<M> {
+impl<M: Clone + 'static> ApplicationHandler for Shared<M> {
     fn resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.with(|host| host.resumed(event_loop));
     }

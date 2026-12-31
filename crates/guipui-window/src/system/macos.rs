@@ -4,6 +4,7 @@ pub mod quitting;
 pub mod screens;
 
 use std::collections::HashSet;
+use std::ops::Deref;
 use std::time::Duration;
 
 use guipui::paint::Color;
@@ -25,12 +26,16 @@ pub fn view(window: &dyn Window) -> Option<Retained<NSView>> {
     unsafe { Retained::retain(handle.ns_view.as_ptr().cast()) }
 }
 
+pub fn layer_color(color: Color) -> impl Deref<Target = CGColor> + use<> {
+    let Color { red, green, blue, alpha } = color;
+    CGColor::new_srgb(red.into(), green.into(), blue.into(), alpha.into())
+}
+
 pub fn keep_frames_unstretched(window: &dyn Window, background: Color) {
     let Some(view) = view(window) else { return };
     // SAFETY: wgpu has added its layer by now, and nothing changes the layers while they're gone through.
     let Some(layers) = view.layer().and_then(|root| unsafe { root.sublayers() }) else { return };
-    let [red, green, blue] = [background.red, background.green, background.blue].map(f64::from);
-    let color = CGColor::new_srgb(red, green, blue, f64::from(background.alpha));
+    let color = layer_color(background);
     for layer in layers {
         // The bottom is the top here, as winit's view is flipped. SAFETY: a constant of the system's.
         layer.setContentsGravity(unsafe { kCAGravityBottomLeft });

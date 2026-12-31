@@ -24,7 +24,7 @@ pub enum Tone {
 const NUDGE: f32 = 0.05;
 
 /// Give it an `on_press`.
-pub fn button<M, Words>(theme: &Theme, label: impl IntoText<Words>, tone: Tone) -> Element<M> {
+pub fn button<M: Clone, Words>(theme: &Theme, label: impl IntoText<Words>, tone: Tone) -> Element<M> {
     let theme = *theme;
     let (face, ink, edge) = match tone {
         Tone::Plain => (theme.surface, theme.text, theme.line),
@@ -52,7 +52,7 @@ pub fn button<M, Words>(theme: &Theme, label: impl IntoText<Words>, tone: Tone) 
 }
 
 /// A square button that's only a picture. `name` says what it does, to a screen reader and as a hint.
-pub fn icon_button<M>(theme: &Theme, name: &str, icon: Element<M>) -> Element<M> {
+pub fn icon_button<M: Clone>(theme: &Theme, name: &str, icon: Element<M>) -> Element<M> {
     let theme = *theme;
     let bare = theme.surface.with_alpha(0.0);
     let lit = theme.surface.mix(theme.text, 0.1);
@@ -74,12 +74,12 @@ pub fn icon_button<M>(theme: &Theme, name: &str, icon: Element<M>) -> Element<M>
 }
 
 /// Smaller, fainter words, as go under or beside something.
-pub fn caption<M, Words>(theme: &Theme, words: impl IntoText<Words>) -> Element<M> {
+pub fn caption<M: Clone, Words>(theme: &Theme, words: impl IntoText<Words>) -> Element<M> {
     text(words).font_size(theme.text_size - 1.0).color(theme.muted)
 }
 
 /// A field with its name over it, and what's wrong with it, if anything, under it.
-pub fn form_row<M>(theme: &Theme, name: &str, field: Element<M>, problem: Option<&str>) -> Element<M> {
+pub fn form_row<M: Clone>(theme: &Theme, name: &str, field: Element<M>, problem: Option<&str>) -> Element<M> {
     let theme = *theme;
     let field = field.label(name).when(problem.is_some(), |field| field.border(1.0, theme.danger));
     let wrong = problem.map(|words| {
@@ -89,7 +89,7 @@ pub fn form_row<M>(theme: &Theme, name: &str, field: Element<M>, problem: Option
 }
 
 /// A box around an `input`, which takes everything an `input` does. Give it a `label`, or put it in a `form_row`.
-pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
+pub fn field<M: Clone>(theme: &Theme, value: impl Into<String>) -> Element<M> {
     let theme = *theme;
     input(value)
         .placeholder_color(theme.muted)
@@ -102,7 +102,7 @@ pub fn field<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
 }
 
 /// A field for several lines, as tall as they are and never less than three. For one that scrolls, give it a `height`.
-pub fn text_area<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
+pub fn text_area<M: Clone>(theme: &Theme, value: impl Into<String>) -> Element<M> {
     let theme = *theme;
     input(value)
         .multiline()
@@ -116,7 +116,7 @@ pub fn text_area<M>(theme: &Theme, value: impl Into<String>) -> Element<M> {
 }
 
 /// `on_press` is where to change it.
-pub fn checkbox<M, Words>(theme: &Theme, checked: bool, label: impl IntoText<Words>) -> Element<M> {
+pub fn checkbox<M: Clone, Words>(theme: &Theme, checked: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let (fill, edge) = if checked { (theme.accent, theme.accent) } else { (theme.background, theme.line) };
     let tick = column()
@@ -130,7 +130,7 @@ pub fn checkbox<M, Words>(theme: &Theme, checked: bool, label: impl IntoText<Wor
 }
 
 /// `on_press` is where to change it.
-pub fn switch<M, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) -> Element<M> {
+pub fn switch<M: Clone, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let track = row()
         .size(36, 20)
@@ -143,7 +143,7 @@ pub fn switch<M, Words>(theme: &Theme, on: bool, label: impl IntoText<Words>) ->
     labelled(&theme, track, label).role(Role::Switch).checked(on)
 }
 
-fn labelled<M, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<Words>) -> Element<M> {
+fn labelled<M: Clone, Words>(theme: &Theme, control: Element<M>, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let label = label.into_text();
     row()
@@ -180,7 +180,7 @@ impl Steps {
 }
 
 /// From 0 to 1, said as a percentage.
-pub fn slider<M: 'static, Marker>(
+pub fn slider<M: Clone + 'static, Marker>(
     theme: &Theme,
     fraction: f32,
     on_change: impl IntoCallback<f32, M, Marker>,
@@ -195,7 +195,7 @@ pub fn slider<M: 'static, Marker>(
 }
 
 /// Between two numbers, a step at a time. An arrow key moves it by one step.
-pub fn stepped_slider<M: 'static, Marker>(
+pub fn stepped_slider<M: Clone + 'static, Marker>(
     theme: &Theme,
     value: f32,
     steps: Steps,
@@ -215,7 +215,7 @@ pub fn stepped_slider<M: 'static, Marker>(
 }
 
 /// `nudged` says where an arrow key takes it, and `set` hears of every change, both from 0 to 1.
-fn slid<M: 'static>(
+fn slid<M: Clone + 'static>(
     theme: &Theme,
     fraction: f32,
     nudged: impl Fn(f32) -> f32 + Send + Sync + 'static,
@@ -259,7 +259,7 @@ fn slid<M: 'static>(
 }
 
 /// Told which is pressed. Show what belongs to `selected` under it yourself.
-pub fn tabs<M: 'static, Marker>(
+pub fn tabs<M: Clone + 'static, Marker>(
     theme: &Theme,
     labels: &[&str],
     selected: usize,
@@ -293,10 +293,10 @@ pub fn tabs<M: 'static, Marker>(
 }
 
 /// A `column` with a background and an edge.
-pub fn panel<M>(theme: &Theme) -> Element<M> {
+pub fn panel<M: Clone>(theme: &Theme) -> Element<M> {
     column().pad(16).gap(12).paint(Paint { radius: theme.radius * 1.5, ..theme.boxed(theme.surface, theme.line) })
 }
 
-pub fn divider<M>(theme: &Theme) -> Element<M> {
+pub fn divider<M: Clone>(theme: &Theme) -> Element<M> {
     row().height(1).width(Length::Fill(1.0)).background(theme.line).role(Role::Separator)
 }

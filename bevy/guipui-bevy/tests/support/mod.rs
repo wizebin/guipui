@@ -1,6 +1,6 @@
 //! Checks each GPU frame against the CPU's. Frames come back late, so each must match one of the last few.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses its own part")]
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

@@ -1,23 +1,26 @@
 use crate::element::Kind;
 use crate::geometry::{Point, Rect, Size};
-use crate::id::{IdMap, NodeId};
+use crate::id::NodeId;
 use crate::paint::Color;
 use crate::style::Anchor;
-use crate::ui::layout::{Layout, Node, ScrollInfo};
+use crate::ui::layout::marks::Spot;
+use crate::ui::layout::{Layout, ScrollInfo};
 use crate::ui::tree::compare::builds_children;
 use crate::ui::tree::sizing::snapped;
 use crate::ui::tree::{Floating, Geometry, Offsets, Taken, Tree};
 
-impl<M: Clone> Tree<M> {
+impl<M: Clone + 'static> Tree<M> {
     pub(crate) fn snapshot(
         &self,
         window: Size,
         [room, clear]: [Rect; 2],
         offsets: Offsets,
         snap: Option<f32>,
-    ) -> Layout<M> {
+        layout: &mut Layout<M>,
+    ) {
+        layout.begin();
         let bounds = Rect::new(0.0, 0.0, window.width, window.height);
-        let mut taken = Taken { offsets, snap, nodes: Vec::with_capacity(self.index.len()), floats: Vec::new() };
+        let mut taken = Taken { offsets, snap, layout, floats: Vec::new() };
         if let Some(root) = self.root {
             self.emit(root, None, None, 0, Point::new(room.x, room.y), [bounds; 2], &mut taken);
         }
@@ -26,11 +29,7 @@ impl<M: Clone> Tree<M> {
             taken.floats = vec![Floating { index: over, parent: None, against: room }];
             self.emit_floats(bounds, [room, clear], &mut taken);
         }
-        let nodes = taken.nodes;
-        let mut index = IdMap::default();
-        index.reserve(nodes.len());
-        index.extend(nodes.iter().enumerate().map(|(index, node)| (node.id, index)));
-        Layout { nodes, index }
+        layout.finish();
     }
 
     /// As it was laid out, whatever it's rounded to where it is.
@@ -50,9 +49,9 @@ impl<M: Clone> Tree<M> {
             let Some(float) = node.style.float else { continue };
             let within = if float.anchor == Anchor::Screen { room } else { clear };
             let corner = float.place(&against, node.size, &within);
-            let at = taken.nodes.len();
+            let at = taken.layout.count();
             self.emit(index, parent, None, 0, corner, [bounds; 2], taken);
-            taken.nodes[at].floating = true;
+            taken.layout.float(at);
         }
     }
 
@@ -84,8 +83,8 @@ impl<M: Clone> Tree<M> {
         let corner = origin + node.offset;
         let rect = Rect::new(corner.x, corner.y, node.size.width, node.size.height);
         let rect = taken.snap.map_or(rect, |scale| snapped(rect, scale));
-        if let Some(told) = &node.props.place {
-            told.set(rect);
+        if node.gist.placed_in {
+            node.props.place.iter().for_each(|told| told.set(rect));
         }
         let track = |geometry: Geometry| {
             let Geometry { axis, viewport, edge, content, .. } = geometry;
@@ -94,13 +93,12 @@ impl<M: Clone> Tree<M> {
             ScrollInfo { axis, viewport: viewport.translate(corner), edge: edge.translate(corner), content, offset }
         };
         let (scroll, across) = (node.scroll.map(track), node.across.map(track));
-        let at = taken.nodes.len();
-        let (pinned_x, pinned_y) = node.pinned;
-        let within_disabled = parent.is_some_and(|parent| taken.nodes[parent].disabled);
-        let disabled = node.props.semantics.as_ref().is_some_and(|semantics| semantics.disabled);
-        let around = parent.map_or(Color::WHITE, |parent| taken.nodes[parent].ink);
-        let ink = node.props.paint.color.unwrap_or(around);
-        taken.nodes.push(Node {
+        let at = taken.layout.count();
+        let within_disabled = parent.is_some_and(|parent| taken.layout.nodes[parent].disabled);
+        let disabled = node.gist.disables;
+        let around = parent.map_or(Color::WHITE, |parent| taken.layout.nodes[parent].ink);
+        let ink = node.gist.color.unwrap_or(around);
+        let spot = Spot {
             id: node.id,
             parent,
             rect,
@@ -108,9 +106,7 @@ impl<M: Clone> Tree<M> {
             within,
             scroll,
             across,
-            pinned_x,
-            pinned_y,
-            floating: false,
+            pinned: node.pinned,
             disabled: within_disabled || disabled,
             dims: disabled && !within_disabled,
             extent: match &node.kind {
@@ -120,19 +116,15 @@ impl<M: Clone> Tree<M> {
             },
             cell,
             place_among: cell.unwrap_or((place, 0)),
-            pieces: node
-                .pieces
-                .iter()
-                .map(|piece| {
-                    let piece = piece.translate(origin);
-                    taken.snap.map_or(piece, |scale| snapped(piece, scale))
-                })
-                .collect(),
-            props: node.props.clone(),
             ink,
-            called: node.instances.iter().filter_map(|instance| instance.key.clone()).collect(),
-        });
-        let (own, cut) = (taken.nodes[at].own_clip(), taken.nodes[at].child_clip());
+        };
+        let put = taken.layout.put(spot, &node.props, node.handlers.as_ref(), node.gist);
+        let snap = |piece: Rect| taken.snap.map_or(piece, |scale| snapped(piece, scale));
+        put.pieces.clear();
+        put.pieces.extend(node.pieces.iter().map(|piece| snap(piece.translate(origin))));
+        put.called.clear();
+        put.called.extend(node.instances.iter().filter_map(|instance| instance.key.clone()));
+        let (own, cut) = (put.own_clip(), put.child_clip());
         let child_clips = [clip, own].map(|clip| cut.map_or(clip, |cut| clip.intersect(&cut)));
         let mut moved = Point::ZERO;
         for (info, geometry) in scroll.into_iter().zip(node.scroll).chain(across.into_iter().zip(node.across)) {

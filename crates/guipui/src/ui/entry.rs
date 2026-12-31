@@ -14,7 +14,7 @@ use crate::ui::edit::Typing;
 /// About how wide one is, in points.
 const A_LETTER: f32 = 9.0;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn focused_entry(&self) -> Option<usize> {
         self.focused_index().filter(|index| {
             let node = &self.layout.nodes[*index];

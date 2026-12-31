@@ -189,7 +189,7 @@ fn target<M: Clone>(theme: &Theme, item: &BarItem<M>) -> Element<M> {
     }
 }
 
-fn picture<M>(theme: &Theme, item: &BarItem<M>, ink: Color) -> Element<M> {
+fn picture<M: Clone>(theme: &Theme, item: &BarItem<M>, ink: Color) -> Element<M> {
     let dot = item.mark.as_ref().map(|_| {
         let across = column().size(DOT, DOT).radius(DOT * 0.5).background(theme.danger);
         row().absolute().width(Length::Fill(1.0)).justify(Justify::End).child(across)
@@ -222,7 +222,7 @@ fn tabs<M: Clone>(theme: &Theme, props: &BarsProps<M>, axis: Axis) -> Vec<Elemen
 }
 
 /// Buttons that belong together, one under another.
-fn pill<M>(theme: &Theme, items: Vec<Element<M>>) -> Element<M> {
+fn pill<M: Clone>(theme: &Theme, items: Vec<Element<M>>) -> Element<M> {
     column()
         .shrink(0)
         .radius(TARGET * 0.5 + 1.0)

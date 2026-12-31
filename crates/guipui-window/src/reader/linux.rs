@@ -4,7 +4,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
-use super::Asks;
+use super::asks::Asks;
 
 pub struct Adapter(accesskit_unix::Adapter);
 

@@ -3,12 +3,13 @@ use std::iter::successors;
 use crate::event::Response;
 use crate::geometry::{Axis, Point, Rect, Size};
 use crate::id::NodeId;
-use crate::native::{Data, NativeView, Ways};
+use crate::native::{Data, NativeView, Natives, Ways, native_at};
 use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
 
 use crate::ui::Ui;
 use crate::ui::layout::Node;
+use crate::ui::layout::marks::Mark;
 
 /// Nearer than this to an end is at it.
 const AT_END: f64 = 0.5;
@@ -20,10 +21,11 @@ fn shown(rect: &Rect, moved: Option<&Projection>) -> Rect {
     moved.map_or(Some(*rect), |moved| moved.bounds(rect)).unwrap_or(Rect::ZERO)
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// A host calls this first if it can show the views of `native` elements, and then puts them where `native_views` says,
     /// behind what it draws. Without it, what's in those elements is shown.
-    pub fn set_natives(&mut self, natives: bool) {
+    pub fn set_natives(&mut self, natives: impl Into<Natives>) {
+        let natives = natives.into();
         if natives != self.tree.natives {
             self.tree.natives = natives;
             self.rebuild = true;
@@ -34,14 +36,14 @@ impl<M: Clone> Ui<M> {
     pub fn native_views(&mut self) -> Vec<NativeView> {
         self.refresh();
         let nodes = &self.layout.nodes;
-        if nodes.iter().all(|node| node.native.is_none()) {
+        if !self.layout.has(Mark::Native) {
             return Vec::new();
         }
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
         let moved = |index: usize| moved.as_ref().map(|moved| &moved[index]);
         let scope = self.scope();
-        let found = nodes.iter().enumerate().filter_map(|(index, node)| {
-            let native = node.native.clone()?;
+        let found = self.layout.marked(Mark::Native).filter_map(|(index, node)| {
+            let native = node.native.clone().filter(|_| self.tree.natives.have(&node.native))?;
             let rect = shown(&node.rect, moved(index));
             let seen = shown(&node.visible_rect(), moved(index));
             let size = self.tree.size_of(node.id)?;
@@ -108,14 +110,12 @@ impl<M: Clone> Ui<M> {
     pub fn native_back(&mut self, stayed: &[NodeId]) -> Option<NodeId> {
         self.refresh();
         let asks = |node: &Node<M>| node.native.is_some() && node.is_visible() && !stayed.contains(&node.id);
-        let node = &self.layout.nodes[self.goes_back_to(asks).filter(|_| self.tree.natives)?];
+        let node = &self.layout.nodes[self.goes_back_to(asks).filter(|_| self.tree.natives != Natives::None)?];
         asks(node).then_some(node.id)
     }
 
     /// The view that a finger put down at this point is for, if it's for one.
     pub fn native_at(&mut self, point: Point) -> Option<NativeView> {
-        let found = self.native_views().into_iter().rev().find(|view| view.seen.contains(point))?;
-        let covered = found.covers.iter().any(|cover| cover.contains(point));
-        Some(found).filter(|view| view.reachable && !view.ways.gliding && !covered)
+        native_at(self.native_views().iter(), point).cloned()
     }
 }

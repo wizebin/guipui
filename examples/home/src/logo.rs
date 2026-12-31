@@ -25,7 +25,7 @@ fn looking(input: &MotionInput, pupil: f32, reach: f32, idly: Point) -> Pose {
     Transform { translate: Point::new(toward.x * along, toward.y * along), ..Transform::default() }.settled()
 }
 
-fn window<M>(size: f32, color: Color, at: f32, idly: Point) -> Element<M> {
+fn window<M: Clone>(size: f32, color: Color, at: f32, idly: Point) -> Element<M> {
     let (eye, pupil) = (size * EYE, size * PUPIL);
     let reach = (eye - pupil) * 0.42;
     let dot = column().size(pupil, pupil).radius(pupil * 0.5).background(INK);
@@ -48,7 +48,7 @@ fn window<M>(size: f32, color: Color, at: f32, idly: Point) -> Element<M> {
 }
 
 /// Two windows with an eye each. They watch the pointer, or else each other.
-pub fn logo<M>(size: f32) -> Element<M> {
+pub fn logo<M: Clone>(size: f32) -> Element<M> {
     let across = 0.7;
     stack()
         .size(size, size)

@@ -221,12 +221,12 @@ fn paint_dots(painter: &mut Painter, dots: &Dots) {
     }
 }
 
-fn put<M>(element: Element<M>, corner: Point) -> Element<M> {
+fn put<M: Clone>(element: Element<M>, corner: Point) -> Element<M> {
     element.absolute().margin(Insets { left: corner.x, top: corner.y, ..Insets::ZERO })
 }
 
 /// Larger than the plane and moved by less than a gap, so that it isn't painted again as the plane is moved.
-fn dotted<M>(theme: &Theme, view: View, size: Size) -> Element<M> {
+fn dotted<M: Clone>(theme: &Theme, view: View, size: Size) -> Element<M> {
     let mut gap = DOTS * view.zoom;
     while gap < DOTS * 0.7 {
         gap *= 2.0;

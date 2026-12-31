@@ -10,7 +10,6 @@ use guipui::geometry::{Insets, Point, Size};
 use guipui::paint::Color;
 use guipui::paint::canvas::{Painter, Path};
 use guipui::style::{Align, Float, Justify, Length, TextAlign};
-use guipui::ui::layout::Place;
 
 use crate::table::{Cells, Column, Selects, TableProps, table};
 use crate::theme::{Theme, theme};
@@ -265,11 +264,11 @@ fn paint(painter: &mut Painter, plot: &Plot) {
     }
 }
 
-fn small<M>(theme: &Theme, words: String) -> Element<M> {
+fn small<M: Clone>(theme: &Theme, words: String) -> Element<M> {
     text(words).font_size(theme.text_size - 2.0).color(theme.muted)
 }
 
-fn key_mark<M>(color: Color) -> Element<M> {
+fn key_mark<M: Clone>(color: Color) -> Element<M> {
     row().size(12, 3).shrink(0).radius(1.5).background(color)
 }
 
@@ -291,7 +290,7 @@ impl Chart<'_> {
     }
 
     /// What's over the lines, so that they aren't painted again as the pointer moves.
-    fn pointed<M>(&self, across: f64, size: Size) -> Vec<Element<M>> {
+    fn pointed<M: Clone>(&self, across: f64, size: Size) -> Vec<Element<M>> {
         let theme = &self.theme;
         let at = |left: f32, top: f32| Insets { left, top, ..Insets::ZERO };
         let found: Vec<(&Line, Color, f64)> =
@@ -336,7 +335,7 @@ impl Chart<'_> {
         [line].into_iter().chain(dots).collect()
     }
 
-    fn legend<M>(&self) -> Element<M> {
+    fn legend<M: Clone>(&self) -> Element<M> {
         wrap().gap(14).children(self.colored().map(|(line, color)| {
             let name = small(&self.theme, line.name.to_string());
             row().gap(6).align(Align::Center).child(key_mark(color)).child(name)
@@ -371,7 +370,7 @@ fn numbers<M: Clone + Send + Sync + 'static>(props: &LineChartProps) -> Element<
 fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps) -> Element<M> {
     let theme = theme(cx);
     let pointed = cx.state("pointed", || None::<f64>);
-    let place = cx.memo("place", (), Place::default);
+    let (place, measured) = cx.measured("plot");
     if props.as_table {
         return numbers(props);
     }
@@ -433,7 +432,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &LineChartProps)
         to.map(|to| point.set(Some(to)))
     };
     let newest = extent(lines.iter().flat_map(|line| line.nearest(across.1))).map(|(_, last)| last);
-    let size = Size::new(place.get().width, props.height);
+    let size = Size::new(measured.width, props.height);
     let figure = stack()
         .key(&*props.name)
         .place_in(&place)

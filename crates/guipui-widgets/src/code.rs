@@ -31,7 +31,7 @@ pub fn match_plugin(theme: &Theme) -> Plugin {
     Plugin::matches(theme.accent.with_alpha(MATCH_ALPHA))
 }
 
-pub fn line_numbers<M>(theme: &Theme, lines: usize, size: f32) -> Element<M> {
+pub fn line_numbers<M: Clone>(theme: &Theme, lines: usize, size: f32) -> Element<M> {
     let numbers = (1..=lines).map(|line| line.to_string()).collect::<Vec<_>>().join("\n");
     text(numbers)
         .font(MONOSPACE)

@@ -1,15 +1,16 @@
 use std::f32::consts::FRAC_PI_2;
 
-use guipui::element::{Element, canvas, column, painted, row, scroll, stack, strokes, text, viewport};
+use guipui::element::{Element, canvas, column, painted, row, scroll, stack, strokes, text, tiled, viewport, wrap};
 use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::canvas::{Canvas, Painter, Path};
-use guipui::paint::image::{ImageId, Textures};
+use guipui::paint::image::{ImageId, Pixmap, Textures};
 use guipui::paint::projection::Turn;
 use guipui::paint::shader::{Effect, Shader};
 use guipui::paint::stroke::Stroke;
 use guipui::paint::{Blend, Color, Corners, Transform};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
+use guipui_gpu::mesh::Picture;
 use guipui_wgpu::{Renderer, headless};
 
 const PLUM: Color = Color::srgb(0.165, 0.043, 0.125);
@@ -468,4 +469,56 @@ fn the_end_of_a_board_that_is_zoomed_far_keeps_its_letters() {
     let mut renderer = Renderer::new(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb);
     let drawn = renderer.draw_to_pixmap(&commands, &fonts, reference.width, reference.height, 2.0);
     assert_eq!(drawn.difference(&reference, 8).differing, 0);
+}
+
+fn plain(color: [u8; 4], side: u32) -> Pixmap {
+    let mut pixels = Pixmap::new(side, side);
+    pixels.data.as_chunks_mut::<4>().0.fill(color);
+    pixels
+}
+
+/// What's kept from one frame to the next is never of use to one that it doesn't suit.
+#[test]
+fn a_renderer_that_is_kept_draws_as_a_new_one_does() {
+    let Some((device, queue)) = headless() else {
+        eprintln!("no GPU here");
+        return;
+    };
+    let made = || Renderer::new(device.clone(), queue.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut kept = made();
+    let fonts = Fonts::new();
+    let id = ImageId(3);
+    let tiles = || tiled("tile", Size::new(6.0, 6.0)).size(60, 30);
+    let pictures = || row().child(viewport(id).size(30, 30)).child(tiles()).child(canvases());
+    let letters = |sizes: usize| {
+        wrap().children((0..sizes).map(|size| text("Mixed, WAGQ & 0123456789").font_size(40 + size * 2).color(PINK)))
+    };
+    let pages: [(&str, Element<()>, [u8; 4], Size); 9] = [
+        ("small", pictures(), [255, 0, 0, 255], Size::new(300.0, 90.0)),
+        ("letters", letters(3), [255, 0, 0, 255], Size::new(400.0, 300.0)),
+        ("another picture", pictures(), [0, 255, 0, 255], Size::new(300.0, 90.0)),
+        ("many letters", letters(70), [0, 255, 0, 255], Size::new(4000.0, 4000.0)),
+        ("after the atlas grew", pictures().child(text("abc")), [0, 255, 0, 255], Size::new(360.0, 90.0)),
+        ("glass", glass(6.0), [0, 0, 255, 255], Size::new(120.0, 80.0)),
+        ("glass at another size", glass(3.0), [0, 0, 255, 255], Size::new(200.0, 60.0)),
+        ("nothing", column(), [0, 0, 255, 255], Size::new(20.0, 20.0)),
+        ("at the end", pictures(), [0, 0, 255, 255], Size::new(300.0, 90.0)),
+    ];
+    for (turn, (name, page, color, size)) in pages.into_iter().enumerate() {
+        if turn == 2 {
+            fonts.load(include_bytes!("../../guipui/tests/fonts/ComicNeue-Bold.ttf").to_vec());
+        }
+        let commands = Ui::new(size, page).with_measure(fonts.clone()).display_list();
+        let draw = |renderer: &mut Renderer| {
+            renderer.set_picture(Picture::Texture(id), &plain(color, 4));
+            renderer.set_picture(Picture::Tiled("tile".into()), &plain(color.map(|channel| channel / 2 + 100), 2));
+            renderer.draw_to_pixmap(&commands, &fonts, size.width as u32, size.height as u32, 1.0)
+        };
+        let difference = draw(&mut kept).difference(&draw(&mut made()), 1);
+        assert_eq!(difference.differing, 0, "{name}: {difference:?}");
+    }
+    let commands = Ui::new(Size::new(30.0, 30.0), viewport::<()>(id)).display_list();
+    kept.forget_texture(id);
+    let gone = kept.draw_to_pixmap(&commands, &fonts, 30, 30, 1.0);
+    assert!(gone.data.iter().all(|channel| *channel == 0), "a picture that's gone isn't drawn");
 }

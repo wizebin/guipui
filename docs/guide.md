@@ -367,6 +367,8 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `column`, `row`, `text`, `input`, `list`, `uneven_list`, `tile_list`, `grid`, `scroll`, `painted`, `strokes` | `guipui::element` |
 | `button`, `field`, `text_area`, `checkbox`, `slider`, `stepped_slider`, `tabs`, `form_row` | `guipui_widgets::controls` |
 | `radio`, `segmented`, `stepper` | `guipui_widgets::choice` |
+| `number_field` | `guipui_widgets::number_field` |
+| `History`, `Change` | `guipui::history` |
 | `badge`, `count_badge`, `avatar` | `guipui_widgets::badge` |
 | `progress_bar`, `progress_ring`, `spinner`, `level_meter` | `guipui_widgets::progress` |
 | `Icon`, `icon` | `guipui_widgets::icons` |
@@ -848,8 +850,8 @@ let land = Model::from(Mesh::default().triangles(&corners, &indices, surface).pi
 The kitchen sink's 3D models page turns by dragging, and shares its state with the viewport through an `Arc`. Its 3D worlds page has
 the hours, weather, lamps and shadows, and a picture of one model used in the interface.
 
-A page of the web, a map or a camera is a view the phone already has, and `native` gives it room:
-[native.md](native.md#views-of-the-phones-own).
+A page of the web, a map or a camera is a view the phone, or the Mac, already has, and `native` gives it room:
+[native.md](native.md#views-of-the-systems-own).
 
 ## Making a game
 
@@ -1371,6 +1373,43 @@ Plugin::new("chores")
 something else with what's typed. A plugin only looks and answers, so undo and several cursors work without it knowing. Marks
 are worked out each time the text is drawn, so keep them quick.
 
+### Undo in a document
+
+A field undoes its own typing. For a document, keep a `History` of what each step should bring back, and give it the state from
+before each change:
+
+```rust
+use guipui::history::{Change, History};
+
+struct App {
+    page: Arc<Page>,
+    history: History<Arc<Page>>,
+}
+
+fn update(&mut self, message: Msg) {
+    match message {
+        Msg::Add => {
+            self.history.record("Add a box", self.page.clone());
+            Arc::make_mut(&mut self.page).add();
+        }
+        Msg::Wide(wide) => {
+            self.history.record(Change::new("Resize").run("wide"), self.page.clone());
+            Arc::make_mut(&mut self.page).wide = wide;
+        }
+        Msg::LetGo => self.history.end_run(),
+        Msg::Undo => {
+            if let Some(page) = self.history.undo(self.page.clone()) {
+                self.page = page;
+            }
+        }
+    }
+}
+```
+
+Changes with the same `run` are undone as one until `end_run`, which belongs in `.on_let_go(..)` around the sliders and `number_field`s that
+make them. `undo_label()` is for a menu, as in "Undo Resize". It keeps 300 steps; `most_steps` and `most_weight` change that, and
+`rejoins` lets a run go on if the same thing changes again soon after.
+
 ### Styled text
 
 A `RichText` is some text and how parts of it look:
@@ -1769,6 +1808,7 @@ These environment variables work in any application with a guipui window, withou
 | `GUIPUI_SHOT=<png>` | Saves a picture of what the window shows, once it has drawn for a moment. |
 | `GUIPUI_PROFILE=<file>` | Saves where the time of the last few seconds went as the application closes. |
 | `GUIPUI_HOME=<folder>` | Keeps its own files there, away from those really kept. |
+| `GUIPUI_CHECK=1` | Compares each layout with one made from nothing, in a debug build, and stops where they differ. |
 | `GUIPUI_LOG=debug` | Prints what game controllers send, and with `GUIPUI_SOFTWARE` how long each frame took. |
 
 guipui reports its own problems, such as a missing font or two elements with one key, through the

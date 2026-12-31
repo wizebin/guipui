@@ -193,7 +193,7 @@ impl Items {
         self.items.iter_mut().filter(|item| *item.command == *command).for_each(|item| item.look = None);
     }
 
-    pub fn update<M: Clone>(&mut self, ui: &mut Ui<M>) {
+    pub fn update<M: Clone + 'static>(&mut self, ui: &mut Ui<M>) {
         if self.items.is_empty() {
             return;
         }

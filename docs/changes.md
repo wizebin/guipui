@@ -2,6 +2,36 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- **`cx.measured("name")`** gives a `Place` for one of a component's elements and how large that is, and renders the component again when it
+  changes. A `line_chart` draws itself at a new width at once.
+- **Views of the Mac's own**, such as a web page, for `native` elements, with `guipui_window::mac_view`. See [native](native.md#on-a-mac).
+- **`ui.set_natives`** also takes the names a host has views for. What's in any other `native` element is shown.
+- **`desktop_blur`** is in its place in a window with a `Zoom`.
+- **`Ui::check()`** lays everything out from nothing in a test, and says how what's shown differs from that. `GUIPUI_CHECK=1` does it for every
+  layout in a debug build.
+- **Lists of uneven rows**: one that becomes empty no longer asks for its first row, and one with no height of its own is as long as its rows
+  once they're known. A row kept out of view for the focus has the right place, and goes when the focus is gone from it.
+- **A list as wide as its first row** follows that row wherever its width comes from, such as `Fill` in a row that scrolls.
+- **The menu on text** closes once what it was on is gone or has become something else, and shows what can be done now.
+- **A right click** that moves the focus no longer opens the menu of something else, or ends the application.
+- **`guipui::history::History`** keeps the steps of a document to undo and redo, with a label for each, a drag as one, and limits.
+- **`number_field`** is a number to type, step with the arrows, or change by dragging its name, finer with Shift.
+- **A field hears the focus leave** before what was pressed acts, so a Save button saves what was just typed.
+- **`.on_let_go(..)`** also comes after `on_submit`, and after `on_own_focus` as the focus leaves.
+- **A screen reader's step** isn't kept from 0 to 1 on a control with no `range`.
+- **`handle.load`** gives a `LoadError`, which says whether there's no such file or it couldn't be read.
+- **Messages are `Clone + 'static`** wherever an `Element` or `Ui` is generic over them. Write `fn page<M: Clone + 'static>`.
+- **`Renderer::draw`** of `guipui-wgpu` takes the target and a `Drawing { commands, fonts, width, height, scale, clear }`.
+- **Large trees update faster**: what's out of view is passed over as it's drawn and pointed at, and only what changed is written again. With
+  100,000 elements, a hover takes 0.3 ms where it took 15, and a scroll 5 where it took 32.
+- **What floats** no longer fades or moves with a faded element it came from that has nothing in it.
+- **Something turned** inside a clip with no area isn't drawn.
+- **A scrollbar's thumb** is kept within the edge of what it scrolls.
+- **Moving the caret** by a letter or a word through wrapped text read from right to left goes line by line to the end, and never goes round
+  for ever. In a field too narrow for a letter, the caret is on the right line.
+
 ## 0.11.0
 
 - **`Closing::System`** is a Mac logging out, restarting or shutting down, and refusing it stops that. Where you wrote `why == Closing::Quit`,

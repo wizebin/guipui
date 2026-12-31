@@ -15,7 +15,7 @@ use crate::icons::{Icon, icon};
 use crate::theme::Theme;
 
 /// One of several, of which one is chosen. Put them in something with `Role::RadioGroup`.
-pub fn radio<M, Words>(theme: &Theme, chosen: bool, label: impl IntoText<Words>) -> Element<M> {
+pub fn radio<M: Clone, Words>(theme: &Theme, chosen: bool, label: impl IntoText<Words>) -> Element<M> {
     let theme = *theme;
     let edge = if chosen { theme.accent } else { theme.line };
     let dot = |color: Color| column().size(8, 8).radius(4).background(color);
@@ -43,7 +43,7 @@ pub fn radio<M, Words>(theme: &Theme, chosen: bool, label: impl IntoText<Words>)
 
 /// A few choices side by side in one control, of which one is chosen. They share what room there is, and go on to another
 /// line rather than be cut short. `name` is its key.
-pub fn segmented<M: 'static, Marker>(
+pub fn segmented<M: Clone + 'static, Marker>(
     theme: &Theme,
     name: &str,
     labels: &[&str],
@@ -89,7 +89,7 @@ pub fn segmented<M: 'static, Marker>(
 }
 
 /// A whole number with a button at each side to change it by one. `name` is its key.
-pub fn stepper<M: 'static, Marker>(
+pub fn stepper<M: Clone + 'static, Marker>(
     theme: &Theme,
     name: &str,
     value: i32,

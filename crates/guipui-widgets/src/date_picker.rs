@@ -45,7 +45,7 @@ struct Shown {
     today: Date,
 }
 
-fn day_face<M>(theme: &Theme, words: &Words, date: Date, shown: Shown, allowed: bool) -> Element<M> {
+fn day_face<M: Clone>(theme: &Theme, words: &Words, date: Date, shown: Shown, allowed: bool) -> Element<M> {
     let chosen = shown.chosen == Some(date);
     let ink = match (chosen, allowed && date.month() == shown.cursor.month()) {
         (true, _) => theme.on_accent,
@@ -86,7 +86,7 @@ fn steered(from: Date, bounds: Bounds, direction: Direction) -> Date {
     bounds.hold(from.plus_days(by))
 }
 
-fn turner<M>(theme: &Theme, key: String, shape: Icon, label: &str) -> Element<M> {
+fn turner<M: Clone>(theme: &Theme, key: String, shape: Icon, label: &str) -> Element<M> {
     let lit = theme.accent.with_alpha(0.18);
     row()
         .key(key)

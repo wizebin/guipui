@@ -106,7 +106,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &Slip<M>) -> Ele
 }
 
 /// A line across the page about something that goes on being so, such as having no connection. Add buttons with `.child(..)`.
-pub fn banner<M, Words>(theme: &Theme, words: impl IntoText<Words>, tint: Tint) -> Element<M> {
+pub fn banner<M: Clone, Words>(theme: &Theme, words: impl IntoText<Words>, tint: Tint) -> Element<M> {
     let ink = tint.color(theme);
     row()
         .pad_xy(12, 8)

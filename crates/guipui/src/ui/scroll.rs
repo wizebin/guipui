@@ -5,6 +5,7 @@ use crate::event::{Direction, Response, ScrollEvent};
 use crate::geometry::{Axis, Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{Bar, Scrollbars, pose_of, scrollbar};
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Node, ScrollInfo};
 use crate::ui::wishes::Wish;
 use crate::ui::{BAR_GROWTH, FOCUS_MARGIN, SCROLL_STEP, Track, Ui};
@@ -14,7 +15,7 @@ const NOTCH: f32 = 20.0;
 const GROWS: f32 = 0.01;
 const FINEST: f64 = 16384.0;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub fn set_scrollbars(&mut self, scrollbars: Option<Scrollbars>) {
         self.scrollbars = scrollbars;
         self.undrawn = true;
@@ -27,7 +28,7 @@ impl<M: Clone> Ui<M> {
             let state = self.scrolls.get(&(node.id, info.axis))?;
             (state.offset >= info.max_offset() - 1.0).then_some((node.id, info.axis))
         };
-        self.layout.nodes.iter().filter_map(at_end).collect()
+        self.layout.marked(Mark::Scrolls).filter_map(|(_, node)| at_end(node)).collect()
     }
 
     pub(super) fn thumb_at(&self, position: Point) -> Option<(Track, f32)> {
@@ -258,7 +259,7 @@ impl<M: Clone> Ui<M> {
         let main = |node: &Node<M>| node.scroll.map(|info| (node.id, info.axis));
         let regions: Vec<Track> = match owner {
             Some(region) => main(&self.layout.nodes[region]).into_iter().collect(),
-            None => self.layout.nodes.iter().filter_map(main).collect(),
+            None => self.layout.marked(Mark::Scrolls).filter_map(|(_, node)| main(node)).collect(),
         };
         for region in regions {
             self.scroll_region(region, f64::from(amount));
@@ -269,7 +270,7 @@ impl<M: Clone> Ui<M> {
         self.refresh();
         let mut chain = self.focused_index().map(|index| self.scroll_chain(index)).unwrap_or_default();
         if chain.is_empty() {
-            let nodes = self.layout.nodes.iter().enumerate();
+            let nodes = self.layout.marked(Mark::Scrolls);
             chain = nodes.flat_map(|(index, node)| node.tracks().map(move |info| (index, info))).collect();
         }
         self.scroll_along(&chain, amount);

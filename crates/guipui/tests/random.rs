@@ -1,15 +1,20 @@
-//! Interfaces made at random, for what nobody thought to test. `GUIPUI_SEEDS=20000` tries more of them.
+//! Interfaces made at random, for what nobody thought to test. `GUIPUI_SEEDS=20000` tries more of them, and
+//! `GUIPUI_FIRST_SEED` starts further on.
 
 use std::env;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use guipui::component::{Cx, component};
-use guipui::element::{Code, Element, column, hscroll, input, list, row, scroll, stack, text, tiles, wrap};
+use guipui::element::{
+    Code, Element, column, grid, hscroll, input, list, row, scroll, stack, text, tiles, uneven_list, wrap,
+};
 use guipui::event::{Direction, Event, Key, Modifiers, PointerButton, PointerId, PointerKind};
 use guipui::geometry::{Point, Size};
+use guipui::paint::{Color, Outline, Paint, Transform};
 use guipui::style::{Align, Float, Justify, Length};
 use guipui::text::fonts::Fonts;
+use guipui::tracks::Tracks;
 use guipui::ui::Ui;
 
 const WORDS: [&str; 8] =
@@ -33,6 +38,8 @@ const KEYS: [Key; 14] = [
 
 /// A field that no component keeps the text of, as what's typed there would be the difference.
 const STILL: usize = 203;
+/// Lists and grids, which make the same thing for many rows.
+const BUILDS: Range<usize> = 11..14;
 /// Of the looks that ask for the focus.
 const AUTOFOCUS: Range<usize> = 44..47;
 
@@ -70,7 +77,7 @@ struct Spec {
 }
 
 fn spec(dice: &mut Dice, depth: usize, unique: &mut usize, repeats: bool) -> Spec {
-    let kind = if depth == 0 { dice.below(3) } else { dice.below(12) };
+    let kind = if depth == 0 { dice.below(3) } else { dice.below(18) };
     let count = if depth == 0 || kind < 3 { 0 } else { dice.below(5) };
     *unique += 1;
     let named = *unique;
@@ -83,7 +90,7 @@ fn spec(dice: &mut Dice, depth: usize, unique: &mut usize, repeats: bool) -> Spe
         inside: (0..count)
             .map(|_| {
                 let inner = spec(dice, depth - 1, unique, repeats);
-                if repeats || kind != 11 { inner } else { bare(inner) }
+                if repeats || !BUILDS.contains(&kind) { inner } else { bare(inner) }
             })
             .collect(),
     }
@@ -135,6 +142,43 @@ fn wrapped(cx: &mut Cx, spec: &Spec) -> Element<()> {
     column().children(spec.inside.iter().map(made))
 }
 
+struct Told(usize);
+
+impl PartialEq for Told {
+    fn eq(&self, other: &Told) -> bool {
+        self.0 == other.0
+    }
+}
+
+fn told(cx: &mut Cx, _: &()) -> Element<()> {
+    let told = cx.context::<Told>().map_or(0, |told| told.0);
+    text(WORDS[told % WORDS.len()])
+}
+
+fn counted(cx: &mut Cx, spec: &Spec) -> Element<()> {
+    let count = cx.state("count", || 0);
+    let next = count.setter();
+    let reached = *count.get();
+    let limit = spec.looks[1] % 3;
+    cx.effect("count", (reached, limit), move |_| {
+        if reached < limit {
+            drop(next.set(reached + 1));
+        }
+    });
+    let more = count.setter();
+    let press = move || drop(more.set(reached + 1));
+    row()
+        .on_press(press)
+        .children((0..reached % 4).map(|place| text(WORDS[place + 1])))
+        .children(spec.inside.iter().map(made))
+}
+
+fn sized(cx: &mut Cx, spec: &Spec) -> Element<()> {
+    let (place, size) = cx.measured("size");
+    let within = column().children(spec.inside.iter().map(made)).child(text(format!("{}", size.width)));
+    column().width(Length::Fill(1.0)).height(30).place_in(&place).child(within.absolute())
+}
+
 fn typed(cx: &mut Cx, spec: &Spec) -> Element<()> {
     let start = WORDS[spec.word];
     let words = cx.state("words", || start.to_owned());
@@ -155,7 +199,7 @@ fn stilled(spec: &Spec) -> Spec {
     if AUTOFOCUS.contains(&looks[7]) {
         looks[7] = 60;
     }
-    if spec.kind == 11 {
+    if BUILDS.contains(&spec.kind) {
         (looks[2], looks[3]) = (60, 60);
     }
     Spec { looks, inside: spec.inside.iter().map(stilled).collect(), ..spec.clone() }
@@ -179,6 +223,30 @@ fn made(spec: &Spec) -> Element<()> {
         },
         9 => scroll().children(inside()),
         10 => component(wrapped, spec.clone()),
+        14 => column().provide(Told(spec.word)).children(inside()).child(component(told, ())),
+        15 => component(counted, spec.clone()),
+        16 => component(sized, spec.clone()),
+        17 => {
+            let turn = looks[1] as f32 / 100.0;
+            column()
+                .motion(move |input| Transform { rotate: input.age * turn, ..Transform::default() })
+                .children(inside())
+        }
+        12 => {
+            let rows = spec.clone();
+            uneven_list(spec.inside.len() * 7, 10 + looks[0] % 30, move |place| {
+                made(&rows.inside[place % rows.inside.len()]).key(format!("row {:?} {place}", rows.looks))
+            })
+        }
+        13 => {
+            let cells = spec.clone();
+            let columns = Tracks::uniform(if spec.inside.is_empty() { 0 } else { 9 }, (30 + looks[1] % 40) as f32);
+            grid(Tracks::uniform(spec.inside.len() * 7, (10 + looks[0] % 30) as f32), columns, move |row, column| {
+                let inner = made(&cells.inside[(row + column) % cells.inside.len()]);
+                inner.key(format!("cell {:?} {row} {column}", cells.looks))
+            })
+            .pin(looks[6] % 2, looks[8] % 2)
+        }
         _ => {
             let rows = spec.clone();
             list(spec.inside.len() * 7, 10 + looks[0] % 30, move |place| {
@@ -189,7 +257,7 @@ fn made(spec: &Spec) -> Element<()> {
     if let Some(key) = spec.key {
         element = element.key(format!("key {key}"));
     }
-    if spec.kind == 10 {
+    if matches!(spec.kind, 10 | 15 | 16) {
         return element;
     }
     if let Some(width) = length(looks[2]) {
@@ -212,6 +280,26 @@ fn made(spec: &Spec) -> Element<()> {
     }
     element = element.align([Align::Start, Align::Center, Align::End, Align::Stretch][looks[6] % 4]);
     element = element.justify([Justify::Start, Justify::Center, Justify::End, Justify::SpaceBetween][looks[6] / 25]);
+    let ink = Color::srgb(looks[0] as f32 / 100.0, looks[1] as f32 / 100.0, 0.5);
+    element = match looks[1] {
+        0..30 => element.background(ink),
+        30..36 => element.background(ink).radius(6).clip(),
+        36..42 => element.outline(looks[0] % 9, ink),
+        42..48 => element.background(ink).focused(move |paint| Paint { outline: Some(ring(ink)), ..paint }),
+        48..54 => {
+            element.background(ink).hovered(move |paint| Paint { outline: Some(ring(ink)), ..paint }).transition(0.3)
+        }
+        54..58 => element.background(ink).opacity(0.5),
+        58..62 => element.cull(),
+        _ => element,
+    };
+    element = match looks[8] {
+        0..6 => element.on_layout(|_| ()),
+        6..12 => element.on_appear(0.1, ()),
+        12..18 => element.on_key_change(|_| ()),
+        18..24 => element.on_scrolled(|_| ()),
+        _ => element,
+    };
     match looks[7] {
         0..4 => element.absolute(),
         4..8 => element.float(Float::below()),
@@ -227,14 +315,32 @@ fn made(spec: &Spec) -> Element<()> {
     }
 }
 
+fn ring(color: Color) -> Outline {
+    Outline { color, width: 3.0, gap: 8.0 }
+}
+
+/// Uneven lists are to be told how tall to be. In the rows of another, or in what has a shape to
+/// keep, they go round in circles.
+fn told_heights(mut spec: Spec, around: bool) -> Spec {
+    let (uneven, shaped) = (spec.kind == 12, (8..12).contains(&spec.looks[7]));
+    if uneven && (around || shaped) {
+        (spec.looks[3], spec.looks[7]) = (50 + spec.looks[3] % 15, 60);
+    }
+    let around = around || uneven || shaped;
+    spec.inside = spec.inside.into_iter().map(|inner| told_heights(inner, around)).collect();
+    spec
+}
+
 fn fonts() -> Fonts {
     let fonts = Fonts::new();
     fonts.load(include_bytes!("fonts/Anton-Regular.ttf").to_vec());
     fonts
 }
 
-fn seeds(usual: u64) -> std::ops::RangeInclusive<u64> {
-    1..=env::var("GUIPUI_SEEDS").ok().and_then(|seeds| seeds.parse().ok()).unwrap_or(usual)
+fn seeds(usual: u64) -> std::ops::Range<u64> {
+    let told = |name: &str| env::var(name).ok().and_then(|told| told.parse().ok());
+    let first = told("GUIPUI_FIRST_SEED").unwrap_or(1);
+    first..first + told("GUIPUI_SEEDS").unwrap_or(usual)
 }
 
 /// Which of two with one key is which isn't promised, only what's shown.
@@ -340,5 +446,50 @@ fn nothing_that_happens_panics() {
             }
         }));
         assert!(done.is_ok(), "seed {seed}");
+    }
+}
+
+#[test]
+fn whatever_happens_it_is_as_though_it_were_new() {
+    let late = include_bytes!("fonts/ComicNeue-Bold.ttf");
+    for seed in seeds(300) {
+        let (mut dice, mut unique) = (Dice::new(seed), 0);
+        let mut now = told_heights(page(&mut dice, &mut unique, false), false);
+        let mut ui = Ui::new(Size::new(300.0, 200.0), made(&now));
+        let fonts = fonts();
+        if seed % 3 == 0 {
+            ui = ui.with_measure(fonts.clone());
+        }
+        if seed % 4 > 0 {
+            ui.set_pixel_snap(Some([1.0, 1.5, 2.0][seed as usize % 3]));
+        }
+        for step in 0..40 {
+            let (did, before) = (dice.below(24), now.clone());
+            match did {
+                0..5 => {
+                    change(&mut dice, &mut now, false, &mut unique);
+                    now = told_heights(now, false);
+                    ui.set_root(made(&now));
+                }
+                5 => ui.resize(Size::new(dice.below(300) as f32, dice.below(200) as f32)),
+                6 if dice.odds(4) => {
+                    let family = fonts.load(late.to_vec());
+                    fonts.prefer(&[&family]);
+                }
+                7 => {
+                    let nodes = &ui.layout().nodes;
+                    let id = (!nodes.is_empty()).then(|| nodes[dice.below(nodes.len())].id);
+                    ui.set_focus(id);
+                }
+                _ => happens(&mut ui, &mut dice),
+            }
+            ui.tick(1.0 / 60.0);
+            if dice.odds(2) {
+                ui.display_list();
+            }
+            if let Err(why) = ui.check() {
+                panic!("seed {seed}, step {step}, doing {did}: {why}\nfrom {before:?}\nto {now:?}");
+            }
+        }
     }
 }

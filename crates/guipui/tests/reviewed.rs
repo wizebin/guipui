@@ -13,13 +13,13 @@ use guipui::ui::Ui;
 
 const SCREEN: Size = Size { width: 400.0, height: 400.0 };
 const MOUSE: PointerId = PointerId::MOUSE;
-fn down<M: Clone>(ui: &mut Ui<M>, x: f32, y: f32) -> Vec<M> {
+fn down<M: Clone + 'static>(ui: &mut Ui<M>, x: f32, y: f32) -> Vec<M> {
     ui.handle(Event::PointerDown { pointer: MOUSE, position: Point::new(x, y), kind: PointerKind::Mouse }).messages
 }
-fn to<M: Clone>(ui: &mut Ui<M>, x: f32, y: f32) -> Vec<M> {
+fn to<M: Clone + 'static>(ui: &mut Ui<M>, x: f32, y: f32) -> Vec<M> {
     ui.handle(Event::PointerMove { pointer: MOUSE, position: Point::new(x, y), kind: PointerKind::Mouse }).messages
 }
-fn up<M: Clone>(ui: &mut Ui<M>, x: f32, y: f32) -> Vec<M> {
+fn up<M: Clone + 'static>(ui: &mut Ui<M>, x: f32, y: f32) -> Vec<M> {
     ui.handle(Event::PointerUp { pointer: MOUSE, position: Point::new(x, y) }).messages
 }
 

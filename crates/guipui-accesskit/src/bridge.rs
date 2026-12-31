@@ -133,8 +133,9 @@ fn mapped(node: &AccessNode) -> kit::Node {
     if let Some(value) = node.value {
         made.set_numeric_value(value.into());
         if let Some(range) = node.range {
-            made.set_min_numeric_value(range.min.into());
-            made.set_max_numeric_value(range.max.into());
+            let end = |end: f32| Some(f64::from(end)).filter(|end| end.is_finite());
+            end(range.min).into_iter().for_each(|least| made.set_min_numeric_value(least));
+            end(range.max).into_iter().for_each(|most| made.set_max_numeric_value(most));
             made.set_numeric_value_step(range.step.into());
         }
     }
@@ -268,7 +269,7 @@ impl Bridge {
         self.renamed.iter().filter_map(|id| called(self.shown.get(id)?))
     }
 
-    pub fn update<M: Clone>(&mut self, ui: &mut Ui<M>, title: &str, scale: f32) -> kit::TreeUpdate {
+    pub fn update<M: Clone + 'static>(&mut self, ui: &mut Ui<M>, title: &str, scale: f32) -> kit::TreeUpdate {
         let tree = ui.access_tree();
         // Nothing behind something modal is there to wander into, but it still announces.
         let mut kept: Vec<bool> = tree.iter().map(|node| !node.blocked || node.live != Live::Off).collect();
@@ -293,7 +294,7 @@ impl Bridge {
             if node.focused {
                 focus = id;
             }
-            if matches!(node.role, Role::TextInput | Role::ComboBox)
+            if matches!(node.role, Role::TextInput | Role::ComboBox | Role::SpinButton)
                 && let Some(field) = ui.text_layout(node.id)
             {
                 self.write(&mut mine, node, &field, &mut children[index], &mut made);

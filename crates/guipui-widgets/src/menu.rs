@@ -110,16 +110,16 @@ pub(crate) fn shadow(theme: &Theme) -> (Color, Point, f32) {
 const TALLEST: f32 = 0.95;
 
 /// A menu's box and lines, which scroll if they're taller than the window. `popup` floats one.
-pub fn menu<M>(theme: &Theme, items: Vec<MenuItem<M>>) -> Element<M> {
+pub fn menu<M: Clone>(theme: &Theme, items: Vec<MenuItem<M>>) -> Element<M> {
     tall_menu(theme, items, Length::Screen(TALLEST))
 }
 
 /// One that scrolls once it's taller than `tallest`.
-pub fn tall_menu<M>(theme: &Theme, items: Vec<MenuItem<M>>, tallest: impl Into<Length>) -> Element<M> {
+pub fn tall_menu<M: Clone>(theme: &Theme, items: Vec<MenuItem<M>>, tallest: impl Into<Length>) -> Element<M> {
     filled(scroll().max_height(tallest), theme, items)
 }
 
-fn filled<M>(holder: Element<M>, theme: &Theme, items: Vec<MenuItem<M>>) -> Element<M> {
+fn filled<M: Clone>(holder: Element<M>, theme: &Theme, items: Vec<MenuItem<M>>) -> Element<M> {
     let theme = *theme;
     let line = |item: MenuItem<M>| match item {
         MenuItem::Choice { label, action, key, aside, danger, autofocus, chosen, confirm, private } => {
@@ -176,6 +176,6 @@ fn filled<M>(holder: Element<M>, theme: &Theme, items: Vec<MenuItem<M>>) -> Elem
 }
 
 /// Floats something with the focus held inside. `close` happens on a press outside it, or on Escape.
-pub fn popup<M, Marker>(content: Element<M>, float: Float, close: impl IntoAction<M, Marker>) -> Element<M> {
+pub fn popup<M: Clone, Marker>(content: Element<M>, float: Float, close: impl IntoAction<M, Marker>) -> Element<M> {
     content.float(float).focus_scope().on_dismiss(close)
 }

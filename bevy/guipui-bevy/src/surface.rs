@@ -275,7 +275,7 @@ fn build_all(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a system asks for what it uses")]
 fn draw_surfaces(
     mut commands: Commands,
     mut surfaces: Query<(Entity, Ref<Surface>, Option<&mut Drawn>)>,

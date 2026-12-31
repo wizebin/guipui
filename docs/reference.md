@@ -64,8 +64,8 @@ A pair does both, `on_press((open.set(false), Msg::Picked(index)))`, and an `Opt
 Beyond `on_press`: `on_hover(|over| ..)` and `on_focus(|focused| ..)` hear the pointer or focus come to the element
 or anything inside it and leave again; `on_pointer(|event| ..)` follows a pointer from its press on the element to
 its release wherever it strays, with its position in the element's own space, how hard it presses and how many
-clicks it makes, for anything dragged; `on_let_go(action)` hears that end, or a key or assistive tool change a control at once, for one step
-of undo; `drag_item(name)` and `on_item_drop(|over| ..)` are for dragging one element to another;
+clicks it makes, for anything dragged; `on_let_go(action)` hears that end, or something changed at once by a key, by what's typed being taken, or by an assistive tool, for one step
+of undo with a `guipui::history::History`; `drag_item(name)` and `on_item_drop(|over| ..)` are for dragging one element to another;
 `on_pinch(|pinch| ..)` hears two fingers spread; `on_swipe(SwipeWay::Sideways, |swipe| ..)` hears a drag one way, and shares it
 with what scrolls; `on_button(PointerButton::Middle, |event| ..)` does the same for another
 button; `on_double_press(action)` hears the second press of two; `on_cells(|event| ..)` hears presses and drags over the cells of a
@@ -104,7 +104,7 @@ after the layout, so a page built from it is a frame late. In a test, `ui.arriva
 to the application by itself. `ui.scroll_to_end("key")` and `scroll_to_start` go all the way, as for a log or a chat, and
 `ui.scroll_to("key", offset)` to a place. `.sticks_to_end()` stays at the end as more comes. `ui.scroll_to_row("key", row)` brings a row of a list or grid into view, though only
 those near what's showing have been built, and `ui.scroll_to_cell("key", row, column)` one cell. For a handler to know, keep a `Place` with `cx.memo` and give it to the element with `.place_in(&place)`.
-Handlers can then read `place.get()`.
+Handlers can then read `place.get()`. To render by how large it is, take both from `let (place, size) = cx.measured("name")`.
 
 ## Input
 
@@ -269,8 +269,8 @@ a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, s
 - Follow the pointer over one with `.on_pointer(..)`, whose event carries where it is within the element.
 
 `strokes(all)` draws lines and curves on the GPU, for those that move or that there are many of. For drawing of your own there,
-`viewport(id)` shows what the application draws there itself: see the guide. `native(name, given)` has a view of the phone's own there: see
-[native.md](native.md#views-of-the-phones-own).
+`viewport(id)` shows what the application draws there itself: see the guide. `native(name, given)` has a view of the phone's or the Mac's own there:
+see [native.md](native.md#views-of-the-systems-own).
 
 A canvas that changes is painted and sent to the GPU again whole; one that doesn't costs next to nothing after its first frame. So
 many small ones that all change cost more than one large one. [What costs most](guide.md#what-costs-most) has numbers.
@@ -318,7 +318,7 @@ shows one, and [guide.md](guide.md#menus-and-shortcuts) puts them in menus with 
 read with `theme(cx)`, which without one follows the system. Controls with nothing of their own to remember are functions that return an element the app
 finishes off: `button(&theme, "Save", Tone::Primary).on_press(Msg::Save)`, `field(&theme, value).on_change(..)`,
 `icon_button`, `checkbox`, `radio`, `switch`, `segmented`, `stepper`, `slider(&theme, fraction, callback)`,
-`stepped_slider(&theme, value, steps, callback)`, `progress_bar(&theme, done, label)`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
+`stepped_slider(&theme, value, steps, callback)`, `number_field(props)`, which is typed or dragged by its name, `progress_bar(&theme, done, label)`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
 menu's box and lines, `popup(content, float, close)` floats anything with focus held inside and closing on a press
 outside or `Back`, and `dialog(&theme, title, body, close)` dims and blocks everything behind it, commands
 and shortcuts too, but for commands that only read. It's as wide as `Theme::dialog_width`, 420 unless set, and one too tall for the window scrolls. `close` is done by

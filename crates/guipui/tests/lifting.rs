@@ -177,7 +177,7 @@ fn a_trackpad_and_a_wheel_with_control_pinch_too() {
     assert_eq!(ui.handle(Event::Scroll { position, delta: Point::new(0.0, 40.0) }).messages, [], "it scrolls");
 }
 
-fn carried<Any: Clone>(ui: &mut Ui<Any>) -> Option<Projection> {
+fn carried<Any: Clone + 'static>(ui: &mut Ui<Any>) -> Option<Projection> {
     ui.display_list().iter().rev().find_map(|command| match command {
         DrawCommand::PushTransform { transform, still: false, .. } => Some(*transform),
         _ => None,

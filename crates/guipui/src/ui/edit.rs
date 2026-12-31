@@ -1,6 +1,7 @@
 //! The app owns the text: an edit shows only once the app gives it back.
 
 use std::fmt;
+use std::iter::successors;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -231,21 +232,33 @@ impl View {
     fn step(&self, shown: usize, leans: bool, rightward: bool) -> Option<(usize, bool, Option<Range<usize>>)> {
         let number = self.place_leaning(shown, leans).0;
         let line = &self.lines[number];
+        let down = rightward != line.leftward;
         if let Some((at, leans, letter)) = line.step(shown, leans, rightward) {
-            let goes_on = self.lines.get(number + 1).is_some_and(|next| next.part.start == at);
+            let goes_on = down && self.lines.get(number + 1).is_some_and(|next| next.part.start == at);
             return Some((at, leans && !goes_on && self.can_lean(at), Some(letter.part.clone())));
         }
-        let down = rightward != line.leftward;
-        let next = self.lines.get(if down { number + 1 } else { number.checked_sub(1)? })?;
-        let (at, leans) = next.end_on(down == next.leftward);
-        Some((at, leans && self.can_lean(at), None))
+        let beyond = |at: &usize| if down { Some(at + 1) } else { at.checked_sub(1) };
+        let mut others = successors(beyond(&number), beyond).take_while(|at| *at < self.lines.len());
+        // A caret can't be on a line with nothing on it, unless that's a paragraph.
+        others.find_map(|other| {
+            let (at, leans) = self.lines[other].end_on(down == self.lines[other].leftward);
+            let leans = leans && self.can_lean(at);
+            (self.place_leaning(at, leans).0 == other).then_some((at, leans, None))
+        })
     }
 
     fn step_word(&self, shown: usize, leans: bool, rightward: bool) -> Option<(usize, bool)> {
         let text = &*self.shown.text;
         let word = |part: &Range<usize>| word_round(text, part.start);
+        let leftward = |at: usize, leans: bool| self.lines[self.place_leaning(at, leans).0].leftward;
+        let first = leftward(shown, leans);
         let (mut at, mut leaning, mut crossed) = self.step(shown, leans, rightward)?;
-        while let Some((next, leans, letter)) = self.step(at, leaning, rightward) {
+        // From the edge of a line read the other way, going on would lead back.
+        for _ in 0..text.len() + self.lines.len() {
+            if leftward(at, leaning) != first {
+                break;
+            }
+            let Some((next, leans, letter)) = self.step(at, leaning, rightward) else { break };
             let done = |over: &Range<usize>| {
                 !text[over.clone()].trim().is_empty() && letter.as_ref().is_none_or(|letter| word(letter) != word(over))
             };
@@ -472,7 +485,7 @@ fn reach(
     }
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn focused_input(&self) -> Option<(usize, InputContent)> {
         let index = self.focused_index()?;
         match &self.layout.nodes[index].content {
@@ -753,9 +766,7 @@ impl<M: Clone> Ui<M> {
         let alone = content.enter_submits && modifiers == Modifiers::NONE;
         let submits = key == Key::Enter && (!content.multiline || alone || modifiers.control || modifiers.meta);
         if let Some(submit) = submit.filter(|_| submits) {
-            let mut messages = Vec::new();
-            self.act(submit, &mut messages);
-            return Some(Response { messages, consumed: true });
+            return Some(self.answer(self.at_once(self.layout.nodes[index].id, submit)));
         }
         match self.text_bound(index, &content, &Shortcut { key, modifiers })? {
             Taken::Own(command) => {

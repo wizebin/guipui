@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::element::{Element, Kind, Rows};
 use crate::geometry::{Axis, Insets};
 use crate::id::NodeId;
+use crate::ui::tree::sizing::guessed;
 use crate::ui::tree::{Area, Geometry, Pass, Tree, base_near, child_id};
 
 /// How far from where it was a row is looked for, once others have come or gone.
@@ -134,7 +135,7 @@ struct Making<'a, M> {
     made: BTreeMap<usize, usize>,
 }
 
-impl<M: Clone> Tree<M> {
+impl<M: Clone + 'static> Tree<M> {
     fn row_height(&mut self, making: &mut Making<M>, heights: &mut Heights, row: usize, pass: Pass) -> f32 {
         if !making.made.contains_key(&row) {
             let child = making.known.get(&row).copied().unwrap_or_else(|| {
@@ -176,7 +177,7 @@ impl<M: Clone> Tree<M> {
     pub(super) fn place_uneven(&mut self, index: usize, area: Area, pass: Pass) {
         let node = self.at(index);
         let Kind::List { axis, count, extent: guess, rows: Rows::Fitted, build } = &node.kind else { return };
-        let (axis, count, guess, build) = (*axis, *count, guess.max(1.0), build.clone());
+        let (axis, count, guess, build) = (*axis, *count, guessed(*guess), build.clone());
         let (id, gap, border) = (node.id, node.style.gap, node.border);
         let asked = node.offset_on(axis, pass.offsets);
         let inner = area.inner;
@@ -215,10 +216,7 @@ impl<M: Clone> Tree<M> {
             still = Still { row, id: id_of(self, row), from: (heights.start(row) - asked) as f32 };
         }
 
-        let outer = self.boundary.replace(index);
-        let handed_down = self.context_at(index, true);
-        let outside = std::mem::replace(&mut self.context, handed_down);
-        self.epoch += 1;
+        let outside = self.enter(index);
         let mut making = Making {
             list: index,
             id,
@@ -245,35 +243,42 @@ impl<M: Clone> Tree<M> {
         let (mut first, mut last, mut top) = (0, 0, 0.0);
         if count > 0 {
             (first, top) = (still.row.min(count - 1), still.from);
-            // Down to the first row in sight.
-            while !at_end && first + 1 < count {
-                let height = self.row_height(&mut making, &mut heights, first, pass);
-                if top + height > 0.0 {
-                    break;
+            loop {
+                if at_end {
+                    (first, top) = (count, view + gap);
                 }
-                (first, top) = (first + 1, top + height + gap);
-            }
-            if !at_end {
-                while top > 0.0 && first > 0 {
+                // Down to the first row in sight.
+                while first + 1 < count {
+                    let height = self.row_height(&mut making, &mut heights, first, pass);
+                    if top + height > 0.0 {
+                        break;
+                    }
+                    (first, top) = (first + 1, top + height + gap);
+                }
+                while (top > 0.0 || first == count) && first > 0 {
                     first -= 1;
                     top -= self.row_height(&mut making, &mut heights, first, pass) + gap;
                 }
                 top = top.min(0.0);
+                // Those with no height at the very top are past, whichever way it came.
+                while first + 1 < count {
+                    let below = top + self.row_height(&mut making, &mut heights, first, pass) + gap;
+                    if below > 0.0 {
+                        break;
+                    }
+                    (first, top) = (first + 1, below);
+                }
                 let mut bottom = top;
                 last = first;
                 while bottom < view && last < count {
                     bottom += self.row_height(&mut making, &mut heights, last, pass) + gap;
                     last += 1;
                 }
-                at_end = last == count && bottom - gap < view && (first > 0 || top < 0.0);
-            }
-            if at_end {
-                (first, last, top) = (count, count, view + gap);
-                while top > 0.0 && first > 0 {
-                    first -= 1;
-                    top -= self.row_height(&mut making, &mut heights, first, pass) + gap;
+                let short = last == count && bottom - gap < view && (first > 0 || top < 0.0);
+                if at_end || !short {
+                    break;
                 }
-                top = top.min(0.0);
+                at_end = true;
             }
         }
         // One more on each side, as in any list.
@@ -281,17 +286,16 @@ impl<M: Clone> Tree<M> {
         for row in (built_first..first).chain(last..built_last) {
             self.row_height(&mut making, &mut heights, row, pass);
         }
-        let offset = heights.start(first) - f64::from(top);
-        let base = base_near(offset);
-        let content = heights.total().max(f64::from(view));
-
         let held_row = held.and_then(|child| was.iter().find(|(_, known)| **known == child)).map(|(row, _)| *row);
         let held_row = held_row.and_then(|row| row.checked_add_signed(shift));
+        let held_row = held_row.or_else(|| self.recalled_apart(id).map(|(row, _)| row));
         let apart = held_row.filter(|row| *row < count && !(built_first..built_last).contains(row));
         if let Some(row) = apart {
             self.row_height(&mut making, &mut heights, row, pass);
         }
-        self.context = outside;
+        let offset = heights.start(first) - f64::from(top);
+        let base = base_near(offset);
+        let content = heights.total().max(f64::from(view));
         let wanted: Vec<usize> = (built_first..built_last).chain(apart).collect();
         // What was made to find its way isn't all in the view.
         let made = std::mem::take(&mut making.made);
@@ -313,10 +317,16 @@ impl<M: Clone> Tree<M> {
         let starts: Vec<f32> = wanted.iter().map(|row| (heights.start(*row) - base) as f32).collect();
         let sizes: Vec<f32> = wanted.iter().map(|row| heights.each[*row]).collect();
         let edge = area.outer.inset(Insets::all(border));
+        self.first_row_left(index, was.contains_key(&0), wanted.contains(&0));
+        let length = heights.total();
+        if self.at(index).assumed_length.is_some_and(|thought| thought != length) {
+            self.to_lay_out_again.push(id);
+        }
         let node = self.at_mut(index);
         node.scroll = Some(Geometry { axis, viewport: inner, edge, content, base });
         node.children = rows.clone();
         node.rows = (built_first, built_last);
+        node.kept_for_focus = apart.is_some();
         node.cells = apart.map(|row| (row, 0)).into_iter().collect();
         node.uneven =
             Some(Box::new(Uneven { heights, still: Still { row, id: known, from }, offset, asked: None, left }));
@@ -329,7 +339,8 @@ impl<M: Clone> Tree<M> {
             let rect = axis.rect(axis.start(&inner) + start, axis.other().start(&inner), size, across);
             self.place_at(child, rect, pass);
         }
-        self.boundary = outer;
+        self.leave(outside);
+        self.check_held(index, pass);
     }
 
     /// Has a list of uneven rows scroll this much when it's next laid out, whatever is on the way. False for any other.

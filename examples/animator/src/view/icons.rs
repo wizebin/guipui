@@ -92,7 +92,7 @@ type Drawn = HashMap<(Icon, [u8; 3]), Arc<Svg>>;
 
 static DRAWN: LazyLock<Mutex<Drawn>> = LazyLock::new(Mutex::default);
 
-pub fn icon<M>(icon: Icon, side: f32, color: Color) -> Element<M> {
+pub fn icon<M: Clone>(icon: Icon, side: f32, color: Color) -> Element<M> {
     let channels = [color.red, color.green, color.blue].map(|channel| (channel * 255.0).round() as u8);
     let mut drawn = DRAWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let picture = drawn.entry((icon, channels)).or_insert_with(|| {

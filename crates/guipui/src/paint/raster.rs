@@ -250,7 +250,9 @@ impl Placing {
     }
 
     pub fn transformed(self, by: Projection, opacity: f32, still: bool, scale: f32) -> Placing {
-        let shown = self.within.and_then(|within| self.transform.bounds(&within));
+        // Nothing is left of an empty one, though what's around it once it's turned isn't empty.
+        let bounds = |within: Rect| if within.is_empty() { Some(within) } else { self.transform.bounds(&within) };
+        let shown = self.within.and_then(bounds);
         let clip = shown.map_or(self.clip, |shown| self.clip.intersect(&PixelRect::from_rect(&shown, 1.0)));
         let transform = physical_transform(by, scale).then(self.transform);
         Placing { clip, within: None, transform, opacity: self.opacity * opacity, still: self.still && still }

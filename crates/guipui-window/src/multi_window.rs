@@ -99,7 +99,7 @@ enum Measured {
 }
 
 /// The windows besides the main one, each with an interface of its own. Their messages go where the main one's do.
-pub struct Windows<M: Clone> {
+pub struct Windows<M: Clone + 'static> {
     pub(crate) panes: Vec<Pane<M>>,
     pub(crate) closed: Vec<Pane<M>>,
     pub(crate) displays: Vec<Display>,
@@ -109,7 +109,7 @@ pub struct Windows<M: Clone> {
     apart: Option<Measured>,
 }
 
-impl<M: Clone> Windows<M> {
+impl<M: Clone + 'static> Windows<M> {
     pub(crate) fn new(fonts: Fonts) -> Windows<M> {
         Windows {
             panes: Vec::new(),

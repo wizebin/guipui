@@ -13,7 +13,7 @@ use guipui_widgets::theme::{Theme, theme};
 use crate::kit::look::card;
 use guipui_widgets::icons::{Icon, icon};
 
-fn mark<M>(theme: &Theme, place: usize, step: usize) -> Element<M> {
+fn mark<M: Clone>(theme: &Theme, place: usize, step: usize) -> Element<M> {
     let (face, ink) = if place <= step { (theme.accent, theme.on_accent) } else { (theme.background, theme.muted) };
     let edge = if place <= step { theme.accent } else { theme.line };
     let border = Border { width: 1.5, colors: Sides::all(edge) };
@@ -31,7 +31,7 @@ fn mark<M>(theme: &Theme, place: usize, step: usize) -> Element<M> {
         .child(inside)
 }
 
-fn trail<M>(theme: &Theme, titles: &[Arc<str>], step: usize) -> Element<M> {
+fn trail<M: Clone>(theme: &Theme, titles: &[Arc<str>], step: usize) -> Element<M> {
     let line = |shown: bool, reached: bool| {
         let color = match (shown, reached) {
             (false, _) => Color::TRANSPARENT,

@@ -29,8 +29,10 @@ struct Generators {
 
 #[cfg(target_os = "ios")]
 impl Generators {
-    /// What's to be used instead of `initWithStyle` came with iOS 17.5, and has to be given a view.
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "what's to be used instead of `initWithStyle` came with iOS 17.5, and has to be given a view"
+    )]
     fn new(main: MainThreadMarker) -> Generators {
         let impact = |style| UIImpactFeedbackGenerator::initWithStyle(UIImpactFeedbackGenerator::alloc(main), style);
         let styles = [UIImpactFeedbackStyle::Light, UIImpactFeedbackStyle::Medium, UIImpactFeedbackStyle::Heavy];

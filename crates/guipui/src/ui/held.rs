@@ -1,17 +1,18 @@
 //! Buttons other than the main one, keys as they go down and come up, and presses in quick succession.
 
-use crate::element::Followed;
-use crate::event::{Key, KeyChange, PointerButton, PointerId, PointerKind, PointerPhase, Response};
+use crate::element::handlers::Handler;
+use crate::event::{Key, KeyChange, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response};
 use crate::geometry::Point;
 use crate::id::NodeId;
 use crate::ui::layout::Node;
+use crate::ui::layout::marks::Mark;
 use crate::ui::pointer::Pointing;
 use crate::ui::{Held, Presses, Ui};
 
 const SAME_PLACE: f32 = 4.0;
 const SAME_PLACE_BY_FINGER: f32 = 24.0;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn count_press(&mut self, button: PointerButton, position: Point, kind: PointerKind) {
         let Presses { button: last, at, position: before, count } = self.counted;
         let near = if kind.is_precise() { SAME_PLACE } else { SAME_PLACE_BY_FINGER };
@@ -23,7 +24,7 @@ impl<M: Clone> Ui<M> {
         self.held.iter().any(|held| held.button == button)
     }
 
-    fn heard_by(&self, id: NodeId, button: PointerButton) -> Option<(usize, Followed<M>)> {
+    fn heard_by(&self, id: NodeId, button: PointerButton) -> Option<(usize, Handler<PointerEvent, M>)> {
         let index = self.layout.index.get(&id).copied()?;
         let handlers = self.layout.nodes[index].handlers.as_ref()?;
         let heard = handlers.buttons.iter().find(|(wanted, _)| *wanted == button);
@@ -86,7 +87,8 @@ impl<M: Clone> Ui<M> {
             None => !node.disabled && (within.is_empty() || within.contains(&node.id)),
         };
         let told = |node: &Node<M>| Some((node.id, node.handlers.as_ref()?.key_change.clone()?));
-        let listening: Vec<_> = self.layout.nodes.iter().filter(hears).filter_map(told).collect();
+        let listening: Vec<_> =
+            self.layout.marked(Mark::KeyChange).map(|(_, node)| node).filter(hears).filter_map(told).collect();
         if change.down {
             self.keys_down.push((change.key, listening.iter().map(|(id, _)| *id).collect()));
         }

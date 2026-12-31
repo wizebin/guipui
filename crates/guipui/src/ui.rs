@@ -2,6 +2,8 @@
 
 mod act;
 mod cells;
+#[cfg(any(debug_assertions, feature = "testing"))]
+mod check;
 mod code;
 mod cursors;
 pub mod desktop;
@@ -34,7 +36,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::component::{Action, Proxy, Screen, Task};
-use crate::element::{Element, Shading};
+use crate::element::Element;
 use crate::event::{Event, Key, Modifiers, PointerButton, PointerId, PointerKind, Response, Shortcut, SwipeWay};
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
@@ -51,6 +53,7 @@ use crate::text::rich::Selected;
 use crate::text::{FixedMeasure, TextMeasure};
 use crate::ui::cells::Celled;
 use crate::ui::edit::{Edit, Marked};
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Layout, Node, ScrollInfo};
 use crate::ui::lift::{Lifted, Returning};
 use crate::ui::pace::Pace;
@@ -70,6 +73,8 @@ pub const STALE_PRESS_SECONDS: f32 = 5.0;
 pub const FRICTION: f32 = 2.0;
 pub const STOP_SPEED: f32 = 10.0;
 pub const FOCUS_MARGIN: f32 = 8.0;
+/// Lists in lists may take a few frames to be as long as they are, and some never are.
+const RESTLESS: usize = 32;
 /// The least a clock takes that has a side of the screen to itself.
 const CLOCK_COLUMN: f32 = 56.0;
 /// Kept clear at the top where nothing is, for the screen's own corners are round.
@@ -325,6 +330,9 @@ pub struct Ui<M> {
     text_menu: Option<Opened>,
     text_menu_look: MenuLook<M>,
     redraw_text_menu: bool,
+    shown_menu: Option<TextMenu>,
+    /// How many times in a row it was laid out without coming to rest.
+    restless: usize,
     pointer_at: Option<Point>,
     pressed_at: Option<(Point, f32)>,
     inspect: bool,
@@ -344,6 +352,9 @@ pub struct Ui<M> {
     unseen: Option<NodeId>,
     /// What had the focus as it was laid out.
     kept_for: Option<NodeId>,
+    /// `GUIPUI_CHECK=1` has every layout compared with one made from nothing, in a debug build.
+    #[cfg(debug_assertions)]
+    checks: bool,
     clashes: Vec<Shortcut>,
     bar: Option<Track>,
     clicks: (f64, Point, u32),
@@ -361,7 +372,7 @@ pub struct Ui<M> {
     clipboard: Clipboard,
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub fn new(size: Size, root: Element<M>) -> Ui<M> {
         Ui {
             root,
@@ -418,6 +429,8 @@ impl<M: Clone> Ui<M> {
             text_menu: None,
             text_menu_look: MenuLook::Usual,
             redraw_text_menu: false,
+            shown_menu: None,
+            restless: 0,
             pointer_at: None,
             pressed_at: None,
             inspect: false,
@@ -435,6 +448,8 @@ impl<M: Clone> Ui<M> {
             autofocused: Vec::new(),
             unseen: None,
             kept_for: None,
+            #[cfg(debug_assertions)]
+            checks: std::env::var("GUIPUI_CHECK").is_ok_and(|told| told == "1"),
             clashes: Vec::new(),
             bar: None,
             clicks: (f64::NEG_INFINITY, Point::ZERO, 0),
@@ -672,15 +687,33 @@ impl<M: Clone> Ui<M> {
 
     /// Showing one thing can move another, as when what opens is scrolled to. Cut short if it never comes to rest.
     fn refresh(&mut self) {
+        let mut changed = false;
         for _ in 0..8 {
-            self.settle();
-            if !(self.stale || self.rebuild || self.redraw_text_menu || self.kept_for != self.focus) {
+            changed |= self.settle();
+            if self.is_at_rest() {
                 break;
             }
         }
+        if !changed {
+            return;
+        }
+        self.restless = if self.is_at_rest() { 0 } else { self.restless + 1 };
+        #[cfg(debug_assertions)]
+        if self.checks
+            && self.restless == 0
+            && let Err(why) = self.check_layout()
+        {
+            panic!("what's shown isn't what it should be: {why}");
+        }
     }
 
-    fn settle(&mut self) {
+    fn is_at_rest(&self) -> bool {
+        let waits = self.stale || self.rebuild || self.redraw_text_menu || self.kept_for != self.focus;
+        !waits && !self.tree.components.states.any_dirty() && !self.tree.needs_layout(self.room().size())
+    }
+
+    /// Returns whether anything was laid out or placed again.
+    fn settle(&mut self) -> bool {
         let mut changed = std::mem::take(&mut self.stale);
         let revision = self.measure.revision();
         if std::mem::replace(&mut self.measured, revision) != revision {
@@ -700,6 +733,7 @@ impl<M: Clone> Ui<M> {
             self.tree.reconcile_root(&self.root);
             changed = true;
         }
+        self.follow_text_menu();
         if std::mem::take(&mut self.redraw_text_menu) {
             let menu = self.drawn_text_menu();
             self.tree.reconcile_over(menu.as_ref());
@@ -745,27 +779,21 @@ impl<M: Clone> Ui<M> {
         }
         if !changed {
             self.keep_focus_place();
-            return;
+            return false;
         }
         self.undrawn = true;
         let timing = profile::time(Phase::Layout, "places");
         let scrolls = &self.scrolls;
-        self.layout = self.tree.snapshot(
-            self.size,
-            [room, self.clear_room()],
-            &|id, axis| offset_of(scrolls, id, axis),
-            self.pixel_snap,
-        );
+        let rooms = [room, self.clear_room()];
+        let offsets = |id, axis| offset_of(scrolls, id, axis);
+        self.tree.snapshot(self.size, rooms, &offsets, self.pixel_snap, &mut self.layout);
         drop(timing);
-        if self.text_menu.as_ref().is_some_and(|menu| self.layout.get(menu.target()).is_none()) {
-            self.text_menu = None;
-            self.redraw_text_menu = true;
-        }
         self.keep_menu_clear();
         self.follow_values();
+        self.follow_text_menu();
         self.sync_scopes();
         self.keep_focus_place();
-        for node in &self.layout.nodes {
+        for (_, node) in self.layout.marked(Mark::Scrolls) {
             for info in node.tracks() {
                 let fresh = ScrollState { stirred: self.now, ..ScrollState::default() };
                 let state = self.scrolls.entry((node.id, info.axis)).or_insert(fresh);
@@ -774,29 +802,18 @@ impl<M: Clone> Ui<M> {
                     state.velocity = 0.0;
                 }
             }
-            let shaded = matches!(node.effect, Some(Shading::By(_)));
-            let timed = shaded
-                || node.motion.is_some()
-                || node.handlers.as_ref().is_some_and(|handlers| handlers.appear.is_some());
-            if timed {
-                let now = self.now;
-                self.seen
-                    .entry(node.id)
-                    .or_insert(Seen {
-                        first: now,
-                        last: now,
-                        idled: 0.0,
-                        settled: false,
-                        appeared: false,
-                        moving: false,
-                    })
-                    .last = now;
-            }
+        }
+        for (_, node) in self.layout.marked(Mark::Timed) {
+            let now = self.now;
+            let new = Seen { first: now, last: now, idled: 0.0, settled: false, appeared: false, moving: false };
+            self.seen.entry(node.id).or_insert(new).last = now;
         }
         self.follow_together();
+        self.tree.components.states.remeasure();
         if let Some(id) = self.unseen.take() {
             self.scroll_into_view(id);
         }
+        true
     }
 
     fn answer(&mut self, action: Action<M>) -> Response<M> {
@@ -890,8 +907,9 @@ impl<M: Clone> Ui<M> {
             for (id, has) in [(told, false), (focus, true)] {
                 let node = id.and_then(|id| self.layout.get(id));
                 let own = node.and_then(|node| node.handlers.as_ref()?.own_focus.clone());
-                if let Some(own) = own {
-                    self.act(own(has), messages);
+                if let (Some(id), Some(own)) = (id, own) {
+                    let action = own(&has);
+                    self.act(if has { action } else { self.at_once(id, action) }, messages);
                 }
             }
         }
@@ -902,16 +920,16 @@ impl<M: Clone> Ui<M> {
     fn tell_places(&mut self, messages: &mut Vec<M>) {
         let mut places = HashMap::new();
         let mut told = Vec::new();
-        for node in &self.layout.nodes {
+        for (_, node) in self.layout.marked(Mark::Placed) {
             let Some(placed) = node.handlers.as_ref().and_then(|handlers| handlers.placed.as_ref()) else { continue };
             if self.told_places.get(&node.id) != Some(&node.rect) {
-                told.push(placed(node.rect));
+                told.push(placed(&node.rect));
             }
             places.insert(node.id, node.rect);
         }
         self.told_places = places;
         let mut scrolls = HashMap::new();
-        for node in &self.layout.nodes {
+        for (_, node) in self.layout.marked(Mark::Scrolled) {
             let Some(scrolled) = node.handlers.as_ref().and_then(|handlers| handlers.scrolled.as_ref()) else {
                 continue;
             };
@@ -1112,7 +1130,7 @@ impl<M: Clone> Ui<M> {
             node.motion.is_some() && node.handlers.as_ref().is_some_and(|handlers| handlers.rest.is_some())
         };
         self.with_interaction(|interaction| {
-            let nodes = self.layout.nodes.iter().filter(heard);
+            let nodes = self.layout.marked(Mark::Moves).map(|(_, node)| node).filter(heard);
             nodes.map(|node| (node.id, pose_of(node, interaction).is_some_and(|pose| !pose.settled))).collect()
         })
     }
@@ -1139,7 +1157,7 @@ impl<M: Clone> Ui<M> {
     fn timed_messages(&mut self) -> Vec<M> {
         let now = self.now;
         let mut due = Vec::new();
-        for node in &self.layout.nodes {
+        for (_, node) in self.layout.marked(Mark::Timed) {
             let Some(seen) = self.seen.get_mut(&node.id) else { continue };
             seen.last = now;
             let Some((delay, action)) = node.handlers.as_ref().and_then(|handlers| handlers.appear.as_ref()) else {
@@ -1168,7 +1186,7 @@ impl<M: Clone> Ui<M> {
     /// frame then, having told `idle` of the time in between.
     pub fn next_timer(&mut self) -> Option<f32> {
         self.refresh();
-        let appearing = self.layout.nodes.iter().filter_map(|node| {
+        let appearing = self.layout.marked(Mark::Timed).filter_map(|(_, node)| {
             let (delay, _) = node.handlers.as_ref()?.appear.as_ref()?;
             match self.seen.get(&node.id) {
                 Some(seen) if seen.appeared => None,
@@ -1196,7 +1214,7 @@ impl<M: Clone> Ui<M> {
         self.undrawn |= self.tree.components.states.take_moved();
         let focus = self.text_menu.as_ref().and_then(|menu| menu.focus).or(self.focus);
         let untold = self.present(self.hover) != self.told_hover || self.present(focus) != self.told_focus;
-        animating || self.undrawn || untold
+        animating || self.undrawn || untold || (1..RESTLESS).contains(&self.restless)
     }
 
     /// Whether anything is moving, and will need another frame.
@@ -1205,14 +1223,14 @@ impl<M: Clone> Ui<M> {
         let coasting = self.coasting();
         let shading = self.shown_overlay().is_some_and(|overlay| overlay.effect.moves)
             || self.with_interaction(|interaction| {
-                let mut nodes = self.layout.nodes.iter().enumerate().filter(|_| self.shades);
+                let mut nodes = self.layout.marked(Mark::Shades).filter(|_| self.shades);
                 nodes.any(|(index, node)| {
                     effect_of(node, interaction).is_some_and(|effect| effect.moves) && self.is_shown(index)
                 })
             });
         let moving = self.with_interaction(|interaction| {
-            let nodes = self.layout.nodes.iter().filter(|node| node.motion.is_some());
-            nodes.filter_map(|node| pose_of(node, interaction)).any(|pose| !pose.settled)
+            let nodes = self.layout.marked(Mark::Moves).filter(|(_, node)| node.motion.is_some());
+            nodes.filter_map(|(_, node)| pose_of(node, interaction)).any(|pose| !pose.settled)
         });
         self.ease_paints();
         let hint_due = self.hints.zip(self.hinted).is_some_and(|(style, (_, since))| {

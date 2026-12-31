@@ -6,7 +6,7 @@ use crate::ui::layout::{Content, Node};
 
 pub const FRAME: f32 = 1.0 / 60.0;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// By its key, or that of the component it is.
     ///
     /// Needs the `testing` feature.

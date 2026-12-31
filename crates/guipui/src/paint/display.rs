@@ -1,8 +1,12 @@
 //! The list of things to draw that a renderer is given.
 
+use std::iter::successors;
+use std::ops::Index;
+
 use crate::element::{MotionInput, Shading, TextContent};
 use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::id::NodeId;
+use crate::native::Natives;
 use crate::paint::image::ImageSource;
 use crate::paint::layers::{extent, reaches_corner};
 use crate::paint::projection::Projection;
@@ -10,6 +14,7 @@ use crate::paint::shader::Effect;
 use crate::paint::stroke::Strokes;
 use crate::paint::{Blend, Border, Color, Corners, Gradient, Paint, Pose, Sides};
 use crate::text::rich::Spans;
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, EVERYWHERE, Layout, Node, ScrollInfo};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,7 +128,7 @@ pub struct Interaction<'a> {
     pub less_motion: bool,
     pub still: &'a dyn Fn(NodeId) -> bool,
     /// Whether to leave room for the views of `native`, which are behind the window.
-    pub natives: bool,
+    pub natives: &'a Natives,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,17 +277,32 @@ pub fn pose_of<M>(node: &Node<M>, interaction: &Interaction) -> Option<Pose> {
     moved.or(node.transform.map(|transform| transform.settled()))
 }
 
-pub fn transforms<M>(layout: &Layout<M>, interaction: &Interaction) -> Option<Vec<Projection>> {
-    if layout.nodes.iter().all(|node| node.motion.is_none() && node.transform.is_none()) {
-        return None;
+/// Where each node is moved to, worked out for only those that move something.
+pub struct Moved<'a, M> {
+    layout: &'a Layout<M>,
+    each: Vec<(usize, Projection)>,
+}
+
+impl<M> Index<usize> for Moved<'_, M> {
+    type Output = Projection;
+
+    fn index(&self, index: usize) -> &Projection {
+        let nodes = &self.layout.nodes;
+        successors(Some(index), |at| nodes[*at].drawn_in())
+            .filter(|at| nodes[*at].moves())
+            .find_map(|at| self.each.binary_search_by_key(&at, |(mover, _)| *mover).ok())
+            .map_or(&Projection::IDENTITY, |place| &self.each[place].1)
     }
-    let mut transforms: Vec<Projection> = Vec::with_capacity(layout.nodes.len());
-    for node in &layout.nodes {
-        let outer = node.parent.filter(|_| !node.floating).map_or(Projection::IDENTITY, |parent| transforms[parent]);
+}
+
+pub fn transforms<'a, M>(layout: &'a Layout<M>, interaction: &Interaction) -> Option<Moved<'a, M>> {
+    let mut moved = Moved { layout, each: Vec::new() };
+    for (index, node) in layout.marked(Mark::Moves) {
+        let outer = node.drawn_in().map_or(Projection::IDENTITY, |parent| moved[parent]);
         let own = pose_of(node, interaction).map(|pose| pose.transform.projection(&node.rect));
-        transforms.push(own.map_or(outer, |own| own.then(outer)));
+        moved.each.push((index, own.map_or(outer, |own| own.then(outer))));
     }
-    Some(transforms)
+    (!moved.each.is_empty()).then_some(moved)
 }
 
 #[derive(Clone, Copy)]
@@ -375,7 +395,7 @@ impl Painter {
         if let Some(rounded) = open.rounded {
             self.close_layer(rounded);
         }
-        if let Some((rect, radius, border)) = open.outline {
+        if let Some((rect, radius, border)) = open.outline.filter(|(rect, ..)| may_show(rect, &node.own_clip())) {
             self.clip_to(node.own_clip());
             let fill = Color::TRANSPARENT;
             self.commands.push(DrawCommand::Rect { rect, fill, radius, border: Some(border) });
@@ -389,6 +409,10 @@ impl Painter {
                 let style =
                     Scrollbars { thickness: style.thickness + (style.wide - style.thickness) * bar.grown, ..style };
                 let Some((_, thumb)) = scrollbar(&info, &style) else { continue };
+                let thumb = thumb.intersect(&info.edge);
+                if thumb.is_empty() || !may_show(&thumb, &node.own_clip()) {
+                    continue;
+                }
                 let color = if bar.held { style.active } else { style.thumb };
                 self.clip_to(node.own_clip());
                 self.commands.push(DrawCommand::Rect {
@@ -411,8 +435,24 @@ impl Painter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Showing {
+    /// Passing over what can't be seen.
+    Seen,
+    #[cfg(any(debug_assertions, feature = "testing"))]
+    Whole,
+    /// With what's private covered.
+    Redacted,
+}
+
 pub fn display_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
-    drawn(layout, interaction, false)
+    drawn(layout, interaction, Showing::Seen)
+}
+
+/// The same without passing over what can't be seen.
+#[cfg(any(debug_assertions, feature = "testing"))]
+pub(crate) fn whole_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
+    drawn(layout, interaction, Showing::Whole)
 }
 
 /// Lines aren't kept to the element they're in.
@@ -426,22 +466,60 @@ fn drawn_on<M>(node: &Node<M>) -> Rect {
     }
 }
 
+/// Clips are rounded to pixels, so what's right beside one may still be seen.
+const BESIDE: f32 = 2.0;
+
+pub(crate) fn may_show(rect: &Rect, clip: &Rect) -> bool {
+    !clip.is_empty() && rect.inset(Insets::all(-BESIDE)).intersects(clip)
+}
+
+/// Everywhere that drawing it could change, but not what's in it, whatever state it's in. Its parts are all in this.
+pub(crate) fn reach_of<M>(node: &Node<M>) -> Option<Rect> {
+    if node.moves() || node.gist.has(Mark::Shades) {
+        return Some(EVERYWHERE);
+    }
+    let own = if node.gist.strokes { drawn_on(node) } else { node.rect };
+    let mut reach = Some(own).filter(|own| !own.is_empty());
+    let mut add = |rect: Rect| reach = Some(reach.map_or(rect, |reach| reach.around(&rect)));
+    // One around what has no height is still a line.
+    if node.gist.outlined > 0.0 {
+        add(node.rect.inset(Insets::all(-node.gist.outlined)));
+    }
+    if node.scroll.is_some() || node.across.is_some() {
+        node.tracks().map(|info| info.edge).filter(|edge| !edge.is_empty()).for_each(add);
+    }
+    reach
+}
+
 const COVER: Color = Color::srgb(0.35, 0.35, 0.38);
 
 pub fn redacted_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
-    drawn(layout, interaction, true)
+    drawn(layout, interaction, Showing::Redacted)
 }
 
-fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<DrawCommand> {
+fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing) -> Vec<DrawCommand> {
+    let redact = showing == Showing::Redacted;
     let mut concealed: Vec<bool> = Vec::with_capacity(if redact { layout.nodes.len() } else { 0 });
+    // What it's easing from may have been drawn further out than anything it can be now.
+    let further = |node: &Node<M>| {
+        let outline = (interaction.easing)(node.id).and_then(|paint| paint.outline);
+        outline.is_some_and(|outline| outline.gap + outline.width > node.gist.outlined)
+    };
+    let skips = showing == Showing::Seen && !layout.marked(Mark::Eases).any(|(_, node)| further(node));
     let surface = layout.nodes.first().map(|root| root.clip);
     let mut painter = Painter { commands: Vec::new(), surface, clipped: None };
     let mut open: Vec<Open> = Vec::new();
     let mut cuts = false;
-    let any = layout.nodes.iter().any(|node| node.effect.is_some());
-    let moved = any.then(|| transforms(layout, interaction)).flatten();
-    for (index, node) in layout.nodes.iter().enumerate() {
-        while let Some(last) = open.last().copied().filter(|last| Some(last.index) != node.parent) {
+    let moved = layout.has(Mark::Shades).then(|| transforms(layout, interaction)).flatten();
+    let mut next = 0;
+    while let Some(node) = layout.nodes.get(next) {
+        let index = next;
+        if let Some(past) = layout.past_hidden(index).filter(|_| skips) {
+            next = past;
+            continue;
+        }
+        next += 1;
+        while let Some(last) = open.last().copied().filter(|last| Some(last.index) != node.drawn_in()) {
             open.pop();
             painter.close(&layout.nodes[last.index], last, interaction);
         }
@@ -606,7 +684,7 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, redact: bool) -> Vec<
                 }
                 Content::None => {}
             }
-            if interaction.natives && node.native.is_some() {
+            if interaction.natives.have(&node.native) {
                 let radius = paint.rounding();
                 painter.commands.extend(cut(DrawCommand::Rect {
                     rect: node.rect,

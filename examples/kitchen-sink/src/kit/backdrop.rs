@@ -161,7 +161,7 @@ pub fn flowing(values: [f32; 8]) -> Effect {
     Effect::new(Shader::new(FLOWING)).values(&values).moving()
 }
 
-pub fn backdrop<M>(flow: &Flow, palette: Palette) -> Element<M> {
+pub fn backdrop<M: Clone>(flow: &Flow, palette: Palette) -> Element<M> {
     let (place, flow) = (flow.place.clone(), flow.clone());
     let Palette([_, first, second]) = palette;
     column().size(Length::Fill(1.0), Length::Fill(1.0)).gradient(first, second, TAU / 8.0).place_in(&place).effect_by(

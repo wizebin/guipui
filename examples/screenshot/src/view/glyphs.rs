@@ -24,7 +24,7 @@ pub enum Glyph {
     Keyboard,
 }
 
-pub fn glyph<M>(shape: Glyph, ink: Color, side: f32) -> Element<M> {
+pub fn glyph<M: Clone>(shape: Glyph, ink: Color, side: f32) -> Element<M> {
     painted((shape, ink), draw).size(side, side).decorative()
 }
 

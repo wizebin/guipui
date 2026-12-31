@@ -1,3 +1,5 @@
+#[cfg(any(debug_assertions, feature = "testing"))]
+mod anew;
 mod compare;
 pub(crate) mod gather;
 mod measure;
@@ -7,21 +9,24 @@ mod sizing;
 mod snapshot;
 mod uneven;
 
+use crate::native::Natives;
 use crate::platform::Preferences;
 use crate::ui::tree::compare::{
-    border_of, builds_children, fits_rows, holds_children, props_of, same_props, same_rows, same_shape,
+    border_of, builds_children, holds_children, props_of, same_props, same_rows, same_shape,
 };
 use std::sync::Arc;
 
 use crate::access::Semantics;
 use crate::component::{Action, Provided, Screen};
+use crate::element::handlers::Handlers;
 use crate::element::{Element, Kind, Rows};
 use crate::geometry::{Axis, Point, Rect, Size};
 use crate::id::{IdMap, NodeId};
 use crate::profile::{self, Phase, component_name};
 use crate::style::{Align, Justify, Style};
 use crate::text::TextMeasure;
-use crate::ui::layout::{Components, Content, Node, Props};
+use crate::ui::layout::marks::Gist;
+use crate::ui::layout::{Components, Content, Layout, Props};
 use crate::ui::tree::scopes::Scopes;
 use crate::ui::tree::sizing::{pitch, tiles_across};
 use crate::ui::tree::uneven::Uneven;
@@ -113,7 +118,10 @@ struct Retained<M> {
     kind: Kind<M>,
     style: Style,
     border: f32,
-    props: Arc<Props<M>>,
+    props: Arc<Props>,
+    /// Always those of the last element, as closures can't be compared.
+    handlers: Option<Arc<Handlers<M>>>,
+    gist: Gist,
     provides: Vec<Provided>,
     instances: Vec<Instance<M>>,
     measured: Vec<(Size, Size)>,
@@ -126,7 +134,13 @@ struct Retained<M> {
     pinned: (bool, bool),
     rows: (usize, usize),
     cells: Vec<(usize, usize)>,
+    /// The last of `cells` is out of view, and only there for the focus.
+    kept_for_focus: bool,
     uneven: Option<Box<Uneven>>,
+    /// How long a list was taken to be as its size was worked out from that.
+    assumed_length: Option<f64>,
+    /// A list is as wide as its first row, where it isn't told how wide to be.
+    by_first: bool,
     pieces: Vec<Rect>,
     rows_stale: bool,
     seen: u64,
@@ -139,6 +153,21 @@ impl<M> Retained<M> {
     }
 }
 
+/// What a list or grid knows of what has happened to it, for one that's made again.
+struct Recalled {
+    /// The row or cell that it has only for the focus.
+    apart: Option<(usize, usize)>,
+    uneven: Option<Box<Uneven>>,
+}
+
+/// What was going on around a list as its rows are made.
+struct Outside {
+    boundary: Option<usize>,
+    context: Vec<Provided>,
+    epoch: u64,
+    orphans: Vec<usize>,
+}
+
 pub(crate) struct Tree<M> {
     slots: Vec<Option<Retained<M>>>,
     free: Vec<usize>,
@@ -148,17 +177,22 @@ pub(crate) struct Tree<M> {
     root: Option<usize>,
     over: Option<usize>,
     pub components: Components<M>,
+    /// The pass going on. Rows are made in passes of their own while whatever is around them has one.
     epoch: u64,
+    epochs: u64,
     orphans: Vec<usize>,
     boundary: Option<usize>,
     context: Vec<Provided>,
     screen: Option<Provided>,
     preferences: Option<Provided>,
     moved: Vec<(NodeId, Axis, f64)>,
+    recalled: IdMap<Recalled>,
+    /// Lists and grids to lay out again, as something they went by turned out to be otherwise.
+    to_lay_out_again: Vec<NodeId>,
     /// The element of the one component that's being rendered again.
     redone: Option<usize>,
     /// Whether the host has the views of `native`, which are then shown and not what stands in for them.
-    pub(crate) natives: bool,
+    pub(crate) natives: Natives,
 }
 
 pub(super) const CARET_ROOM: f32 = 2.0;
@@ -175,14 +209,17 @@ impl<M> Default for Tree<M> {
             over: None,
             components: Components::default(),
             epoch: 0,
+            epochs: 0,
             orphans: Vec::new(),
             boundary: None,
             context: Vec::new(),
             screen: None,
             preferences: None,
             moved: Vec::new(),
+            recalled: IdMap::default(),
+            to_lay_out_again: Vec::new(),
             redone: None,
-            natives: false,
+            natives: Natives::None,
         }
     }
 }
@@ -212,7 +249,7 @@ struct Floating {
 struct Taken<'a, M> {
     offsets: Offsets<'a>,
     snap: Option<f32>,
-    nodes: Vec<Node<M>>,
+    layout: &'a mut Layout<M>,
     floats: Vec<Floating>,
 }
 
@@ -236,7 +273,11 @@ struct Flowed {
     scrolls: bool,
 }
 
-impl<M: Clone> Tree<M> {
+impl<M: Clone + 'static> Tree<M> {
+    fn recalled_apart(&self, id: NodeId) -> Option<(usize, usize)> {
+        self.recalled.get(&id)?.apart
+    }
+
     fn child_holding(&self, holder: usize, id: Option<NodeId>) -> Option<usize> {
         let mut at = *self.index.get(&id?)?;
         loop {
@@ -262,7 +303,7 @@ impl<M: Clone> Tree<M> {
 
     pub(crate) fn reconcile_root(&mut self, root: &Element<M>) {
         self.reclaim();
-        self.epoch += 1;
+        self.epoch = self.new_epoch();
         let index = self.reconcile(None, root, NodeId::ROOT, &Scopes::root(NodeId::ROOT));
         if let Some(old) = self.root.filter(|old| *old != index) {
             self.orphans.push(old);
@@ -273,7 +314,7 @@ impl<M: Clone> Tree<M> {
 
     pub(crate) fn reconcile_over(&mut self, over: Option<&Element<M>>) {
         self.reclaim();
-        self.epoch += 1;
+        self.epoch = self.new_epoch();
         let id = NodeId::ROOT.keyed(OVER);
         let index = over.map(|over| self.reconcile(None, over, id, &Scopes::root(id)));
         if let Some(old) = self.over.filter(|old| Some(*old) != index) {
@@ -318,12 +359,11 @@ impl<M: Clone> Tree<M> {
         let instance = node.instances.get(depth).cloned();
         let (parent, scope) = (node.parent, node.scope.around(owner));
         let mut instances = node.instances[..depth].to_vec();
-        self.epoch += 1;
-        let joins = render.joins();
+        self.epoch = self.new_epoch();
         let mut element = Element::from_kind(Kind::Component(render));
         if let Some(Instance { key, said, asked, .. }) = instance {
             if let Some(asked) = asked {
-                element = element.within(&asked, &joins);
+                element = element.within(&asked);
             }
             element.key = key.as_deref().map(str::to_owned);
             element.semantics = said;
@@ -439,7 +479,7 @@ impl<M: Clone> Tree<M> {
                 output.semantics = Some(Box::new(output.semantics.unwrap_or_default().under(said)));
             }
             if let Some(asked) = asked {
-                output = output.within(&asked, &render.joins());
+                output = output.within(&asked);
             }
             return self.reconcile_chain(
                 parent,
@@ -473,6 +513,7 @@ impl<M: Clone> Tree<M> {
         scope: &Scopes,
         instances: &[Instance<M>],
     ) -> usize {
+        let props = props_of(element);
         let node = Retained {
             id,
             scope: scope.clone(),
@@ -481,7 +522,9 @@ impl<M: Clone> Tree<M> {
             kind: element.kind.clone(),
             style: element.style,
             border: border_of(element),
-            props: Arc::new(props_of(element)),
+            gist: Gist::of(&props).hearing(element.handlers.as_deref()),
+            props: Arc::new(props),
+            handlers: element.handlers.clone(),
             provides: element.provides.clone(),
             instances: instances.to_vec(),
             measured: Vec::new(),
@@ -494,7 +537,10 @@ impl<M: Clone> Tree<M> {
             pinned: (false, false),
             rows: (0, 0),
             cells: Vec::new(),
-            uneven: None,
+            kept_for_focus: false,
+            uneven: self.recalled.get(&id).and_then(|recalled| recalled.uneven.clone()),
+            assumed_length: None,
+            by_first: false,
             pieces: Vec::new(),
             rows_stale: true,
             seen: self.epoch,
@@ -580,7 +626,7 @@ impl<M: Clone> Tree<M> {
 
     fn reconcile_children(&mut self, index: usize, element: &Element<M>, id: NodeId, scope: &Scopes) -> Vec<usize> {
         let mut children = Vec::with_capacity(element.children.len());
-        if self.natives && element.native.is_some() {
+        if self.natives.have(&element.native) {
             return children;
         }
         for (position, child) in element.children.iter().enumerate() {
@@ -616,12 +662,17 @@ impl<M: Clone> Tree<M> {
             node.uneven = None;
             node.rows = (0, 0);
             node.cells = Vec::new();
+            node.kept_for_focus = false;
         }
         if reshaped || lists {
             node.kind = element.kind.clone();
         }
         node.style = element.style;
         node.border = border;
+        if node.handlers.is_some() || element.handlers.is_some() {
+            node.handlers = element.handlers.clone();
+            node.gist = node.gist.hearing(element.handlers.as_deref());
+        }
         if !same_props(&node.props, element) {
             let mut props = props_of(element);
             if let (Content::Image(shown), Content::Image(source)) = (&node.props.content, &props.content)
@@ -633,9 +684,12 @@ impl<M: Clone> Tree<M> {
             if let (Content::Text(_), false) = (&node.props.content, reshaped) {
                 props.content = node.props.content.clone();
             }
+            node.gist = Gist::of(&props).hearing(element.handlers.as_deref());
             node.props = Arc::new(props);
         }
+        let fits = node.by_first;
         if reshaped {
+            node.by_first = false;
             node.placed = false;
             node.scroll = None;
             node.across = None;
@@ -664,7 +718,6 @@ impl<M: Clone> Tree<M> {
             }
         }
         // What builds rows can't be compared, and may be as wide as they are.
-        let fits = fits_rows(&element.kind, &element.style);
         if reshaped || restructured || lists {
             self.mark(index, reshaped || restructured || fits);
         }
@@ -714,6 +767,27 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    fn new_epoch(&mut self) -> u64 {
+        self.epochs += 1;
+        self.epochs
+    }
+
+    fn enter(&mut self, list: usize) -> Outside {
+        let handed_down = self.context_at(list, true);
+        let epoch = self.new_epoch();
+        Outside {
+            boundary: self.boundary.replace(list),
+            context: std::mem::replace(&mut self.context, handed_down),
+            epoch: std::mem::replace(&mut self.epoch, epoch),
+            orphans: std::mem::take(&mut self.orphans),
+        }
+    }
+
+    fn leave(&mut self, outside: Outside) {
+        self.flush_orphans();
+        Outside { boundary: self.boundary, context: self.context, epoch: self.epoch, orphans: self.orphans } = outside;
+    }
+
     fn flush_orphans(&mut self) {
         let epoch = self.epoch;
         for index in std::mem::take(&mut self.orphans) {
@@ -750,7 +824,7 @@ impl<M: Clone> Tree<M> {
                 return;
             }
             let node = self.at_mut(at);
-            if at != index && builds_children(&node.kind) && !fits_rows(&node.kind, &node.style) {
+            if at != index && builds_children(&node.kind) && !node.by_first {
                 remeasure = false;
             }
             if !remeasure && node.dirty {
@@ -777,7 +851,7 @@ impl<M: Clone> Tree<M> {
         while let Some(at) = current {
             let node = self.at(at);
             current = node.parent;
-            if !node.cells.is_empty() {
+            if node.kept_for_focus {
                 self.mark(at, false);
             }
         }

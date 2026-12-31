@@ -60,10 +60,10 @@ impl Together {
     }
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     fn selection_around(&self, index: usize) -> Option<usize> {
         let nodes = &self.layout.nodes;
-        let above = |at: &usize| nodes[*at].parent.filter(|_| !nodes[*at].floating);
+        let above = |at: &usize| nodes[*at].drawn_in();
         successors(Some(index), above).find(|at| nodes[*at].selection_group)
     }
 

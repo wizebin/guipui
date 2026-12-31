@@ -65,6 +65,21 @@ fn layers_are_added_named_moved_faded_and_removed() {
     assert_eq!(driver.app().document.layers[0].opacity, 128);
     driver.send(Msg::Undo);
     assert!(Arc::ptr_eq(&driver.app().document, &steps_before), "dragging the slider is one step");
+    let sliders =
+        driver.ui.access_tree().into_iter().filter(|node| node.role == Role::Slider && node.name == "Opacity");
+    let slider =
+        sliders.max_by(|one, other| one.rect.y.total_cmp(&other.rect.y)).expect("the layer's, under the brush's");
+    for (share, opacity) in [(0.25, 64), (0.75, 191)] {
+        let (pointer, kind) = (PointerId::MOUSE, PointerKind::Mouse);
+        let position = Point::new(slider.rect.x + slider.rect.width * share, slider.rect.y + slider.rect.height / 2.0);
+        driver.handle(Event::PointerDown { pointer, position, kind });
+        driver.handle(Event::PointerUp { pointer, position });
+        assert!(driver.app().document.layers[0].opacity.abs_diff(opacity) < 12);
+    }
+    driver.send(Msg::Undo);
+    assert!(driver.app().document.layers[0].opacity.abs_diff(64) < 12, "each drag is a step of its own");
+    driver.send(Msg::Undo);
+    assert!(Arc::ptr_eq(&driver.app().document, &steps_before));
     driver.activate(Role::Button, "Delete layer");
     assert_eq!(driver.app().document.layers.len(), 1);
 }

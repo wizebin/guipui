@@ -107,7 +107,8 @@ impl DesktopBlurs {
         self.blurred.is_empty()
     }
 
-    pub fn show(&mut self, window: &dyn Window, blurs: &[DesktopBlur]) {
+    /// `above` is what's just over them, if that isn't what we draw in, and `zoom` how much larger than usual that is.
+    pub fn show(&mut self, window: &dyn Window, blurs: &[DesktopBlur], above: Option<&NSView>, zoom: f32) {
         self.blurred.retain(|id, blurred| {
             let stays = blurs.iter().any(|blur| blur.id == *id);
             if !stays {
@@ -125,10 +126,20 @@ impl DesktopBlurs {
         for blur in blurs {
             let blurred = self.blurred.entry(blur.id).or_insert_with(|| {
                 let blurred = Blurred::new(main);
-                around.addSubview_positioned_relativeTo(&blurred.holder, NSWindowOrderingMode::Below, Some(&ours));
+                around.addSubview_positioned_relativeTo(
+                    &blurred.holder,
+                    NSWindowOrderingMode::Below,
+                    Some(above.unwrap_or(&ours)),
+                );
                 blurred
             });
-            blurred.show(*blur, height);
+            let [rect, seen] = [blur.rect, blur.seen].map(|rect| Rect {
+                x: rect.x * zoom,
+                y: rect.y * zoom,
+                width: rect.width * zoom,
+                height: rect.height * zoom,
+            });
+            blurred.show(DesktopBlur { rect, seen, corners: blur.corners.scaled(zoom), ..*blur }, height);
         }
     }
 }

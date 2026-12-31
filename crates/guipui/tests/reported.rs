@@ -1,6 +1,6 @@
 use guipui::access::AccessAction;
 use guipui::command::Command;
-use guipui::component::{Cx, component};
+use guipui::component::{Action, Cx, component, focus_key};
 use guipui::element::{Element, column, grid, input, list, row, scroll, stack, text, wrap};
 use guipui::event::{
     CellEvent, Direction, Event, ItemOver, Key, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase,
@@ -483,4 +483,24 @@ fn letters_are_as_sharp_when_zoomed_once_they_rest() {
         let rested = sharpness(ui.render(1.5, &fonts, &Textures::new()));
         assert!(rested > plain * 0.93, "at {zoom}: {rested} and not {plain}, {moving} as it moved");
     }
+}
+
+#[test]
+fn a_field_hears_the_focus_leave_before_what_was_pressed_acts() {
+    let page = |press: Action<&'static str>| {
+        let field = input("").key("field").size(100, 20).on_change(|_: &str| "typed");
+        let field = field.on_focus(|has| if has { "came" } else { "left" });
+        column().child(field).child(column().key("button").size(100, 20).on_press(press))
+    };
+    let mut ui = shown(page(Action::Send("saved")));
+    let id = |ui: &mut Ui<&'static str>| ui.layout().find("button").unwrap().id;
+    assert_eq!(ui.click_key("field").messages, ["came"]);
+    assert_eq!(ui.click_key("button").messages, ["left", "saved"]);
+    ui.click_key("field");
+    let button = id(&mut ui);
+    assert_eq!(ui.perform(button, &AccessAction::Activate).unwrap().messages, ["left", "saved"]);
+
+    let mut ui = shown(page(Action::Batch(vec![Action::Send("bold"), focus_key("field")])));
+    ui.click_key("field");
+    assert_eq!(ui.click_key("button").messages, ["bold"], "it's only passing through");
 }

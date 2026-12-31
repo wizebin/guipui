@@ -7,7 +7,7 @@ use crate::paint::display::{DrawCommand, Hints};
 use crate::style::{Align, Float};
 use crate::ui::Ui;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub fn set_inspect(&mut self, inspect: bool) {
         self.inspect = inspect;
         self.undrawn = true;
@@ -69,7 +69,7 @@ impl<M: Clone> Ui<M> {
     pub(super) fn follow_hint(&mut self) {
         let nodes = &self.layout.nodes;
         // Not of what a menu came from, for what's in the menu.
-        let above = |index: &usize| nodes[*index].parent.filter(|_| !nodes[*index].floating);
+        let above = |index: &usize| nodes[*index].drawn_in();
         let hinted = |id: Option<NodeId>| {
             let index = self.layout.index.get(&id?).copied();
             successors(index, above).find(|index| nodes[*index].hint.is_some()).map(|index| nodes[index].id)

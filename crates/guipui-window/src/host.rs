@@ -58,6 +58,8 @@ use crate::input::{
     By, held_key, moved_by, named_key, other_button, placed, pressed_by, raw_input, taken, unmodified, wheel,
 };
 use crate::link::Link;
+#[cfg(target_os = "macos")]
+use crate::mac_view::{Passed, Saying};
 #[cfg(any(target_os = "macos", windows))]
 use crate::menus::bar::Bar;
 #[cfg(any(target_os = "macos", windows, feature = "tray"))]
@@ -80,10 +82,10 @@ use crate::reader::Asked as AccessAsked;
 use crate::screen::Screen;
 use crate::screen::{Graphics, draw_next, pixels_of};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::system::carry::path_of;
+use crate::system::carry::paths::path_of;
 #[cfg(target_arch = "wasm32")]
 use crate::system::carry::{Carried, TAKES};
-use crate::system::carry_out::carry_out;
+use crate::system::carry_out::system::carry_out;
 #[cfg(target_os = "macos")]
 use crate::system::macos::Covers;
 #[cfg(target_os = "macos")]
@@ -142,7 +144,7 @@ const MOST_LOSSES: u32 = 5;
 /// Why it never opened, for who ran it, as the event loop keeps the host to itself.
 pub type Failed = Rc<RefCell<Option<RunError>>>;
 
-pub struct Host<M: Clone> {
+pub struct Host<M: Clone + 'static> {
     main: Pane<M>,
     /// The views that were asked to go back this time and had nothing to go back to.
     #[cfg(target_os = "android")]
@@ -217,7 +219,7 @@ pub struct Host<M: Clone> {
     losses: u32,
 }
 
-impl<M: Clone> Host<M> {
+impl<M: Clone + 'static> Host<M> {
     pub fn new(
         settings: Window,
         root: Element<M>,
@@ -596,6 +598,37 @@ impl<M: Clone> Host<M> {
             if !pane.settings.takes_focus && pane.open.is_some() && pane.ui.is_open() {
                 self.handle(at, Event::PointerDown { pointer, position, kind: PointerKind::Mouse });
                 self.handle(at, Event::PointerUp { pointer, position });
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn mac_view_says(&mut self, saying: &Saying) {
+        for at in 0..=self.windows.panes.len() {
+            let pane = self.pane(at);
+            if let Some(id) = pane.mac_views.said_by(saying) {
+                let response = pane.ui.native_told(id, &saying.name, &saying.data);
+                pane.redraw();
+                return self.deliver(response.messages);
+            }
+        }
+    }
+
+    /// The system says nothing of a view that takes the focus, and winit isn't given the keys it has.
+    #[cfg(target_os = "macos")]
+    fn follow_mac_views(&mut self) {
+        for at in 0..=self.windows.panes.len() {
+            let pane = self.pane(at);
+            let Some(window) = pane.open.as_ref().map(|open| open.window.clone()) else { continue };
+            if let Some(Passed { from, forward }) = pane.mac_views.passed(&*window) {
+                pane.ui.native_focused(from);
+                let held = pane.modifiers;
+                self.handle(at, Event::Modifiers(Modifiers { shift: !forward, ..Modifiers::NONE }));
+                self.handle(at, Event::Key(Key::Tab));
+                self.handle(at, Event::Modifiers(held));
+            } else if let Some(id) = pane.mac_views.newly_focused(&*window) {
+                pane.ui.native_focused(id);
+                pane.redraw();
             }
         }
     }
@@ -1255,7 +1288,7 @@ impl<M: Clone> Host<M> {
     }
 }
 
-impl<M: Clone> Host<M> {
+impl<M: Clone + 'static> Host<M> {
     fn hold_pointer(&mut self) {
         let Some(open) = &self.main.open else { return };
         let in_page = cfg!(target_arch = "wasm32");
@@ -1286,13 +1319,21 @@ impl<M: Clone> Host<M> {
     }
 }
 
-impl<M: Clone> Host<M> {
+impl<M: Clone + 'static> Host<M> {
     fn told(&mut self, event_loop: &dyn ActiveEventLoop, wake: Wake) {
         match wake {
             Wake::Access(event) => self.asked(event.window, event.asked),
             Wake::Look => {}
             #[cfg(target_os = "macos")]
             Wake::PressedElsewhere => self.pressed_elsewhere(),
+            #[cfg(target_os = "macos")]
+            Wake::MacView(saying) => self.mac_view_says(&saying),
+            #[cfg(target_os = "macos")]
+            Wake::AskMacView(key, call) => {
+                let mut panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
+                // One that no view has answers by itself as it's let go of.
+                panes.try_fold(call, |call, pane| pane.mac_views.ask(&key, call));
+            }
             #[cfg(any(target_os = "ios", target_os = "android"))]
             Wake::View(saying) => self.view_says(saying),
             #[cfg(target_os = "ios")]
@@ -1380,7 +1421,7 @@ impl<M: Clone> Host<M> {
     }
 }
 
-impl<M: Clone> Drop for Host<M> {
+impl<M: Clone + 'static> Drop for Host<M> {
     /// The event loop has stopped, and its connection to the system is still open.
     fn drop(&mut self) {
         self.finish();
@@ -1395,7 +1436,7 @@ impl<M: Clone> Drop for Host<M> {
     }
 }
 
-impl<M: Clone> ApplicationHandler for Host<M> {
+impl<M: Clone + 'static> ApplicationHandler for Host<M> {
     fn resumed(&mut self, _event_loop: &dyn ActiveEventLoop) {
         // Before this there's no scene, and a window that's in none isn't shown.
         #[cfg(target_os = "ios")]
@@ -1684,6 +1725,8 @@ impl<M: Clone> ApplicationHandler for Host<M> {
         self.tell_showing();
         #[cfg(target_os = "macos")]
         waits.extend(self.let_through());
+        #[cfg(target_os = "macos")]
+        self.follow_mac_views();
         if let Some(idle) = &mut self.idle {
             idle(&mut self.main.ui);
         }

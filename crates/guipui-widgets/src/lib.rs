@@ -6,7 +6,7 @@
 //! | [`dialog`], [`drawer`], [`menu`], [`menu_button`], [`menu_bar`] | What opens over the rest |
 //! | [`select`], [`combo`], [`palette`], [`date_picker`] | Picking one of many |
 //! | [`tree`], [`table`], [`reorder`], [`dock`] | Branches, columns, and rows and panels that can be rearranged |
-//! | [`choice`], [`color_picker`] | `radio`, `segmented`, `stepper`, and a colour |
+//! | [`choice`], [`number_field`], [`color_picker`] | `radio`, `segmented`, `stepper`, a number to type or drag, and a colour |
 //! | [`line_chart`] | Lines over an axis, with the values under the pointer |
 //! | [`bars`], [`safe_area`] | A page on a phone: its title, the way back, tabs, and staying clear of the clock |
 //! | [`pages`], [`fade`] | Pages a finger swipes between, and fading out at the edges |
@@ -36,6 +36,7 @@ pub mod line_chart;
 pub mod menu;
 pub mod menu_bar;
 pub mod menu_button;
+pub mod number_field;
 pub mod pages;
 pub mod palette;
 pub mod plane;

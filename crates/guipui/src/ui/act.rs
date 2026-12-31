@@ -1,19 +1,20 @@
 use crate::access::{AccessAction, Aim, Refusal};
 use crate::command::{CommandError, CommandInfo, Impact, Pending, Value};
 use crate::component::Action;
-use crate::element::Handlers;
+use crate::element::handlers::Handlers;
 use crate::event::{Direction, Event, Key, Modifiers, Response, Shortcut};
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::text::TextLayout;
 use crate::text::commands::TextCommand;
 use crate::ui::edit::{Taken, cleaned};
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, Node};
 use crate::ui::{Clipboard, Ui};
 
 const STEP: f32 = 0.05;
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     /// Does something to an element as a person would, and returns the messages it raises.
     ///
     /// What a person couldn't do is refused: anything hidden, disabled, or behind something modal. An element out
@@ -86,7 +87,7 @@ impl<M: Clone> Ui<M> {
 
     fn commands_over(&self, scope: Option<usize>) -> Vec<CommandInfo> {
         let mut found: Vec<CommandInfo> = Vec::new();
-        for (index, node) in self.layout.nodes.iter().enumerate() {
+        for (index, node) in self.layout.marked(Mark::Commands) {
             let Some(handlers) = node.handlers.as_ref().filter(|handlers| !handlers.commands.is_empty()) else {
                 continue;
             };
@@ -354,7 +355,7 @@ impl<M: Clone> Ui<M> {
                 let submit = node.handlers.as_ref().and_then(|handlers| handlers.submit.clone());
                 let submit = submit.ok_or(Refusal::Unsupported)?;
                 self.set_focus(Some(id));
-                self.done(submit)
+                self.done(self.at_once(id, submit))
             }
             AccessAction::Expand => self.unfold(index, true),
             AccessAction::Collapse => self.unfold(index, false),
@@ -432,10 +433,15 @@ impl<M: Clone> Ui<M> {
         if action.is_none() && !types {
             return Err(Refusal::Unsupported);
         }
+        let mut messages = Vec::new();
         if node.takes_focus() {
             self.set_focus(Some(node.id));
+            self.report_before(action.as_ref(), &mut messages);
         }
-        action.map_or_else(|| Ok(Response::consumed()), |action| self.done(action))
+        if let Some(action) = action {
+            self.act(action, &mut messages);
+        }
+        Ok(Response { messages, consumed: true })
     }
 
     fn set_value(&mut self, index: usize, value: f32) -> Result<Response<M>, Refusal> {
@@ -446,7 +452,7 @@ impl<M: Clone> Ui<M> {
         if !value.is_finite() || value < min || value > max {
             return Err(Refusal::BadValue);
         }
-        let action = handlers.adjust.as_ref().ok_or(Refusal::Unsupported)?(value);
+        let action = handlers.adjust.as_ref().ok_or(Refusal::Unsupported)?(&value);
         let action = self.at_once(node.id, action);
         self.done(action)
     }
@@ -458,7 +464,7 @@ impl<M: Clone> Ui<M> {
         let value = semantics.value.ok_or(Refusal::Unsupported)?;
         if handlers.adjust.is_some() {
             let step = semantics.range.map_or(STEP, |range| range.step);
-            let (min, max) = semantics.range.map_or((0.0, 1.0), |range| (range.min, range.max));
+            let (min, max) = semantics.range.map_or((f32::NEG_INFINITY, f32::INFINITY), |range| (range.min, range.max));
             let next = (if up { value + step } else { value - step }).max(min).min(max);
             return self.set_value(index, next);
         }

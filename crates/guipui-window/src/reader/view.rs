@@ -10,7 +10,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use super::Asks;
+use super::asks::Asks;
 
 pub struct Adapter(SubclassingAdapter);
 

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::iter::successors;
 
 use crate::component::Action;
-use crate::element::{Handlers, Toggled};
+use crate::element::handlers::{Handler, Handlers};
 use crate::event::{
     Direction, Event, FilesOver, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response, Swipe,
     SwipePhase,
@@ -10,8 +10,9 @@ use crate::event::{
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Point};
 use crate::id::NodeId;
+use crate::paint::display::Moved;
 use crate::paint::display::transforms;
-use crate::paint::projection::Projection;
+use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, Node, ScrollInfo};
 use crate::ui::pace::Pace;
 use crate::ui::{Asking, DRAG_SLOP, Press, STALE_PRESS_SECONDS, Swiping, Track, Ui};
@@ -36,7 +37,7 @@ impl Press {
     }
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     fn unbent(&self, at: Point) -> Point {
         let Some((overlay, bend)) = self.shown_overlay().and_then(|overlay| Some((overlay, overlay.bend?))) else {
             return at;
@@ -67,7 +68,7 @@ impl<M: Clone> Ui<M> {
         &mut self,
         from: Option<NodeId>,
         to: Option<NodeId>,
-        pick: fn(&Handlers<M>) -> Option<&Toggled<M>>,
+        pick: fn(&Handlers<M>) -> Option<&Handler<bool, M>>,
         messages: &mut Vec<M>,
     ) {
         let (left, entered) = (self.chain(from), self.chain(to));
@@ -75,12 +76,12 @@ impl<M: Clone> Ui<M> {
             |ui: &Ui<M>, id: NodeId| ui.layout.get(id).and_then(|node| pick(node.handlers.as_deref()?).cloned());
         for id in left.iter().filter(|id| !entered.contains(id)) {
             if let Some(handler) = handler_of(self, *id) {
-                self.act(handler(false), messages);
+                self.act(handler(&false), messages);
             }
         }
         for id in entered.iter().filter(|id| !left.contains(id)) {
             if let Some(handler) = handler_of(self, *id) {
-                self.act(handler(true), messages);
+                self.act(handler(&true), messages);
             }
         }
     }
@@ -113,8 +114,7 @@ impl<M: Clone> Ui<M> {
     /// Up through what it's in, but not from what floats to what that came from.
     pub(super) fn nearest_under(&self, index: usize, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
         let nodes = &self.layout.nodes;
-        successors(Some(index), |index| nodes[*index].parent.filter(|_| !nodes[*index].floating))
-            .find(|index| accepts(&nodes[*index]))
+        successors(Some(index), |index| nodes[*index].drawn_in()).find(|index| accepts(&nodes[*index]))
     }
 
     pub(super) fn nearest(&self, index: usize, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
@@ -188,7 +188,7 @@ impl<M: Clone> Ui<M> {
             Some(position) => self
                 .hit(position, |node| takes(node) || node.claims_pointer())
                 .and_then(|index| self.nearest(index, takes)),
-            None => self.layout.nodes.iter().rposition(takes),
+            None => self.layout.marked(Mark::Files).rfind(|(_, node)| takes(node)).map(|(index, _)| index),
         }
     }
 
@@ -238,24 +238,23 @@ impl<M: Clone> Ui<M> {
 
     pub(super) fn hit(&self, point: Point, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        let nodes = &self.layout.nodes;
-        (0..nodes.len()).rev().find(|index| {
-            let node = &nodes[*index];
+        let under = |index: usize, node: &Node<M>| {
             let inside = match &moved {
                 None => node.contains(point),
-                Some(moved) => self.shows_at(moved, *index, point),
+                Some(moved) => self.shows_at(moved, index, point),
             };
             inside && accepts(node)
-        })
+        };
+        self.layout.marked(Mark::Seen).rfind(|(index, node)| under(*index, node)).map(|(index, _)| index)
     }
 
-    fn shows_at(&self, moved: &[Projection], index: usize, point: Point) -> bool {
+    pub(super) fn shows_at(&self, moved: &Moved<M>, index: usize, point: Point) -> bool {
         let nodes = &self.layout.nodes;
         let at = |index: usize| moved[index].inverse().and_then(|inverse| inverse.apply(point));
         if !at(index).is_some_and(|local| nodes[index].covers(local)) {
             return false;
         }
-        let above = |index: usize| nodes[index].parent.filter(|_| !nodes[index].floating);
+        let above = |index: usize| nodes[index].drawn_in();
         let turns = |index: &usize| nodes[*index].moves();
         let (mut clip, mut from) = (nodes[index].own_clip(), index);
         while let Some(turned) = successors(Some(from), |index| above(*index)).find(turns) {
@@ -290,8 +289,7 @@ impl<M: Clone> Ui<M> {
     }
 
     fn dismiss_outside(&mut self, position: Point) -> Option<Response<M>> {
-        let dismissed = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.dismiss.is_some());
-        let open = self.layout.nodes.iter().rposition(dismissed)?;
+        let open = self.layout.marked(Mark::Dismisses).next_back().map(|(index, _)| index)?;
         let nodes = &self.layout.nodes;
         let inside: HashSet<NodeId> = (open..nodes.len())
             .filter(|index| self.layout.is_within(*index, open))
@@ -313,20 +311,23 @@ impl<M: Clone> Ui<M> {
         }
         let asks = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.context.is_some());
         let under = self.hit(position, |node| node.is_there() || asks(node));
+        // Trying to open one may lay it all out again.
+        let id = under.map(|index| self.layout.nodes[index].id);
         if under.is_some_and(|index| self.open_text_menu(index, Some(position))) {
             return Response::consumed();
         }
-        self.open_context(under.map(|index| self.layout.nodes[index].id), position)
+        self.open_context(id, position)
     }
 
     pub(super) fn menu(&mut self) -> Response<M> {
         let marked = || self.marked.as_ref().and_then(|marked| self.layout.index.get(&marked.id()).copied());
         let Some(index) = self.focused_index().or_else(marked) else { return Response::ignored() };
+        let node = &self.layout.nodes[index];
+        let (id, middle) = (node.id, node.visible_rect().center());
         if self.open_text_menu(index, None) {
             return Response::consumed();
         }
-        let node = &self.layout.nodes[index];
-        self.open_context(Some(node.id), node.visible_rect().center())
+        self.open_context(Some(id), middle)
     }
 
     pub(super) fn open_context(&mut self, under: Option<NodeId>, position: Point) -> Response<M> {
@@ -335,7 +336,7 @@ impl<M: Clone> Ui<M> {
             .into_iter()
             .filter_map(|id| self.layout.get(id).filter(|node| !node.disabled))
             .filter_map(|node| node.handlers.as_ref()?.context.clone())
-            .map(|open| open(position))
+            .map(|open| open(&position))
             .find(|action| !matches!(action, Action::Nothing));
         let Some(open) = open else { return Response::ignored() };
         let mut messages = Vec::new();
@@ -612,7 +613,7 @@ impl<M: Clone> Ui<M> {
             if let Some(swiper) = found {
                 return Some(Swiping { id: node.id, way: swiper.way, from: swiper.from });
             }
-            current = node.parent.filter(|_| !node.floating);
+            current = node.drawn_in();
         }
         None
     }
@@ -718,6 +719,7 @@ impl<M: Clone> Ui<M> {
         if pressed.is_some_and(|node| node.takes_focus() && !matches!(node.content, Content::Input(_))) {
             self.leave_field(Some(target));
             self.focus = Some(target);
+            self.report_before(action.as_ref(), &mut messages);
         }
         if let Some(action) = action {
             self.act(action, &mut messages);
@@ -726,6 +728,13 @@ impl<M: Clone> Ui<M> {
             self.act(double, &mut messages);
         }
         Response { messages, consumed: true }
+    }
+
+    /// What's typed in a field may be taken as the focus leaves it, which has to be before a press that saves it.
+    pub(super) fn report_before(&mut self, press: Option<&Action<M>>, messages: &mut Vec<M>) {
+        if !press.is_some_and(Action::moves_focus) {
+            self.report(messages);
+        }
     }
 
     fn tell_let_go(&mut self, press: &Press, messages: &mut Vec<M>) {
@@ -751,7 +760,7 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn steer(&self, node: &Node<M>, direction: Direction) -> Option<Action<M>> {
-        node.handlers.as_ref()?.nav.as_ref()?(direction).map(|action| self.at_once(node.id, action))
+        node.handlers.as_ref()?.nav.as_ref()?(&direction).map(|action| self.at_once(node.id, action))
     }
 
     pub(super) fn pointer_cancel(&mut self, pointer: PointerId) -> Response<M> {
@@ -799,8 +808,7 @@ impl<M: Clone> Ui<M> {
     /// Whether anything has `on_dismiss`, as a menu does while it's open.
     pub fn is_open(&mut self) -> bool {
         self.refresh();
-        let closes = |node: &Node<M>| node.handlers.as_ref().is_some_and(|handlers| handlers.dismiss.is_some());
-        self.layout.nodes.iter().any(closes)
+        self.layout.has(Mark::Dismisses)
     }
 
     /// Whether files dropped at this point would be taken.

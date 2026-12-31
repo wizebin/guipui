@@ -124,7 +124,7 @@ fn effects_run_when_their_deps_change_and_clean_up_after_themselves() {
 
 static SORTS: AtomicUsize = AtomicUsize::new(0);
 
-#[allow(clippy::ptr_arg)]
+#[expect(clippy::ptr_arg, reason = "a component is given its props as they are")]
 fn sorted(cx: &mut Cx, numbers: &Vec<u32>) -> Element<Msg> {
     let bump = cx.state("bump", || 0u32);
     let ordered = cx.memo("ordered", numbers.clone(), || {

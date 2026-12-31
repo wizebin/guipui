@@ -188,7 +188,7 @@ fn whole_lines(text: &str, span: &Span) -> Span {
     Span::new(line_start(text, span.start()), end)
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn edit_lines(&mut self, sites: Vec<(usize, InputContent)>, command: TextCommand) -> Response<M> {
         let mut works = Vec::new();
         for (index, content) in sites {

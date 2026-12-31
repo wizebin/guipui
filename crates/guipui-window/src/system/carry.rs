@@ -7,8 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use guipui::file::File;
 #[cfg(target_arch = "wasm32")]
 use guipui::geometry::Point;
-#[cfg(not(target_arch = "wasm32"))]
-pub use paths::path_of;
 
 #[cfg(target_arch = "wasm32")]
 pub static TAKES: AtomicBool = AtomicBool::new(true);
@@ -27,7 +25,7 @@ pub enum Carried {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod paths {
+pub mod paths {
     #[cfg(unix)]
     use std::ffi::OsString;
     #[cfg(unix)]

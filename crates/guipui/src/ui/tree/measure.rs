@@ -1,7 +1,8 @@
 use crate::element::{Kind, MASK, Rows, TextContent, Truncate};
 use crate::geometry::{Axis, Point, Size};
 use crate::ui::tree::sizing::{
-    bounds_on, clamp_on, content_inset, length_on, list_length, margin_total, resolve, tiles_across, with_aspect,
+    bounds_on, clamp_on, content_inset, guessed, length_on, list_length, margin_total, resolve, tiles_across,
+    with_aspect,
 };
 use crate::ui::tree::{CARET_ROOM, Flowed, MEASURE_MEMORY, Pass, Tree, WrapLine, child_id};
 
@@ -29,7 +30,7 @@ fn least_width(content: &TextContent, pass: Pass) -> f32 {
     longest.ceil().min(content.size * LONGEST_WORD)
 }
 
-impl<M: Clone> Tree<M> {
+impl<M: Clone + 'static> Tree<M> {
     pub(crate) fn layout(&mut self, pass: Pass) {
         self.reclaim();
         if let Some(root) = self.root {
@@ -38,6 +39,12 @@ impl<M: Clone> Tree<M> {
         }
         if let Some(over) = self.over {
             self.place_float(over, pass);
+        }
+        for id in std::mem::take(&mut self.to_lay_out_again) {
+            if let Some(index) = self.index.get(&id).copied() {
+                self.at_mut(index).assumed_length = None;
+                self.mark(index, true);
+            }
         }
     }
 
@@ -90,6 +97,11 @@ impl<M: Clone> Tree<M> {
                 (bound(Axis::Vertical, height, available.height) - inset.vertical()).max(0.0),
             );
             let content = self.content_size(index, inner, pass);
+            for (axis, told) in [(Axis::Horizontal, width), (Axis::Vertical, height)] {
+                if told.is_none() {
+                    self.sized_by(index, axis);
+                }
+            }
             Size::new(content.width + inset.horizontal(), content.height + inset.vertical())
         };
         let size = Size::new(
@@ -147,14 +159,15 @@ impl<M: Clone> Tree<M> {
                 let lines = count.div_ceil(tiles_across(across, *min, gap));
                 axis.size(list_length(lines, *extent, gap) as f32, if across.is_finite() { across } else { *min })
             }
-            Kind::List { axis, .. } if node.uneven.is_some() => {
-                let (axis, length) = (*axis, node.uneven.as_ref().map_or(0.0, |uneven| uneven.total() as f32));
-                axis.size(length, self.row_cross(index, axis.size(f32::INFINITY, axis.cross(available)), pass))
+            Kind::List { axis, count, extent, rows: Rows::Fitted, .. } => {
+                let guess = list_length(*count, guessed(*extent), gap);
+                let (axis, length) = (*axis, node.uneven.as_ref().map_or(guess, |uneven| uneven.total()));
+                self.at_mut(index).assumed_length = Some(length);
+                axis.size(length as f32, self.row_cross(index, axis.size(f32::INFINITY, axis.cross(available)), pass))
             }
             Kind::List { axis, count, extent, .. } => {
                 let (axis, count, extent) = (*axis, *count, *extent);
-                let cross =
-                    if count > 0 { self.row_cross(index, axis.size(extent, axis.cross(available)), pass) } else { 0.0 };
+                let cross = self.row_cross(index, axis.size(extent, axis.cross(available)), pass);
                 axis.size(list_length(count, extent, gap) as f32, cross)
             }
             Kind::Grid { rows, columns, .. } => Size::new(columns.total() as f32, rows.total() as f32),
@@ -219,7 +232,7 @@ impl<M: Clone> Tree<M> {
 
     fn row_cross(&mut self, index: usize, available: Size, pass: Pass) -> f32 {
         let node = self.at(index);
-        let Kind::List { axis, build, .. } = &node.kind else { return 0.0 };
+        let Kind::List { axis, count: 1.., build, .. } = &node.kind else { return 0.0 };
         let (axis, build) = (*axis, build.clone());
         if !node.rows_stale
             && node.rows.0 == 0
@@ -231,10 +244,7 @@ impl<M: Clone> Tree<M> {
         let row = build(0);
         let list = node.id;
         let (row_id, row_scope) = child_id(list, &node.scope.rows(list), &row, 0);
-        let outer = self.boundary.replace(index);
-        let handed_down = self.context_at(index, true);
-        let outside = std::mem::replace(&mut self.context, handed_down);
-        self.epoch += 1;
+        let outside = self.enter(index);
         let kept = self.at(index).children.clone();
         if fresh {
             let held_first = self.at(index).cells.first().is_some_and(|(row, _)| *row == 0);
@@ -247,8 +257,7 @@ impl<M: Clone> Tree<M> {
         if !kept.contains(&built) {
             self.unmount(built);
         }
-        self.context = outside;
-        self.boundary = outer;
+        self.leave(outside);
         cross
     }
 
@@ -260,10 +269,17 @@ impl<M: Clone> Tree<M> {
         let inset_cross = axis.cross(Size::new(inset.horizontal(), inset.vertical()));
         let content = self.content_size(index, axis.size(0.0, (cross - inset_cross).max(0.0)), pass);
         let floor = axis.main(content) + inset_main;
+        self.sized_by(index, axis);
         match bounds_on(&style, axis).0 {
             Some(min) => floor.max(resolve(min, 0.0, axis.main(pass.screen)).unwrap_or(0.0)),
             None => floor,
         }
+    }
+
+    /// Its size this way came from what's in it.
+    fn sized_by(&mut self, index: usize, along: Axis) {
+        let node = self.at_mut(index);
+        node.by_first |= matches!(node.kind, Kind::List { axis, .. } if axis.other() == along);
     }
 
     /// How far it reaches across a line that has given it `main` along that, whatever it asked for.
@@ -279,6 +295,7 @@ impl<M: Clone> Tree<M> {
         let inset = Size::new(inset.horizontal(), inset.vertical());
         let inner = axis.size((main - axis.main(inset)).max(0.0), (room - axis.cross(inset)).max(0.0));
         let cross = axis.cross(self.content_size(index, inner, pass)) + axis.cross(inset);
+        self.sized_by(index, cross_axis);
         clamp_on(&style, cross_axis, cross, room, pass.screen)
     }
 

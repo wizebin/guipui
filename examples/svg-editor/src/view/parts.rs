@@ -1,11 +1,11 @@
 use guipui::access::Role;
-use guipui::component::{Action, Cx, IntoAction, component};
+use guipui::component::{Action, Callback, Cx, IntoAction, component};
 use guipui::element::{Element, column, row, text};
-use guipui::event::Direction;
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Justify, Length};
 use guipui_widgets::controls::field;
+use guipui_widgets::number_field::{NumberFieldProps, number_field as number};
 use guipui_widgets::theme::{Theme, theme};
 
 use super::icons::{Icon, icon};
@@ -85,65 +85,10 @@ pub fn choices(theme: &Theme, name: &str, options: Vec<(String, Msg)>, chosen: O
         .children(options.into_iter().enumerate().map(option))
 }
 
-#[derive(Clone, PartialEq)]
-struct NumberProps {
-    field: Field,
-    mark: &'static str,
-    label: &'static str,
-    value: Option<f64>,
-}
-
-pub fn shown(value: f64) -> String {
-    let rounded = (value * 100.0).round() / 100.0;
-    if rounded == 0.0 { "0".to_owned() } else { rounded.to_string() }
-}
-
-fn number(cx: &mut Cx, props: &NumberProps) -> Element<Msg> {
-    let theme = theme(cx);
-    let NumberProps { field: which, mark, label, value } = props.clone();
-    let draft = cx.state("draft", || None::<String>);
-    let set = draft.setter();
-    let written = draft.get().clone().unwrap_or_else(|| value.map(shown).unwrap_or_default());
-    let typed = draft.get().as_ref().and_then(|typed| typed.trim().replace(',', ".").parse::<f64>().ok());
-    let settle = move || {
-        let clear = set.set(None).into_action();
-        match typed.filter(|typed| value.is_none_or(|value| shown(value) != shown(*typed))) {
-            Some(typed) => Action::Batch(vec![clear, Action::Send(Msg::Set(which, typed))]),
-            None => clear,
-        }
-    };
-    let submit = settle();
-    let step = move |direction: Direction| {
-        let by = match direction {
-            Direction::Up => 1.0,
-            Direction::Down => -1.0,
-            _ => return None,
-        };
-        let next = typed.or(value)? + by;
-        Some(Action::Batch(vec![set.set(None).into_action(), Action::Send(Msg::Set(which, next))]))
-    };
-    row()
-        .expand(1)
-        .gap(6)
-        .align(Align::Center)
-        .child(text(mark).font_size(theme.text_size - 1.0).color(theme.muted).min_width(14).decorative())
-        .child(
-            field(&theme, written)
-                .key(format!("field-{which:?}"))
-                .expand(1)
-                .min_width(20)
-                .pad_xy(8, 0)
-                .label(label)
-                .hint(label)
-                .on_change(move |text: &str| set.set(Some(text.to_owned())))
-                .on_submit(submit)
-                .on_nav(step)
-                .on_focus(move |focused| if focused { Action::Nothing } else { settle() }),
-        )
-}
-
 pub fn number_field(which: Field, mark: &'static str, label: &'static str, value: Option<f64>) -> Element<Msg> {
-    component(number, NumberProps { field: which, mark, label, value }).expand(1)
+    let change = Callback::with(which, |which: &Field, value: f64| Msg::Set(*which, value));
+    let props = NumberFieldProps::new(format!("field-{which:?}"), label, value, change);
+    number(NumberFieldProps { mark: mark.into(), ..props }).expand(1).on_let_go(Msg::LetGo)
 }
 
 #[derive(Clone, PartialEq)]

@@ -286,8 +286,10 @@ fn block(inner: &mut Inner, content: &TextContent, part: &Range<usize>, width: f
             (_, None) => content.size,
         };
         let height = run.glyphs.iter().map(tall).reduce(f32::max).unwrap_or(content.size);
-        let first = run.glyphs.iter().map(|glyph| glyph.start).min().unwrap_or(0);
-        let last = run.glyphs.iter().map(|glyph| glyph.end).max().unwrap_or(0);
+        // One can be left with nothing on it where it's too narrow for a letter.
+        let before = block.lines.last().map_or(0, |line| line.line.part.end);
+        let first = run.glyphs.iter().map(|glyph| glyph.start).min().unwrap_or(before);
+        let last = run.glyphs.iter().map(|glyph| glyph.end).max().unwrap_or(before);
         let empty_at = match (content.align, width.is_finite()) {
             (TextAlign::Center, true) => width * 0.5,
             (TextAlign::End, true) => width,

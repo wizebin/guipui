@@ -177,9 +177,9 @@ pub const GROUPS: &[Group] = &[
             ),
             entry!(
                 sliders from widget choice,
-                "Sliders and steppers",
-                "A value along a line, snapped if you like, or counted up and down.",
-                "range number volume spin increment"
+                "Sliders, steppers and numbers",
+                "A value along a line, snapped if you like, counted up and down, or a number dragged by its name.",
+                "range number volume spin increment scrub field undo history"
             ),
             entry!(
                 rich_text,

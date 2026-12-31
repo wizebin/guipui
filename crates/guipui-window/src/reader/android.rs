@@ -7,7 +7,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::platform::android::ActiveEventLoopExtAndroid;
 use winit::window::Window;
 
-use super::Asks;
+use super::asks::Asks;
 
 pub struct Adapter(InjectingAdapter);
 

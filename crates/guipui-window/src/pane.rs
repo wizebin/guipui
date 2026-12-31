@@ -10,6 +10,8 @@ use guipui::geometry::Insets;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 use guipui::geometry::Rect;
 use guipui::geometry::{Point, Size};
+#[cfg(target_os = "macos")]
+use guipui::native::Natives;
 use guipui::paint::Color;
 use guipui::paint::display::{DrawCommand, Scrollbars};
 use guipui::paint::image::{ImageId, ImageSource, Pixmap};
@@ -25,6 +27,7 @@ use guipui_gpu::atlas::PACKED_LIMIT;
 use guipui_gpu::mesh::Picture;
 #[cfg(not(target_arch = "wasm32"))]
 use guipui_host::clipboard::SystemClipboard;
+use guipui_wgpu::Drawing;
 use web_time::{Duration, Instant};
 use winit::cursor::Cursor as WindowCursor;
 use winit::data_transfer::DataTransferId;
@@ -44,6 +47,8 @@ use winit::window::{ImeRequest, ImeRequestData, Window as WinitWindow, WindowAtt
 
 use crate::app::Handle;
 use crate::input::cursor_icon;
+#[cfg(target_os = "macos")]
+use crate::mac_view::{MacViews, names};
 use crate::multi_window::{find, size_of};
 #[cfg(target_os = "android")]
 use crate::phone::android::{self, covered, fill_screen, keyboard, safe_area, show_clock_on};
@@ -55,7 +60,9 @@ use crate::phone::reader;
 use crate::phone::views::Views;
 use crate::proxy::Proxy;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::reader::{Adapter, Asks};
+use crate::reader::asks::Asks;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::reader::system::Adapter;
 use crate::screen::{Frame, Graphics, Screen, Shared, draw_next, pixels_of, present, present_mode, view_format};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::{cpu_screen, gpu_screen};
@@ -111,7 +118,7 @@ pub struct Access {
 /// How long the system may take over a frame before it's taken not to be giving any.
 pub const FRAME_PATIENCE: Duration = Duration::from_millis(250);
 
-pub struct Pane<M: Clone> {
+pub struct Pane<M: Clone + 'static> {
     pub name: String,
     pub settings: Window,
     pub ui: Ui<M>,
@@ -140,6 +147,8 @@ pub struct Pane<M: Clone> {
     pub followed: Option<Instant>,
     #[cfg(target_os = "macos")]
     pub desktop_blurs: DesktopBlurs,
+    #[cfg(target_os = "macos")]
+    pub mac_views: MacViews,
     /// The system was told where what's typed goes.
     typing: bool,
     /// For one that leaves the focus, while there's something to type in or for Escape to close.
@@ -221,7 +230,7 @@ impl Window {
     }
 
     /// An interface with what this says of how it works.
-    pub(crate) fn shows<M: Clone>(&self, ui: Ui<M>) -> Ui<M> {
+    pub(crate) fn shows<M: Clone + 'static>(&self, ui: Ui<M>) -> Ui<M> {
         let mut ui = ui.with_options(self.options);
         ui.set_hints(self.hints);
         ui.set_fills_edges(self.fills_edges);
@@ -258,7 +267,13 @@ fn tell_of_typing(window: &dyn WinitWindow, _already: bool, place: ImeRequestDat
     window.request_ime_update(ImeRequest::Update(place)).ok();
 }
 
-impl<M: Clone> Pane<M> {
+/// A frame's own layer would be seen through the holes in it that are for views.
+#[cfg(target_os = "macos")]
+fn behind_frames(background: Color) -> Color {
+    if names().is_some() { Color::TRANSPARENT } else { background }
+}
+
+impl<M: Clone + 'static> Pane<M> {
     pub fn new(name: &str, settings: Window, root: Element<M>, fonts: &Fonts) -> Pane<M> {
         let mut ui = settings.shows(Ui::new(size_of(&settings), root)).with_measure(fonts.clone());
         ui.set_platform(SystemClipboard);
@@ -289,6 +304,8 @@ impl<M: Clone> Pane<M> {
             followed: None,
             #[cfg(target_os = "macos")]
             desktop_blurs: DesktopBlurs::default(),
+            #[cfg(target_os = "macos")]
+            mac_views: MacViews::default(),
             typing: false,
             #[cfg(target_os = "macos")]
             holds_keyboard: false,
@@ -449,10 +466,15 @@ impl<M: Clone> Pane<M> {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn screen(settings: &Window, window: &Shared, graphics: &mut Option<Graphics>) -> Result<Screen, String> {
-        let gpu = if settings.software { None } else { gpu_screen(graphics, window, settings.transparent) };
+        // The system's own views are behind what's drawn, which has to let them through.
+        #[cfg(target_os = "macos")]
+        let transparent = settings.transparent || names().is_some();
+        #[cfg(not(target_os = "macos"))]
+        let transparent = settings.transparent;
+        let gpu = if settings.software { None } else { gpu_screen(graphics, window, transparent) };
         #[cfg(target_os = "macos")]
         if gpu.is_some() {
-            macos::keep_frames_unstretched(&**window, settings.background);
+            macos::keep_frames_unstretched(&**window, behind_frames(settings.background));
         }
         gpu.map_or_else(|| cpu_screen(window), Ok)
     }
@@ -483,7 +505,7 @@ impl<M: Clone> Pane<M> {
         self.again = true;
         #[cfg(target_os = "macos")]
         if let Some(Open { window, screen: Screen::Gpu { .. }, .. }) = &self.open {
-            macos::keep_frames_unstretched(&**window, background);
+            macos::keep_frames_unstretched(&**window, behind_frames(background));
         }
         self.set_clock(self.settings.clock);
         self.redraw();
@@ -547,7 +569,9 @@ impl<M: Clone> Pane<M> {
             } else {
                 self.fetching += 1;
                 handle.load(&path.clone(), move |got| {
-                    let picture = got.and_then(|bytes| Pixmap::decode(&bytes).map_err(|why| why.to_string()));
+                    let picture = got
+                        .map_err(|why| why.to_string())
+                        .and_then(|bytes| Pixmap::decode(&bytes).map_err(|why| why.to_string()));
                     (path, tiled, picture)
                 });
             }
@@ -686,6 +710,11 @@ impl<M: Clone> Pane<M> {
         {
             self.ui.scroll_into_view(field.id);
         }
+        #[cfg(target_os = "macos")]
+        if let Some(names) = names() {
+            let shows = matches!(open.screen, Screen::Gpu { .. });
+            self.ui.set_natives(if shows { Natives::Named(names) } else { Natives::None });
+        }
         let commands = self.ui.display_list();
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
@@ -711,6 +740,8 @@ impl<M: Clone> Pane<M> {
         let caret = self.ui.caret_area();
         #[cfg(target_os = "macos")]
         let blurs = self.ui.desktop_blurs();
+        #[cfg(target_os = "macos")]
+        let (natives, focused, larger) = (self.ui.native_views(), self.ui.focused(), self.enlarged());
         let Some(open) = &mut self.open else { return };
         #[cfg(target_os = "ios")]
         ios::follow(&*open.window, typing);
@@ -760,9 +791,14 @@ impl<M: Clone> Pane<M> {
                     surface.configure(renderer.device(), config);
                 }
                 #[cfg(target_os = "macos")]
-                self.desktop_blurs.show(&*open.window, &blurs);
-                #[cfg(target_os = "macos")]
-                let together = !self.desktop_blurs.is_empty();
+                let together = {
+                    let window = &*open.window;
+                    let clear = self.settings.transparent;
+                    let behind = if clear { Color::TRANSPARENT } else { self.settings.background };
+                    self.mac_views.arrange(window, &natives, focused, (larger, behind));
+                    self.desktop_blurs.show(window, &blurs, self.mac_views.lowest(), larger);
+                    !self.desktop_blurs.is_empty() || !self.mac_views.is_empty()
+                };
                 #[cfg(target_os = "ios")]
                 let together = ios::has_views();
                 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -788,7 +824,8 @@ impl<M: Clone> Pane<M> {
                 for shown in &mut self.viewports {
                     moving |= shown.draw(renderer, &commands, scale, seconds);
                 }
-                renderer.draw(&commands, fonts, &view, width, height, scale, Some(self.settings.background));
+                let clear = Some(self.settings.background);
+                renderer.draw(&view, &Drawing { commands: &commands, fonts, width, height, scale, clear });
                 drop(drawing);
                 let waiting = profile::time(Phase::Wait, "show");
                 open.window.pre_present_notify();

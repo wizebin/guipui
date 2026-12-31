@@ -51,7 +51,7 @@ fn shifted(translate: Point, opacity: f32) -> Transform {
     Transform { translate, opacity, ..Transform::default() }
 }
 
-fn ring_round<M>(shown: &Arc<AtomicBool>, color: Color) -> Element<M> {
+fn ring_round<M: Clone>(shown: &Arc<AtomicBool>, color: Color) -> Element<M> {
     let shown = shown.clone();
     let border = Border { width: 2.0, colors: Sides::all(color) };
     stack()

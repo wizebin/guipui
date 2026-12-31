@@ -17,11 +17,11 @@ enum Msg {
     Calc(CalcEvent),
 }
 
-fn ui<M: Clone>(root: Element<M>) -> Ui<M> {
+fn ui<M: Clone + 'static>(root: Element<M>) -> Ui<M> {
     Ui::new(Size::new(400.0, 300.0), root)
 }
 
-fn keypad<M: Clone>(press: impl Fn(i64) -> Element<M>) -> Element<M> {
+fn keypad<M: Clone + 'static>(press: impl Fn(i64) -> Element<M>) -> Element<M> {
     column().children((0..3).map(|line| row().children((1..=3).map(|digit| press(line * 3 + digit)))))
 }
 

@@ -36,7 +36,7 @@ struct Handle {
     first: bool,
 }
 
-impl<M: Clone> Ui<M> {
+impl<M: Clone + 'static> Ui<M> {
     pub(super) fn is_text(&self, index: usize) -> bool {
         self.layout.nodes[index].has_text_menu()
     }

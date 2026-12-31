@@ -1,18 +1,20 @@
 //! Dragging files from a window to another application.
 
 use guipui::file::File;
-#[cfg(any(target_os = "macos", windows))]
-pub use system::carry_out;
 use winit::window::Window;
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn carry_out(_window: &dyn Window, _files: Vec<File>) {}
+pub mod system {
+    use super::{File, Window};
+
+    pub fn carry_out(_window: &dyn Window, _files: Vec<File>) {}
+}
 
 #[cfg(target_os = "macos")]
 mod macos;
 
 #[cfg(any(target_os = "macos", windows))]
-mod system {
+pub mod system {
     use std::fs;
     use std::hash::{BuildHasher, RandomState};
     use std::io::{self, Write};
@@ -117,6 +119,7 @@ mod system {
             log::error!("files can't be dragged from this window: {problem}");
         }
     }
+
     #[cfg(test)]
     mod tests {
         use std::fs;

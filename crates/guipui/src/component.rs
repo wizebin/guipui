@@ -5,13 +5,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::animation::Animated;
-use crate::element::{Changed, Element, Joins};
+use crate::element::Element;
+use crate::element::handlers::Handler;
 use crate::geometry::{Insets, Rect, Size};
 use crate::id::NodeId;
 use crate::platform::Preferences;
 use crate::style::Number;
 use crate::text::commands::TextCommand;
 use crate::text::rich::Restyle;
+use crate::ui::layout::Place;
 use crate::ui::wishes::Wish;
 
 /// A change to a component's state, for a handler, a timer or `Proxy::apply`. Nothing changes until one of them has it.
@@ -60,7 +62,7 @@ pub enum Action<M> {
     SideEffect(SideEffect),
     Batch(Vec<Action<M>>),
     /// Does whatever the handler says for these words, asking it only once it's to be done.
-    Told(Changed<M>, Arc<str>),
+    Told(Handler<str, M>, Arc<str>),
     Copy(Arc<str>),
     /// Copies what this gives, asking it only once it's to be done.
     CopyMade(Arc<dyn Fn() -> String + Send + Sync>),
@@ -152,6 +154,14 @@ impl<M, N> Mapping<M, N> {
 }
 
 impl<M> Action<M> {
+    pub(crate) fn moves_focus(&self) -> bool {
+        match self {
+            Action::Wish(wish) => matches!(wish, Wish::Focus(_)),
+            Action::Batch(actions) => actions.iter().any(Action::moves_focus),
+            _ => false,
+        }
+    }
+
     pub(crate) fn or_else(self, other: impl FnOnce() -> Action<M>) -> Action<M> {
         if matches!(self, Action::Nothing) { other() } else { self }
     }
@@ -408,14 +418,20 @@ type Values = HashMap<(&'static str, TypeId), Box<dyn Any + Send + Sync>>;
 #[derive(Default)]
 pub struct States {
     values: HashMap<NodeId, Values>,
+    animated: HashMap<NodeId, HashMap<&'static str, Vec<Animated>>>,
+    /// How large each was as its component was rendered.
+    measured: HashMap<NodeId, HashMap<&'static str, (Place, Size)>>,
     dirty: HashSet<NodeId>,
     pending: Vec<Pending>,
     effects: HashMap<NodeId, HashMap<&'static str, Running>>,
     timers: Vec<Timer>,
     timer_ids: u64,
-    animated: HashMap<(NodeId, &'static str), Vec<Animated>>,
     now: f64,
     rendered: HashSet<NodeId>,
+    /// To a tree that's made only to be compared, which mustn't end anything.
+    lent: bool,
+    /// Who had any as it was lent.
+    known: HashSet<NodeId>,
 }
 
 impl States {
@@ -436,8 +452,12 @@ impl States {
     }
 
     pub(crate) fn forget(&mut self, owner: NodeId) {
+        if self.lent {
+            return;
+        }
         self.values.remove(&owner);
-        self.animated.retain(|(other, _), _| *other != owner);
+        self.animated.remove(&owner);
+        self.measured.remove(&owner);
         self.dirty.remove(&owner);
         if self.rendered.remove(&owner) {
             self.pending.retain(|pending| pending.owner != owner);
@@ -445,6 +465,32 @@ impl States {
         for running in self.effects.remove(&owner).into_iter().flat_map(HashMap::into_values) {
             self.stop(running);
         }
+    }
+
+    /// What was waiting stays here, for it to be given back to.
+    #[cfg(any(debug_assertions, feature = "testing"))]
+    pub(crate) fn lend(&mut self) -> States {
+        let mut lent = States { lent: true, ..std::mem::take(self) };
+        self.pending = std::mem::take(&mut lent.pending);
+        self.rendered = std::mem::take(&mut lent.rendered);
+        self.dirty = std::mem::take(&mut lent.dirty);
+        let named = lent.animated.keys().chain(lent.measured.keys());
+        self.known = lent.values.keys().chain(named).copied().collect();
+        lent
+    }
+
+    /// Nothing that was rendered in between has its effects run.
+    #[cfg(any(debug_assertions, feature = "testing"))]
+    pub(crate) fn give_back(&mut self, mut lent: States) {
+        let known = std::mem::take(&mut self.known);
+        lent.values.retain(|owner, _| known.contains(owner));
+        lent.animated.retain(|owner, _| known.contains(owner));
+        lent.measured.retain(|owner, _| known.contains(owner));
+        lent.lent = false;
+        lent.pending = std::mem::take(&mut self.pending);
+        lent.rendered = std::mem::take(&mut self.rendered);
+        lent.dirty = std::mem::take(&mut self.dirty);
+        *self = lent;
     }
 
     fn stop(&mut self, running: Running) {
@@ -476,6 +522,15 @@ impl States {
         }
     }
 
+    /// Once everything has been laid out, has those rendered again that asked for a size that's no longer so.
+    pub(crate) fn remeasure(&mut self) {
+        for (owner, measured) in &self.measured {
+            if measured.values().any(|(place, size)| place.get().size() != *size) {
+                self.dirty.insert(*owner);
+            }
+        }
+    }
+
     pub(crate) fn touch(&mut self, owner: NodeId) {
         self.dirty.insert(owner);
     }
@@ -501,6 +556,10 @@ impl States {
         }
     }
 
+    fn animated(&self) -> impl Iterator<Item = &Animated> {
+        self.animated.values().flat_map(HashMap::values).flatten()
+    }
+
     fn schedule(&mut self, seconds: f32, task: Task) -> u64 {
         self.timer_ids += 1;
         self.timers.push(Timer { id: self.timer_ids, due: self.now + seconds.max(0.0) as f64, settled: false, task });
@@ -510,17 +569,17 @@ impl States {
     /// Moves whatever is moving, and returns what was to follow.
     pub(crate) fn animate(&self, seconds: f32, less_motion: bool) -> Vec<Task> {
         let mut due = Vec::new();
-        self.animated.values().flatten().for_each(|animated| animated.advance(seconds, less_motion, &mut due));
+        self.animated().for_each(|animated| animated.advance(seconds, less_motion, &mut due));
         due
     }
 
     pub(crate) fn animating(&self) -> bool {
-        self.animated.values().flatten().any(Animated::is_moving)
+        self.animated().any(Animated::is_moving)
     }
 
     /// Whether anything has moved since this was last asked.
     pub(crate) fn take_moved(&self) -> bool {
-        self.animated.values().flatten().fold(false, |moved, animated| animated.take_undrawn() | moved)
+        self.animated().fold(false, |moved, animated| animated.take_undrawn() | moved)
     }
 
     pub(crate) fn advance(&mut self, now: f64) -> Vec<Task> {
@@ -588,6 +647,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The nearest value of this type that something around it was given with `provide`.
+    #[doc(alias = "useContext")]
     pub fn context<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
         let kind = TypeId::of::<T>();
         if !self.used.contains(&kind) {
@@ -629,6 +689,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Runs once the interface is up to date: the first time, and whenever `deps` is different.
+    #[doc(alias = "useEffect")]
     pub fn effect<Deps: PartialEq + Send + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -646,6 +707,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Works a value out again only when `deps` is different.
+    #[doc(alias = "useMemo")]
     pub fn memo<Deps: PartialEq + Send + Sync + 'static, T: Clone + Send + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -664,6 +726,16 @@ impl<'a> Cx<'a> {
         value
     }
 
+    /// How large an element of this component is, once it's been given the `Place` with `.place_in`, and zero before. It's
+    /// rendered again when that changes, so that mustn't in turn change the element's size. While the element isn't shown, it's
+    /// what it last was.
+    #[doc(alias = "ResizeObserver")]
+    pub fn measured(&mut self, name: &'static str) -> (Place, Size) {
+        let (place, size) = self.states.measured.entry(self.id).or_default().entry(name).or_default();
+        *size = place.get().size();
+        (place.clone(), *size)
+    }
+
     pub fn id(&self) -> NodeId {
         self.id
     }
@@ -676,13 +748,14 @@ impl<'a> Cx<'a> {
 
     /// One for each of `count` things, as with the lines of a list.
     pub fn animated_many(&mut self, name: &'static str, count: usize, start: impl Fn(usize) -> f32) -> Vec<Animated> {
-        let many = self.states.animated.entry((self.id, name)).or_default();
+        let many = self.states.animated.entry(self.id).or_default().entry(name).or_default();
         many.truncate(count);
         many.extend((many.len()..count).map(|place| Animated::new(start(place))));
         many.clone()
     }
 
     /// A value the component keeps from one render to the next. Changing it renders the component again.
+    #[doc(alias = "useState")]
     pub fn state<T: Clone + Send + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -783,7 +856,6 @@ pub trait Render<M>: Send + Sync {
     fn render(&self, cx: &mut Cx) -> Element<M>;
     fn same(&self, other: &dyn Render<M>) -> bool;
     fn kind(&self) -> ComponentKind;
-    fn joins(&self) -> Joins<M>;
     fn props_name(&self) -> &'static str;
     fn as_any(&self) -> &dyn Any;
 }
@@ -808,10 +880,6 @@ where
 
     fn same(&self, other: &dyn Render<M>) -> bool {
         other.as_any().downcast_ref::<Component<P, R>>().is_some_and(|other| other.props == self.props)
-    }
-
-    fn joins(&self) -> Joins<M> {
-        Joins::new()
     }
 
     fn kind(&self) -> ComponentKind {
@@ -846,10 +914,6 @@ where
             .as_any()
             .downcast_ref::<Mapped<M, N>>()
             .is_some_and(|other| self.map.same(&other.map) && self.inner.same(&*other.inner))
-    }
-
-    fn joins(&self) -> Joins<N> {
-        Joins::new()
     }
 
     fn kind(&self) -> ComponentKind {

@@ -8,6 +8,8 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use guipui::native::Data;
 
 use crate::app::Handle;
+#[cfg(target_os = "macos")]
+use crate::mac_view::ask;
 #[cfg(target_os = "android")]
 use crate::phone::android::call as ask;
 #[cfg(target_os = "ios")]
@@ -18,14 +20,14 @@ use crate::{Asked, Waker, Wakes};
 /// Most each name keeps of what it's told before anything hears it.
 const KEPT: usize = 100;
 /// Goes before the key of a view and before the name of what's asked of it. `Guipui.swift` and `Guipui.kt` know it too.
-const APART: char = '\u{1f}';
+pub(crate) const APART: char = '\u{1f}';
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NativeError {
     /// Nothing there does it, as on a desk.
     Missing,
-    /// What the Swift or the Kotlin gave to `fail`.
+    /// What the Swift or the Kotlin, or a Mac's view, gave to `fail`.
     Failed(String),
 }
 
@@ -68,7 +70,7 @@ fn lock<Value>(shared: &'static Mutex<Value>) -> MutexGuard<'static, Value> {
 }
 
 /// The second answer to a call is let go.
-#[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios", target_os = "android")), allow(dead_code))]
 pub(crate) fn answered(call: u64, answer: Answer) {
     let done = lock(&CALLS).remove(&call);
     if let Some(done) = done {
@@ -94,7 +96,7 @@ fn begin(name: &str, given: &Data, done: Done) {
     }
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
 fn ask(_call: u64, _name: &str, _given: &Data) -> bool {
     false
 }
@@ -110,7 +112,7 @@ impl<M: Send + 'static> Handle<M> {
         self.ask(name, given.into(), answered);
     }
 
-    /// As `call`, for the view of the `native` element that has this key, which has its own `on(name)` for it. The answer is
+    /// As `call`, for the view of the `native` element that has this key, which has its own `on(name)` for it, or on a Mac its `MacView::asked`. The answer is
     /// `NativeError::Missing` while there's no such view.
     ///
     /// ```ignore

@@ -72,7 +72,7 @@ impl Icon {
 
 type Drawn = Mutex<HashMap<(Icon, [u8; 3]), Arc<Svg>>>;
 
-pub fn icon<M>(which: Icon, side: f32, color: Color) -> Element<M> {
+pub fn icon<M: Clone>(which: Icon, side: f32, color: Color) -> Element<M> {
     static DRAWN: OnceLock<Drawn> = OnceLock::new();
     let ink = [color.red, color.green, color.blue].map(|channel| (channel * 255.0).round() as u8);
     let mut drawn = DRAWN.get_or_init(Drawn::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());

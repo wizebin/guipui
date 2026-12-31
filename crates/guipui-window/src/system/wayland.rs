@@ -31,7 +31,7 @@ use smithay_client_toolkit::reexports::client::protocol::wl_seat::{self, Capabil
 use smithay_client_toolkit::reexports::client::protocol::wl_surface::WlSurface;
 use smithay_client_toolkit::reexports::client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 
-use crate::system::carry::path_of;
+use crate::system::carry::paths::path_of;
 
 const FILES: &str = "text/uri-list";
 const COPIED: &str = "x-special/gnome-copied-files";

@@ -17,7 +17,7 @@ use guipui_widgets::icons::{Icon, icon};
 
 const FADE: f32 = 0.18;
 
-fn heading<M>(theme: &Theme, title: &str, turn: Animated) -> Element<M> {
+fn heading<M: Clone>(theme: &Theme, title: &str, turn: Animated) -> Element<M> {
     let theme = *theme;
     let lit = theme.accent.with_alpha(0.1);
     let arrow = icon(Icon::Down, 16.0, theme.muted)
@@ -35,7 +35,7 @@ fn heading<M>(theme: &Theme, title: &str, turn: Animated) -> Element<M> {
         .child(arrow)
 }
 
-fn fading_in<M>(body: Element<M>) -> Element<M> {
+fn fading_in<M: Clone>(body: Element<M>) -> Element<M> {
     column().padding(Insets { top: 2.0, right: 14.0, bottom: 14.0, left: 14.0 }).child(body).motion(|input| {
         let along = (input.age / FADE).min(1.0);
         let translate = Point::new(0.0, (along - 1.0) * 6.0);

@@ -13,7 +13,7 @@ use crate::ui::tree::sizing::{
 };
 use crate::ui::tree::{Area, Flowed, Geometry, OVERSCAN, Pass, Tree, base_near, child_id};
 
-impl<M: Clone> Tree<M> {
+impl<M: Clone + 'static> Tree<M> {
     pub(super) fn place_at(&mut self, child: usize, rect: Rect, pass: Pass) {
         let node = self.at_mut(child);
         node.offset = Point::new(rect.x, rect.y);
@@ -293,7 +293,7 @@ impl<M: Clone> Tree<M> {
         self.place_absolute(index, area, pass);
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "each is something of its own")]
     fn shrink(
         &mut self,
         flow: &[Flowed],
@@ -379,6 +379,21 @@ impl<M: Clone> Tree<M> {
         self.place_absolute(index, area, pass);
     }
 
+    /// What had the focus may not be in the row any more, now that it has been made again.
+    pub(super) fn check_held(&mut self, index: usize, pass: Pass) {
+        if self.at(index).kept_for_focus && self.child_holding(index, pass.keep).is_none() {
+            self.to_lay_out_again.push(self.at(index).id);
+        }
+    }
+
+    /// Once it's gone it's made again to be measured, without the state it had.
+    pub(super) fn first_row_left(&mut self, index: usize, had: bool, has: bool) {
+        let node = self.at(index);
+        if had && !has && node.by_first {
+            self.to_lay_out_again.push(node.id);
+        }
+    }
+
     fn place_list(&mut self, index: usize, area: Area, pass: Pass) {
         let node = self.at(index);
         let Kind::List { axis, count, extent, rows, build } = &node.kind else { return };
@@ -417,13 +432,11 @@ impl<M: Clone> Tree<M> {
         };
         let held_row = held
             .and_then(|child| old.iter().position(|known| *known == child))
-            .map(|place| if place < was_last - was_first { was_first + place } else { was_apart.unwrap_or(0) });
+            .map(|place| if place < was_last - was_first { was_first + place } else { was_apart.unwrap_or(0) })
+            .or_else(|| self.recalled_apart(id).map(|(row, _)| row));
         let apart = held_row.filter(|row_index| *row_index < count && !(first..last).contains(row_index));
         let wanted: Vec<usize> = (first..last).chain(apart).collect();
-        let outer = self.boundary.replace(index);
-        let handed_down = self.context_at(index, true);
-        let outside = std::mem::replace(&mut self.context, handed_down);
-        self.epoch += 1;
+        let outside = self.enter(index);
         let mut rows = Vec::with_capacity(wanted.len());
         let scope = self.at(index).scope.rows(id);
         let kept = |row_index: usize| place_of(row_index).filter(|_| !stale).and_then(|place| old.get(place).copied());
@@ -440,9 +453,10 @@ impl<M: Clone> Tree<M> {
                 self.unmount(child);
             }
         }
-        self.context = outside;
+        self.first_row_left(index, was_first == 0 && was_last > 0 || was_apart == Some(0), wanted.contains(&0));
         let node = self.at_mut(index);
         node.children = rows.clone();
+        node.kept_for_focus = apart.is_some();
         node.cells = apart.map(|row_index| (row_index, 0)).into_iter().collect();
         self.flush_orphans();
         for (row_index, child) in wanted.into_iter().zip(rows) {
@@ -451,7 +465,8 @@ impl<M: Clone> Tree<M> {
             let rect = axis.rect(start, beside, extent, wide);
             self.place_at(child, rect, pass);
         }
-        self.boundary = outer;
+        self.leave(outside);
+        self.check_held(index, pass);
     }
 
     fn place_grid(&mut self, index: usize, area: Area, pass: Pass) {
@@ -493,21 +508,21 @@ impl<M: Clone> Tree<M> {
         node.scroll = Some(down);
         node.across = Some(sideways);
         let stale = std::mem::take(&mut node.rows_stale);
+        node.kept_for_focus = false;
         let old_cells = std::mem::take(&mut node.cells);
         let old = std::mem::take(&mut node.children);
         let held_cell =
             held.and_then(|child| old.iter().position(|known| *known == child)).map(|place| old_cells[place]);
+        let held_cell = held_cell.or_else(|| self.recalled_apart(id));
         if let Some(cell) =
             held_cell.filter(|cell| cell.0 < rows.count() && cell.1 < columns.count() && !wanted.contains(cell))
         {
             wanted.push(cell);
+            self.at_mut(index).kept_for_focus = true;
         }
         let built: std::collections::HashMap<(usize, usize), usize> =
             if stale { Default::default() } else { old_cells.into_iter().zip(old.iter().copied()).collect() };
-        let outer = self.boundary.replace(index);
-        let handed_down = self.context_at(index, true);
-        let outside = std::mem::replace(&mut self.context, handed_down);
-        self.epoch += 1;
+        let outside = self.enter(index);
         let mut children = Vec::with_capacity(wanted.len());
         let scope = self.at(index).scope.rows(id);
         self.keep_seen(id, wanted.iter().filter_map(|cell| built.get(cell).copied()));
@@ -518,7 +533,6 @@ impl<M: Clone> Tree<M> {
                 self.reconcile(Some(index), &cell, cell_id, &cell_scope)
             }));
         }
-        self.context = outside;
         let kept: std::collections::HashSet<usize> = children.iter().copied().collect();
         for child in old {
             if !kept.contains(&child) {
@@ -540,7 +554,8 @@ impl<M: Clone> Tree<M> {
             self.place_at(child, rect, pass);
             self.at_mut(child).pinned = (column < pinned_columns, row < pinned_rows);
         }
-        self.boundary = outer;
+        self.leave(outside);
+        self.check_held(index, pass);
     }
 }
 

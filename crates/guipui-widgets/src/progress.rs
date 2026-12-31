@@ -18,7 +18,7 @@ const TOP: f32 = -0.25;
 
 /// How much of something is done, from 0 to 1, or None when nobody can say. `label` is what it's called, to a screen
 /// reader.
-pub fn progress_bar<M>(theme: &Theme, done: Option<f32>, label: impl Into<String>) -> Element<M> {
+pub fn progress_bar<M: Clone>(theme: &Theme, done: Option<f32>, label: impl Into<String>) -> Element<M> {
     let track = stack()
         .width(Length::Fill(1.0))
         .height(8)
@@ -69,7 +69,7 @@ fn paint_ring(painter: &mut Painter, ring: &Ring) {
 }
 
 /// The same as a ring, with how much in it when there's room.
-pub fn progress_ring<M>(theme: &Theme, done: f32, side: f32, label: impl Into<String>) -> Element<M> {
+pub fn progress_ring<M: Clone>(theme: &Theme, done: f32, side: f32, label: impl Into<String>) -> Element<M> {
     let done = done.clamp(0.0, 1.0);
     let ring = Ring { from: TOP, to: TOP + done, width: (side * 0.1).max(3.0), color: theme.accent, track: theme.line };
     let percent = text(format!("{:.0}%", done * 100.0)).font_size(side * 0.22).weight(600).color(theme.text);
@@ -84,7 +84,7 @@ pub fn progress_ring<M>(theme: &Theme, done: f32, side: f32, label: impl Into<St
 }
 
 /// Turns for as long as it's shown.
-pub fn spinner<M>(theme: &Theme, side: f32, name: &str) -> Element<M> {
+pub fn spinner<M: Clone>(theme: &Theme, side: f32, name: &str) -> Element<M> {
     let width = (side * 0.12).max(2.0);
     let ring = Ring { from: 0.0, to: 0.28, width, color: theme.accent, track: theme.line };
     painted(ring, paint_ring).size(side, side).shrink(0).label(name).motion(|input| {
@@ -94,7 +94,7 @@ pub fn spinner<M>(theme: &Theme, side: f32, name: &str) -> Element<M> {
 }
 
 /// How loud, full or strong something is just now, from 0 to 1. It turns yellow and then red near the top.
-pub fn level_meter<M>(theme: &Theme, level: f32, label: impl Into<String>) -> Element<M> {
+pub fn level_meter<M: Clone>(theme: &Theme, level: f32, label: impl Into<String>) -> Element<M> {
     let level = level.clamp(0.0, 1.0);
     let tint = match level {
         level if level > 0.9 => Tint::Bad.color(theme),

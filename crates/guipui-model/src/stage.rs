@@ -511,7 +511,6 @@ impl Stage {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn send_seen(
         &self,
         scene: &Scene,
