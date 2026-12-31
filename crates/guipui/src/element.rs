@@ -10,8 +10,8 @@ use crate::access::{Live, Range, Role, Semantics};
 use crate::command::Command;
 use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
 use crate::event::{
-    CellEvent, Direction, ItemEnd, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent, ScrollEvent, Shortcut,
-    Swipe, SwipeWay,
+    CellEvent, Direction, FilesOver, ItemEnd, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent,
+    ScrollEvent, Shortcut, Swipe, SwipeWay,
 };
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
@@ -300,7 +300,7 @@ pub struct Handlers<M> {
     pub(crate) hover: Option<Toggled<M>>,
     pub(crate) focus: Option<Toggled<M>>,
     pub(crate) own_focus: Option<Toggled<M>>,
-    pub(crate) files_over: Option<Toggled<M>>,
+    pub(crate) files_over: Option<FilesMoved<M>>,
     pub(crate) drop: Option<Received<M>>,
     pub(crate) pointer: Option<Followed<M>>,
     pub(crate) track: Option<Followed<M>>,
@@ -377,7 +377,8 @@ pub type Swiped<M> = Arc<dyn Fn(&Swipe) -> Action<M> + Send + Sync>;
 pub type Scrolled<M> = Arc<dyn Fn(&ScrollEvent) -> Action<M> + Send + Sync>;
 
 pub type ItemMoved<M> = Arc<dyn Fn(Option<&ItemOver>) -> Action<M> + Send + Sync>;
-pub type Received<M> = Arc<dyn Fn(&[File]) -> Action<M> + Send + Sync>;
+pub type FilesMoved<M> = Arc<dyn Fn(Option<&FilesOver>) -> Action<M> + Send + Sync>;
+pub type Received<M> = Arc<dyn Fn(&[File], &FilesOver) -> Action<M> + Send + Sync>;
 
 pub type Placed<M> = Arc<dyn Fn(Rect) -> Action<M> + Send + Sync>;
 pub type Toggled<M> = Arc<dyn Fn(bool) -> Action<M> + Send + Sync>;
@@ -387,6 +388,7 @@ type Join<Heard> = fn(Heard, Heard) -> Heard;
 /// How two handlers of the same thing become one, which a component can say as its messages last long enough for it.
 pub struct Joins<M> {
     toggled: Join<Toggled<M>>,
+    files_over: Join<FilesMoved<M>>,
     placed: Join<Placed<M>>,
     told: Join<Told<ScrollInfo, M>>,
     steered: Join<Steered<M>>,
@@ -400,6 +402,7 @@ impl<M: 'static> Joins<M> {
     pub(crate) fn new() -> Joins<M> {
         Joins {
             toggled: |outer, inner| Arc::new(move |now| Action::Batch(vec![inner(now), outer(now)])),
+            files_over: |outer, inner| Arc::new(move |over| Action::Batch(vec![inner(over), outer(over)])),
             placed: |outer, inner| Arc::new(move |at| Action::Batch(vec![inner(at), outer(at)])),
             told: |outer, inner| Arc::new(move |info| Action::Batch(vec![inner(info), outer(info)])),
             steered: |outer, inner| Arc::new(move |way| outer(way).or_else(|| inner(way))),
@@ -434,7 +437,7 @@ impl<M: Clone> Handlers<M> {
             hover: both(&self.hover, &inner.hover, joins.toggled),
             focus: both(&self.focus, &inner.focus, joins.toggled),
             own_focus: both(&self.own_focus, &inner.own_focus, joins.toggled),
-            files_over: both(&self.files_over, &inner.files_over, joins.toggled),
+            files_over: both(&self.files_over, &inner.files_over, joins.files_over),
             drop: self.drop.clone().or_else(|| inner.drop.clone()),
             pointer: self.pointer.clone().or_else(|| inner.pointer.clone()),
             track: self.track.clone().or_else(|| inner.track.clone()),
@@ -1192,21 +1195,22 @@ impl<M> Element<M> {
         self
     }
 
-    /// Takes files let go of over it from another application. `on_item_drop` is for what's dragged within the window.
+    /// Takes files let go of over it from another application, and says where on it that was. `on_item_drop` is for what's dragged within the window.
     pub fn on_drop<Marker, Done: IntoAction<M, Marker>>(
         mut self,
-        receive: impl Fn(&[File]) -> Done + Send + Sync + 'static,
+        receive: impl Fn(&[File], &FilesOver) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().drop = Some(Arc::new(move |files| receive(files).into_action()));
+        self.handlers_mut().drop = Some(Arc::new(move |files, over| receive(files, over).into_action()));
         self
     }
 
-    /// True while files from another application are held over it.
+    /// Told as files from another application are dragged over it, and with None once they have gone or been dropped. For
+    /// showing that it takes them, and where they would land.
     pub fn on_files_over<Marker, Done: IntoAction<M, Marker>>(
         mut self,
-        change: impl Fn(bool) -> Done + Send + Sync + 'static,
+        follow: impl Fn(Option<&FilesOver>) -> Done + Send + Sync + 'static,
     ) -> Self {
-        self.handlers_mut().files_over = Some(Arc::new(move |over| change(over).into_action()));
+        self.handlers_mut().files_over = Some(Arc::new(move |over| follow(over).into_action()));
         self
     }
 
@@ -2272,8 +2276,9 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
                 hover: hover.map(toggled),
                 focus: focus.map(toggled),
                 own_focus: own_focus.map(toggled),
-                files_over: files_over.map(toggled),
-                drop: drop.map(|drop| carrying!(map, Received<N>, move |files: &[File]| drop(files).mapped(&map))),
+                files_over: files_over
+.map(|told| carrying!(map, FilesMoved<N>, move |over: Option<&FilesOver>| told(over).mapped(&map))),
+                drop: drop.map(|drop| carrying!(map, Received<N>, move |files: &[File], over: &FilesOver| drop(files, over).mapped(&map))),
                 pointer: pointer.map(followed),
                 track: track.map(followed),
                 buttons: buttons.into_iter().map(|(button, follow)| (button, followed(follow))).collect(),

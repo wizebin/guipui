@@ -6,7 +6,7 @@ window on a desk. `cargo guipui` makes what each phone needs, and runs it there.
 ## Beginning
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.9.0 cargo-guipui
 cargo guipui new card-game
 cd card-game
 cargo run                   # a window here
@@ -42,7 +42,7 @@ They're yours to change, and nothing writes over them later, but for the three f
 `Cargo.toml`, install the same `cargo-guipui` and have it renew them. Whatever was changed in them is lost. Nothing else is touched, but it says what a new project's build has that yours doesn't:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.9.0 cargo-guipui
 cargo guipui update
 ```
 

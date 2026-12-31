@@ -40,8 +40,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
                 align={Align::Center}
                 paint={Paint { radius: theme.radius * 1.5, ..area }}
                 transition={theme.ease}
-                on_files_over={move |over| set.set(over)}
-                on_drop={|files: &[File]| Msg::Give(files.to_vec())}
+                on_files_over={move |over| set.set(over.is_some())}
+                on_drop={|files: &[File], _| Msg::Give(files.to_vec())}
             >
                 <text font_size={theme.text_size + 1.0} color={theme.muted}>{words}</text>
             </column>

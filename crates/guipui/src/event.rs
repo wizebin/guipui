@@ -217,6 +217,10 @@ pub struct CellEvent {
     pub modifiers: Modifiers,
 }
 
+fn share(position: Point, size: Size, axis: Axis) -> f32 {
+    (axis.of(position) / axis.main(size).max(1.0)).clamp(0.0, 1.0)
+}
+
 /// Something being dragged inside the window, over an element that takes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemOver {
@@ -231,7 +235,24 @@ pub struct ItemOver {
 impl ItemOver {
     /// How far along what it's over it is, from 0 to 1. Less than a half is nearer to what's before it.
     pub fn along(&self, axis: Axis) -> f32 {
-        (axis.of(self.position) / axis.main(self.size).max(1.0)).clamp(0.0, 1.0)
+        share(self.position, self.size, axis)
+    }
+}
+
+/// Where files from another application are, over an element that hears of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FilesOver {
+    /// From the corner of what they're over. X11 doesn't say.
+    pub position: Option<Point>,
+    /// Of what they're over.
+    pub size: Size,
+}
+
+impl FilesOver {
+    /// How far along what they're over they are, from 0 to 1, as in `ItemOver`.
+    pub fn along(&self, axis: Axis) -> Option<f32> {
+        self.position.map(|position| share(position, self.size, axis))
     }
 }
 

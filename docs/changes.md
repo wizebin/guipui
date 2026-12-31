@@ -7,6 +7,9 @@ Any version may break the last. This says what to change for each, then what's n
 - **A key belongs to the component that writes it**, also when another is given the element to show. So a page with a key keeps its state
   as it moves from beside a sidebar to under a bar. Two elements that one component gives the same key now clash even if
   different components show them, and the log says so. In a row of a list, keys are as they were.
+- **Dropped files have a place**: `.on_drop(|files, over| ..)` and `.on_files_over(|over| ..)` are given a `FilesOver`, as items dragged within
+  the window are. Add `, _` to an `on_drop`, and make an `on_files_over(Msg::Over)` into `on_files_over(|over| Msg::Over(over.is_some()))`.
+  It's told each time they move, and with None once they've gone.
 - **Mac applications**: `cargo guipui add mac`, `run mac` and `build mac` put together a `.app` with its icon and files, and can sign and
   notarize it. [mac.md](mac.md) has all of it.
 - **Bevy is apart from the rest**, in `bevy/` with a `Cargo.lock` of its own. By git nothing changes for you. By path, it's

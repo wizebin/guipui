@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.9.0 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -18,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.8.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.8.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.8.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.9.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.9.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.9.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.8.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.9.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -387,7 +387,7 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `Stroke` | `guipui::paint::stroke` |
 | `Animated`, `Steps`, `Feel`, `Curve` | `guipui::animation` |
 | `Cx`, `component`, `Callback`, `Function` | `guipui::component` |
-| `Key`, `Shortcut`, `Event`, `PointerEvent`, `PointerPhase`, `Pinch`, `ItemOver`, `CellEvent`, `ScrollEvent` | `guipui::event` |
+| `Key`, `Shortcut`, `Event`, `PointerEvent`, `PointerPhase`, `Pinch`, `ItemOver`, `FilesOver`, `CellEvent`, `ScrollEvent` | `guipui::event` |
 | `Command`, `Reply` | `guipui::command` |
 | `Keymap` | `guipui::keymap` |
 | `Menu` | `guipui::menu` |
@@ -1523,13 +1523,16 @@ An element takes files dragged from other applications with `.on_drop`, and `.on
 
 ```rust
 column()
-    .on_files_over(Msg::Over)
-    .on_drop(|files: &[File]| Msg::Open(files.to_vec()))
+    .on_files_over(|over| Msg::Over(over.is_some()))
+    .on_drop(|files, _| Msg::Open(files.to_vec()))
 ```
+
+- Both are given a `FilesOver`, with the `position` from the element's corner and its `size`. `over.along(Axis::Vertical)` is how far down
+  it that is, from 0 to 1, for showing where they would land. `on_files_over` is given None once they've gone.
 
 - A `File` has a name, a size and `read()`. It has a path too, except in a browser.
 - `App::dropped` is given each file dropped where no element takes it.
-- X11 doesn't say where files are, so there they go to the last element that takes any.
+- X11 doesn't say where files are, so `position` is None, and they go to the last element that takes any.
 
 Files leave the same way, on macOS and Windows, with `.drag_files`:
 
@@ -1634,7 +1637,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.8.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.9.0 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```

@@ -301,7 +301,7 @@ pub struct Ui<M> {
     told_places: HashMap<NodeId, Rect>,
     told_scrolls: HashMap<Track, ScrollInfo>,
     told_selection: Option<(NodeId, Selected)>,
-    files_over: Option<NodeId>,
+    files_over: Option<(NodeId, Option<Point>)>,
     overlay: Option<Overlay>,
     shades: bool,
     reveals_caret: bool,

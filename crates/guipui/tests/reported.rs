@@ -221,7 +221,7 @@ fn what_a_list_is_in_hears_a_mouse_on_its_rows() {
 #[test]
 fn files_over_are_told_of_where_nothing_takes_them() {
     let over = |position| Event::FilesOver { position };
-    let mut ui = shown(stack().fill().on_files_over(|over| over).child(column().fill()));
+    let mut ui = shown(stack().fill().on_files_over(|over| over.is_some()).child(column().fill()));
     let response = ui.handle(over(Some(Point::new(50.0, 50.0))));
     assert_eq!((response.messages, response.consumed), (vec![true], false));
     assert_eq!(ui.handle(Event::FilesLeft).messages, [false]);

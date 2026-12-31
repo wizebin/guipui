@@ -4,7 +4,8 @@ use std::iter::successors;
 use crate::component::Action;
 use crate::element::{Handlers, Toggled};
 use crate::event::{
-    Direction, Event, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response, Swipe, SwipePhase,
+    Direction, Event, FilesOver, PointerButton, PointerEvent, PointerId, PointerKind, PointerPhase, Response, Swipe,
+    SwipePhase,
 };
 use crate::file::File;
 use crate::geometry::{Axis, Edge, Point};
@@ -176,7 +177,7 @@ impl<M: Clone> Ui<M> {
         let taker = self.file_taker(position);
         let near = self.file_place(position, |handlers| handlers.drop.is_some() || handlers.files_over.is_some());
         let over = if position.is_some() { near } else { taker.or(near) };
-        let mut response = self.files_moved(over.map(|index| self.layout.nodes[index].id));
+        let mut response = self.files_moved(over.map(|index| (self.layout.nodes[index].id, position)));
         response.consumed = taker.is_some();
         response
     }
@@ -191,21 +192,45 @@ impl<M: Clone> Ui<M> {
         }
     }
 
-    pub(super) fn files_moved(&mut self, over: Option<NodeId>) -> Response<M> {
+    pub(super) fn files_moved(&mut self, over: Option<(NodeId, Option<Point>)>) -> Response<M> {
         let mut messages = Vec::new();
         let before = std::mem::replace(&mut self.files_over, over);
         if before != over {
-            self.tell(before, over, |handlers| handlers.files_over.as_ref(), &mut messages);
+            let hearers = |over: Option<(NodeId, Option<Point>)>| self.chain(over.map(|(id, _)| id));
+            let (left, under) = (hearers(before), hearers(over));
+            let hears = |id: NodeId| self.layout.get(id)?.handlers.as_ref()?.files_over.clone();
+            let gone = left.iter().filter(|id| !under.contains(id)).filter_map(|id| Some(hears(*id)?(None)));
+            let at = over.and_then(|(_, at)| at);
+            let there =
+                under.iter().filter_map(|id| Some(hears(*id)?(Some(&self.files_on(*self.layout.index.get(id)?, at)))));
+            let actions: Vec<_> = gone.chain(there).collect();
+            for action in actions {
+                self.act(action, &mut messages);
+            }
         }
         Response { messages, consumed: over.is_some() }
+    }
+
+    fn files_on(&self, index: usize, at: Option<Point>) -> FilesOver {
+        let position = at.map(|at| self.place_on(index, at));
+        FilesOver { position, size: self.layout.nodes[index].rect.size() }
+    }
+
+    /// Where a point of the window is from the corner of an element, as it's laid out.
+    pub(super) fn place_on(&self, index: usize, at: Point) -> Point {
+        let (within, rect) = (self.local_point(index, at).unwrap_or(at), self.layout.nodes[index].rect);
+        Point::new(within.x - rect.x, within.y - rect.y)
     }
 
     pub(super) fn files_dropped(&mut self, position: Option<Point>, files: &[File]) -> Response<M> {
         let taker = self.file_taker(position);
         let mut response = self.files_moved(None);
-        let handlers = taker.and_then(|index| self.layout.nodes[index].handlers.as_ref());
-        if let Some(drop) = handlers.and_then(|handlers| handlers.drop.clone()) {
-            self.act(drop(files), &mut response.messages);
+        let receive = |index: usize| {
+            let drop = self.layout.nodes[index].handlers.as_ref()?.drop.as_ref()?;
+            Some(drop(files, &self.files_on(index, position)))
+        };
+        if let Some(action) = taker.and_then(receive) {
+            self.act(action, &mut response.messages);
             response.consumed = true;
         }
         response

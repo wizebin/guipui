@@ -132,8 +132,7 @@ impl<M: Clone> Ui<M> {
     fn item_over(&self, index: usize) -> Option<ItemOver> {
         let lifted = self.lifted.as_ref()?;
         let node = &self.layout.nodes[index];
-        let within = self.local_point(index, lifted.at).unwrap_or(lifted.at);
-        let position = Point::new(within.x - node.rect.x, within.y - node.rect.y);
+        let position = self.place_on(index, lifted.at);
         Some(ItemOver { item: lifted.item.clone(), position, size: node.rect.size() })
     }
 
