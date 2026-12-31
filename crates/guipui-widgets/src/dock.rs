@@ -1,6 +1,6 @@
 //! Panels side by side and in tabs, which people can arrange.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use guipui::access::Role;
@@ -180,6 +180,13 @@ impl Dock {
         parts[..part].iter().map(|(share, _)| share).sum::<f32>() / whole.max(f32::EPSILON)
     }
 
+    fn in_sight(&self) -> Vec<Arc<str>> {
+        match self {
+            Dock::Tabs { panels, shown } => panels.get(*shown).cloned().into_iter().collect(),
+            Dock::Split { parts, .. } => parts.iter().flat_map(|(_, part)| part.in_sight()).collect(),
+        }
+    }
+
     fn tidied(self) -> Option<Dock> {
         match self {
             Dock::Tabs { mut panels, mut shown } => {
@@ -300,6 +307,20 @@ impl Places {
     }
 }
 
+/// The panels that have been shown, and so have state.
+#[derive(Clone, Default)]
+struct Opened(Arc<Mutex<HashSet<Arc<str>>>>);
+
+impl Opened {
+    fn with(&self, layout: &Dock) -> HashSet<Arc<str>> {
+        let mut opened = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let groups = layout.groups();
+        opened.retain(|panel| groups.iter().any(|(_, panels)| panels.contains(panel)));
+        opened.extend(layout.in_sight());
+        opened.clone()
+    }
+}
+
 fn target(layout: &Dock, places: &Places, strip: f32, at: Point) -> Option<(Vec<usize>, Side)> {
     let (path, panels) = layout.groups().into_iter().find(|(path, _)| places.at(path).get().contains(at))?;
     let whole = places.at(&path).get();
@@ -339,6 +360,7 @@ struct Shown<M> {
     theme: Theme,
     words: Arc<Words>,
     places: Places,
+    opened: HashSet<Arc<str>>,
     held: Option<Held>,
     hold: Setter<Option<Held>>,
     asked: Option<(Arc<str>, Point)>,
@@ -443,7 +465,8 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
             .collect();
         let tabs = known.iter().map(|(place, panel)| self.tab(panel, *place == shown, *place, panels.len()));
         // Nothing between the dock and this has a key, so its id, and so its state, is the same wherever it's moved to.
-        let body = known.iter().find(|(place, _)| *place == shown).map(|(_, panel)| {
+        let kept = known.iter().filter(|(place, panel)| *place == shown || self.opened.contains(&panel.id));
+        let bodies = kept.map(|(place, panel)| {
             column()
                 .key(format!("{}-panel-{}", self.props.name, panel.id))
                 .label(panel.title.to_string())
@@ -452,6 +475,7 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
                 .width(Length::Fill(1.0))
                 .clip()
                 .child(Element::clone(&panel.body))
+                .put_away(*place != shown)
         });
         column()
             .place_in(&self.places.at(path))
@@ -469,7 +493,7 @@ impl<M: Clone + Send + Sync + 'static> Shown<M> {
                     .role(Role::TabList)
                     .children(tabs),
             )
-            .children(body)
+            .children(bodies)
     }
 
     fn splitter(&self, path: &[usize], axis: Axis, part: usize, at: f32) -> Element<M> {
@@ -617,6 +641,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DockProps<M>) -
     let theme = theme(cx);
     let words = words(cx);
     let places = cx.memo("places", (), Places::default);
+    let opened = cx.memo("opened", (), Opened::default).with(&props.layout);
     let held = cx.state("held", || None::<Held>);
     let asked = cx.state("asked", || None::<(Arc<str>, Point)>);
     let shown = Shown {
@@ -624,6 +649,7 @@ fn render<M: Clone + Send + Sync + 'static>(cx: &mut Cx, props: &DockProps<M>) -
         theme,
         words,
         places,
+        opened,
         held: held.get().clone(),
         hold: held.setter(),
         asked: asked.get().clone(),

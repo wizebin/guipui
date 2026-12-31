@@ -369,4 +369,4 @@ let layout = Dock::row([(1.0, Dock::tabs(["files", "search"])), (3.0, Dock::tabs
 dock(DockProps::new("dock", layout, panels, Callback::new(Msg::Arranged)))
 ```
 
-What's in a panel keeps its state as it's moved. A hidden tab's doesn't show, so keep what matters in the application.
+A panel is made when its tab is first shown, and keeps its state, moved or hidden, until it's closed.

@@ -211,6 +211,7 @@ pub struct Style {
     pub align_x: Option<Align>,
     pub align_y: Option<Align>,
     pub absolute: bool,
+    pub put_away: bool,
     pub aspect: Option<f32>,
     pub float: Option<Float>,
 }
@@ -237,6 +238,7 @@ impl Style {
             justify: if self.justify == usual.justify { inner.justify } else { self.justify },
             align: if self.align == usual.align { inner.align } else { self.align },
             absolute: self.absolute || inner.absolute,
+            put_away: self.put_away || inner.put_away,
         }
     }
 }
@@ -260,6 +262,7 @@ impl Default for Style {
             align_x: None,
             align_y: None,
             absolute: false,
+            put_away: false,
             aspect: None,
             float: None,
         }

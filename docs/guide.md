@@ -451,6 +451,7 @@ Across the line, a child is as wide as its `column` or as tall as its `row`, unl
   go: put `row().expand(1)` before something to push it to the far end.
 - For something that scrolls to have the rest of a window, everything it's in, from the root down, has to have a height or
   `.expand(1)`. One that's left out is as tall as what's in it, and then nothing inside it needs to scroll.
+- `.put_away(true)` leaves a child out and keeps its state, as for a tab behind another. Its timers go on.
 - `.absolute()` takes a child out of the line, and places it against the whole box of its parent, over the padding. It starts
   at the top left. `.align_x(Align::End)` and `.align_y(Align::End)` take it to the other sides, and margins move it from there:
 

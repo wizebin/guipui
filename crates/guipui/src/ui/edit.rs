@@ -1309,8 +1309,8 @@ impl<M: Clone> Ui<M> {
     }
 
     pub(super) fn forget_edits(&mut self) {
-        let layout = &self.layout;
-        self.edits.retain(|id, _| layout.get(*id).is_some());
+        let tree = &self.tree;
+        self.edits.retain(|id, _| tree.holds(*id));
     }
 
     /// The text that's selected, in a field or out of one.

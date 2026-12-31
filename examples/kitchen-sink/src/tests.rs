@@ -6,6 +6,7 @@ use guipui::menu::Entry as MenuEntry;
 use guipui::paint::display::Scrollbars;
 use guipui::paint::image::Textures;
 use guipui::platform::Preferences;
+use guipui::text::commands::TextCommand;
 use guipui::text::fonts::Fonts;
 use guipui::ui::driver::FRAME;
 use guipui::ui::layout::Content;
@@ -706,6 +707,19 @@ fn controllers_show_what_they_are_doing() {
     assert!(driven.app.pads.kept);
     driven.send(vec![Msg::Open("badges")]);
     assert!(!driven.app.pads.kept, "only that page keeps them");
+}
+
+#[test]
+fn notes_in_a_dock_are_kept_behind_another_tab() {
+    let mut driven = Driven::on("docks");
+    driven.ui.focus_key("notes");
+    driven.ui.run_text_command(TextCommand::SelectAll);
+    let typed = driven.ui.type_text("Buy milk").messages;
+    driven.send(typed);
+    driven.click("dock-tab-preview");
+    assert!(driven.ui.find("notes").is_none());
+    driven.click("dock-tab-notes");
+    assert!(driven.ui.visible_texts().contains(&"Buy milk".to_owned()));
 }
 
 #[test]

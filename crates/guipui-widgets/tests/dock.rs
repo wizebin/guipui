@@ -1,8 +1,9 @@
 use guipui::access::Role;
 use guipui::component::{Callback, Cx, component};
-use guipui::element::{Element, column, text};
+use guipui::element::{Element, column, input, scroll, text};
 use guipui::event::{Direction, Event, PointerId, PointerKind};
 use guipui::geometry::{Point, Size};
+use guipui::text::commands::TextCommand;
 use guipui::ui::Ui;
 use guipui_widgets::dock::{Dock, DockProps, Panel, dock};
 
@@ -105,4 +106,66 @@ fn a_tab_s_menu_does_the_same_without_dragging() {
     assert!(split.contains(&"Split down".to_owned()) && split.contains(&"Join Three".to_owned()), "{split:?}");
     ui.activate_role(Role::MenuItem, "Split down");
     assert!(ui.rect("dock-panel-two").y > ui.rect("dock-panel-one").bottom());
+}
+
+fn editor(cx: &mut Cx, _: &()) -> Element<()> {
+    let words = cx.state("words", String::new);
+    let write = words.setter();
+    let lines = (0..60).map(|line| text(format!("line {line}")).height(20));
+    column()
+        .expand(1)
+        .child(input(words.get()).key("field").autofocus().on_change(move |text| write.set(text.to_owned())))
+        .child(scroll().key("lines").expand(1).children(lines))
+}
+
+fn written(cx: &mut Cx, _: &u8) -> Element<()> {
+    let layout = cx.state("layout", || Dock::tabs(["written", "other"]));
+    let panels = vec![
+        Panel::new("written", "Written", component(editor, ())).closes(),
+        Panel::new("other", "Other", component(counter, ())),
+    ];
+    let shown = dock(DockProps::new("dock", layout.get().clone(), panels, Callback::Set(layout.setter())));
+    let again = text("again").key("again").on_press(layout.set(Dock::tabs(["written", "other"])));
+    column().size(400, 400).child(again).child(shown)
+}
+
+#[test]
+fn a_tab_behind_another_keeps_what_was_typed_scrolled_and_undone() {
+    let mut ui = Ui::new(Size::new(400.0, 400.0), component(written, 0));
+    assert!(ui.find("count").is_none(), "one that hasn't been opened isn't made");
+    ui.type_text("kept");
+    let middle = ui.rect("lines").center();
+    ui.scroll_by(middle, 200.0);
+    ui.run(0.5);
+    let scrolled = ui.scroll_offset("lines");
+    assert!(scrolled > 100.0, "{scrolled}");
+    let before = ui.visible_texts();
+    ui.click_key("dock-tab-other");
+    let behind = ui.visible_texts();
+    assert!(behind.contains(&"count 0".to_owned()) && !behind.contains(&"kept".to_owned()), "{behind:?}");
+    assert!(ui.access_tree().iter().all(|node| node.key.as_deref() != Some("field")));
+    ui.type_text("lost");
+    ui.click_key("count");
+    ui.click_key("dock-tab-written");
+    assert_eq!((ui.visible_texts(), ui.scroll_offset("lines")), (before, scrolled));
+    ui.type_text("!");
+    assert!(
+        ui.visible_texts().contains(&"kept!".to_owned()),
+        "its field has the focus again: {:?}",
+        ui.visible_texts()
+    );
+    ui.run_text_command(TextCommand::Undo);
+    ui.run_text_command(TextCommand::Undo);
+    assert!(!ui.visible_texts().iter().any(|words| words.contains("kept")), "{:?}", ui.visible_texts());
+    ui.click_key("dock-tab-other");
+    assert!(ui.visible_texts().contains(&"count 1".to_owned()));
+}
+
+#[test]
+fn a_closed_tab_is_forgotten() {
+    let mut ui = Ui::new(Size::new(400.0, 400.0), component(written, 0));
+    ui.type_text("gone");
+    ui.click_key("dock-close-written");
+    ui.click_key("again");
+    assert!(!ui.visible_texts().contains(&"gone".to_owned()));
 }

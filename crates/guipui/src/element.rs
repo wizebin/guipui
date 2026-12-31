@@ -1100,6 +1100,13 @@ impl<M> Element<M> {
         self
     }
 
+    /// Leaves it out of the interface and keeps the state of all that's in it, as for a tab behind another. For anything but
+    /// a row of a list.
+    pub fn put_away(mut self, away: bool) -> Self {
+        self.style.put_away = away;
+        self
+    }
+
     /// A click, a tap, Enter, Space, or a controller's button. It takes the focus and says it's a button, unless told
     /// otherwise.
     pub fn on_press<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {

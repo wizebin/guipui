@@ -38,6 +38,10 @@ impl<M: Clone> Tree<M> {
         self.index.get(&id).map(|index| self.at(*index).size)
     }
 
+    pub(crate) fn holds(&self, id: NodeId) -> bool {
+        self.index.contains_key(&id)
+    }
+
     fn emit_floats(&self, bounds: Rect, [room, clear]: [Rect; 2], taken: &mut Taken<M>) {
         let mut next = 0;
         while let Some(Floating { index, parent, against }) = taken.floats.get(next).copied() {

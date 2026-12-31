@@ -1125,9 +1125,9 @@ impl<M: Clone> Ui<M> {
         }
         self.seen.retain(|_, seen| now - seen.last < MOTION_MEMORY);
         self.forget_edits();
-        let layout = &self.layout;
+        let tree = &self.tree;
         self.scrolls.retain(|(id, _), state| {
-            if layout.get(*id).is_some() {
+            if tree.holds(*id) {
                 state.seen = now;
             }
             now - state.seen < SCROLL_MEMORY

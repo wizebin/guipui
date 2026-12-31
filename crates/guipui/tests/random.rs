@@ -215,6 +215,7 @@ fn made(spec: &Spec) -> Element<()> {
         40..44 => element.selectable(),
         44..47 => element.autofocus(),
         47..50 => element.focus_scope(),
+        50..54 => element.put_away(true),
         _ => element,
     }
 }

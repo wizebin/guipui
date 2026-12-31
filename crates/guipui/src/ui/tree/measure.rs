@@ -42,8 +42,13 @@ impl<M: Clone> Tree<M> {
     }
 
     pub(super) fn in_flow(&self, child: usize) -> bool {
+        let style = &self.at(child).style;
+        !style.absolute && style.float.is_none() && self.is_present(child)
+    }
+
+    pub(super) fn is_present(&self, child: usize) -> bool {
         let node = self.at(child);
-        !node.style.absolute && node.style.float.is_none() && !matches!(node.kind, Kind::Hole)
+        !node.style.put_away && !matches!(node.kind, Kind::Hole)
     }
 
     pub(super) fn flow(&self, index: usize) -> Vec<Flowed> {

@@ -2,6 +2,11 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- **A tab in a `dock` keeps its state** while it's hidden.
+- **`.put_away(true)`** leaves an element out and keeps its state. `Style` has `put_away` too.
+
 ## 0.9.0
 
 - **A key belongs to the component that writes it**, also when another is given the element to show. So a page with a key keeps its state

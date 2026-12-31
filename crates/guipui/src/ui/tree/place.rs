@@ -69,8 +69,7 @@ impl<M: Clone> Tree<M> {
             }
             Kind::Stack => {
                 for child in self.at(index).children.clone() {
-                    let below = self.at(child);
-                    if !matches!(below.kind, Kind::Hole) && below.style.float.is_none() && !below.style.absolute {
+                    if self.in_flow(child) {
                         self.place_overlaid(child, area.inner, style.align, pass);
                     }
                 }
@@ -142,7 +141,7 @@ impl<M: Clone> Tree<M> {
             return;
         }
         for child in node.children.clone() {
-            if self.at(child).style.float.is_none() {
+            if self.at(child).style.float.is_none() || !self.is_present(child) {
                 continue;
             }
             self.place_float(child, pass);
@@ -186,7 +185,7 @@ impl<M: Clone> Tree<M> {
     fn place_absolute(&mut self, index: usize, area: Area, pass: Pass) {
         for child in self.at(index).children.clone() {
             let node = self.at(child);
-            if node.style.absolute && node.style.float.is_none() && !matches!(node.kind, Kind::Hole) {
+            if node.style.absolute && node.style.float.is_none() && self.is_present(child) {
                 self.place_overlaid(child, area.outer, Align::Start, pass);
                 self.at_mut(child).pinned = (true, true);
             }
