@@ -34,7 +34,7 @@ It needs Rust 1.92 or later, and on Linux the headers of `libudev` for controlle
 It isn't on crates.io yet, so cargo gets it from here:
 
 ```sh
-cargo add --git https://github.com/wizebin/guipui --tag v0.12.1 guipui guipui-macros guipui-widgets guipui-window
+cargo add --git https://github.com/wizebin/guipui --tag v0.13.0 guipui guipui-macros guipui-widgets guipui-window
 ```
 
 ```rust

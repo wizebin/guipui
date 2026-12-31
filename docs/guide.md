@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.12.1 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.13.0 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -18,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.13.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.13.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.13.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.12.1", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.13.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -343,7 +343,10 @@ title. Work on other threads may be done before the next line or not, so wait fo
 - **The pointer:** `bench.act(|ui| ui.hover(point))` moves it without a press, and `ui.hover_key("name")` to something with a key.
   `ui.drag(from, to, 8)` drags a finger there over 8 frames, and `ui.drag_mouse` a mouse.
 - **A phone's clock and bar:** [mobile.md](mobile.md#trying-it-in-a-test) says how to have them there.
-- **A `viewport`** is empty in a picture until `bench.draw(seconds)` has drawn it. [Making a game](#making-a-game) has more.
+- **A `viewport`** is empty in a picture until `bench.draw(seconds)` has drawn it. [Making a game](#making-a-game) has more. Only
+  `bench.run(seconds)` moves what's animated in the interface.
+- **Two clicks in one place** are a double press, as no time goes by between them: `bench.run(1.0)` in between makes them two.
+- **Copying and pasting** needs `bench.ui.set_platform(MemoryClipboard::default())`.
 - **Letters** are all taken to be as wide as each other, so that a test comes out the same on every computer. `Bench::with_fonts` has the
   window's own instead, for pictures: `bench.picture(2.0).save_png("page.png")`. Without a `Bench`,
   `Window::load_fonts` gives them.
@@ -381,7 +384,7 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
 | `Point`, `Size`, `Rect`, `Insets`, `Axis`, `Edge` | `guipui::geometry` |
-| `Length`, `Align`, `Justify`, `Float` | `guipui::style` |
+| `Length`, `Align`, `Justify`, `Float`, `TextAlign` | `guipui::style` |
 | `Color`, `Paint`, `Transform` | `guipui::paint` |
 | `canvas`, `svg`, `image`, `viewport`, `native` | `guipui::element` |
 | `Canvas`, `Painter`, `Path` | `guipui::paint::canvas` |
@@ -550,7 +553,15 @@ table is only made again when it changes. Rows are counted without the headings,
 `files-cell-50-Size`, with the key of its row if there's a `row_key`, and of its column. `props.cell_key(cell)` makes one. `ui.scroll_of("files")` says
 what part of it is in view. With a `row_key`, what's selected goes with its row as the rows are sorted.
 
+A table that's large and changes often is best given a handle to its data that's equal while a revision is, so that comparing it costs nothing.
+`cell_style` gives a cell's words another colour or weight, and `own_cell` shows something else there.
+
 To edit a cell, have `own_cell` give a field for the one that's `editing`, and give the focus back to the cell with `focus_key` as it ends.
+`on_open` hears a double press and F2, and Enter where there's no `on_pick`. `on_type` hears what's typed on a cell, to begin a field with.
+
+While a cell has the focus, the table takes the arrows, Page Up and Down, Home and End, and Command or Control with an arrow, Home or End, all of
+them with Shift to select more, and Command or Control with A and C. The rest, such as Delete and pasting, is for `.on_key(..)` and
+`.shortcut(..)` on the table.
 `on_move_column` gets a `Moved`, and `moved.apply(&mut columns)` does it.
 
 ## Drag things about
@@ -734,6 +745,10 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 - It's called each time the window draws, and its picture is kept in between: with nothing new to show it can do nothing, unless
   `frame.fresh`. Make pipelines and textures again when `frame.new_device`: the GPU can be reset. Returning true draws again straight away, for something moving.
 - To redraw when the scene changes, set a new root, as for any other change.
+- It's drawn from this frame's layout, so what `on_scrolled` tells is in time for it.
+- Elements with the same `viewport(id)` show one picture, as large as the first of them, and none is drawn while none is in view. So for
+  something in each of many cells, draw all of them into one, and give each cell a `.clip()` around the whole picture, moved with negative
+  margins to its part.
 - `frame.picture(id, width, height)` is another texture to draw into, which `image(id)` shows in the interface: a portrait, or a map.
 - `on_pointer` follows drags over it, with a `phase` of `Down`, `Move` or `Up`. An `Up` is `cancelled` when a call or a swipe from the screen's edge took the finger away, so don't throw or drop anything then.
   Besides that, `on_button` drags with another button, `on_scroll` takes the wheel for zooming, and `on_move` says where the pointer is. Put them on a
@@ -1407,7 +1422,8 @@ fn update(&mut self, message: Msg) {
 ```
 
 Changes with the same `run` are undone as one until `end_run_at`, which belongs in `.on_let_go(..)` around the sliders and `number_field`s that
-make them, and leaves no step if nothing is different after all. `undo_label()` is for a menu, as in "Undo Resize". It keeps 300 steps; `most_steps` and `most_weight` change that, and
+make them, and leaves no step if nothing is different after all. For a history of only what each step changed, `undo_with` and `redo_with`
+are given that to put back, and take what was there instead. `undo_label()` is for a menu, as in "Undo Resize". It keeps 300 steps; `most_steps` and `most_weight` change that, and
 `rejoins` lets a run go on if the same thing changes again soon after.
 
 ### Styled text
@@ -1676,7 +1692,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.12.1 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.13.0 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```

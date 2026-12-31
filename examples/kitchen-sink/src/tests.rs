@@ -390,6 +390,14 @@ fn plants_are_sorted_and_renamed_in_the_table() {
     driven.run(0.1);
     let shown = driven.ui.visible_texts();
     assert!(shown.iter().any(|text| text.contains("Aster") && text.contains("Clover")), "{shown:?}");
+    driven.ui.focus_key("plants-cell-2-Plant");
+    driven.run(0.1);
+    driven.event(Event::Text("O".to_owned()));
+    driven.run(0.1);
+    driven.event(Event::Text("ak".to_owned()));
+    driven.event(Event::Key(Key::Enter));
+    driven.run(0.1);
+    assert!(driven.ui.visible_texts().iter().any(|text| text == "Oak"), "typing on a cell writes over it");
     driven.click("plants-heading-3");
     driven.click("plants-heading-3");
     assert!(driven.ui.visible_texts().iter().any(|text| text == "99.9"));

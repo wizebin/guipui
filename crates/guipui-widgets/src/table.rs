@@ -7,12 +7,13 @@ use guipui::access::Role;
 use guipui::component::{
     Action, Callback, Cx, Function, IntoAction, Setter, component, copy_with, focus_key, scroll_to_cell,
 };
-use guipui::element::{Element, column, grid, row, text};
+use guipui::element::{Element, column, grid, rich, row, text};
 use guipui::event::{CellEvent, Direction, ItemOver, Key, PointerEvent, PointerPhase, Shortcut};
 use guipui::geometry::{Axis, Insets, Point};
 use guipui::paint::{Border, Color, Paint, Sides};
 use guipui::platform::Cursor;
 use guipui::style::{Align, Length, TextAlign};
+use guipui::text::rich::{RichText, TextStyle};
 use guipui::tracks::Tracks;
 use guipui::ui::layout::Place;
 
@@ -177,6 +178,8 @@ pub struct TableProps<M> {
     /// What a row is known by, so that the focus and what the table remembers as selected go with it as rows are sorted or put
     /// in between. It's its place otherwise.
     pub row_key: Option<Function<usize, Arc<str>>>,
+    /// How a cell's words look where that differs from the rest, as red for a loss.
+    pub cell_style: Option<Function<Cell, TextStyle>>,
     /// Shown in a cell instead of its words, where it gives something: a picture, a button, words further in, or a field
     /// while it's edited. It has the whole of the cell.
     pub own_cell: Option<OwnCell<M>>,
@@ -190,8 +193,10 @@ pub struct TableProps<M> {
     pub on_select: Callback<Selection, M>,
     /// A cell that's pressed, or chosen with Enter.
     pub on_pick: Callback<Cell, M>,
-    /// A cell that's pressed twice, or F2 on it, as for editing it.
+    /// A cell that's pressed twice, or F2 on it, as for editing it. Enter too, if there's no `on_pick`.
     pub on_open: Callback<Cell, M>,
+    /// What's typed while a cell has the focus, as for editing it from there.
+    pub on_type: Callback<(Cell, String), M>,
     /// A right click on a cell, and where a menu would go.
     pub on_menu: Callback<(Point, Cell), M>,
     /// The column with an arrow by its title.
@@ -219,6 +224,7 @@ impl<M> TableProps<M> {
             row_height: 30.0,
             pinned: 0,
             row_key: None,
+            cell_style: None,
             own_cell: None,
             editing: None,
             selects: Selects::default(),
@@ -226,6 +232,7 @@ impl<M> TableProps<M> {
             on_select: Callback::Nothing,
             on_pick: Callback::Nothing,
             on_open: Callback::Nothing,
+            on_type: Callback::Nothing,
             on_menu: Callback::Nothing,
             sorted: None,
             on_sort: Callback::Nothing,
@@ -253,6 +260,7 @@ impl<M> Clone for TableProps<M> {
             row_height: self.row_height,
             pinned: self.pinned,
             row_key: self.row_key.clone(),
+            cell_style: self.cell_style.clone(),
             own_cell: self.own_cell.clone(),
             editing: self.editing,
             selects: self.selects,
@@ -260,6 +268,7 @@ impl<M> Clone for TableProps<M> {
             on_select: self.on_select.clone(),
             on_pick: self.on_pick.clone(),
             on_open: self.on_open.clone(),
+            on_type: self.on_type.clone(),
             on_menu: self.on_menu.clone(),
             sorted: self.sorted,
             on_sort: self.on_sort.clone(),
@@ -280,6 +289,7 @@ impl<M> PartialEq for TableProps<M> {
             && self.row_height == other.row_height
             && self.pinned == other.pinned
             && self.row_key == other.row_key
+            && self.cell_style == other.cell_style
             && self.own_cell == other.own_cell
             && self.editing == other.editing
             && self.selects == other.selects
@@ -287,6 +297,7 @@ impl<M> PartialEq for TableProps<M> {
             && self.on_select == other.on_select
             && self.on_pick == other.on_pick
             && self.on_open == other.on_open
+            && self.on_type == other.on_type
             && self.on_menu == other.on_menu
             && self.sorted == other.sorted
             && self.on_sort == other.on_sort
@@ -567,7 +578,12 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         let own = props.own_cell.as_ref().and_then(|own| own.call(at));
         let bare = own.is_some();
         let words = || {
-            let shown = text(props.cells.at(place, across)).font_size(theme.text_size - 1.0).color(theme.text);
+            let said = props.cells.at(place, across);
+            let shown = match &props.cell_style {
+                Some(style) => rich(RichText::new().styled(said, style.call(at))),
+                None => text(said),
+            };
+            let shown = shown.font_size(theme.text_size - 1.0).color(theme.text);
             let shown = shown.truncate().expand(1);
             if props.columns[across].numeric { shown.even_digits().text_align(TextAlign::End) } else { shown }
         };
@@ -603,8 +619,12 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
                 let chosen = moved.then(|| arrived.select(Selection::cell(place, across)));
                 (focus.set(has.then_some(Focused::Cell)), chosen)
             })
-            .on_press(props.on_pick.call(at))
+            .when(!props.on_pick.is_nothing(), |cell| cell.on_press(props.on_pick.call(at)))
             .on_double_press(props.on_open.call(at))
+            .when(!props.on_type.is_nothing(), |cell| {
+                let typed = props.on_type.clone();
+                cell.on_text(move |words| typed.call((at, words.to_owned())))
+            })
             .when(!props.on_menu.is_nothing(), |cell| {
                 cell.on_context(move |point| {
                     let outside = (!asked.covers(at)).then(|| asked.select(Selection::cell(place, across)));
@@ -667,6 +687,9 @@ impl<M: Clone + Send + Sync + 'static> Made<M> {
         if props.selects != Selects::Nothing {
             let copied = self.clone();
             table = table.shortcut(Shortcut::main(Key::Character('c')), copy_with(move || copied.copied()));
+        }
+        if props.on_pick.is_nothing() && !props.on_open.is_nothing() {
+            table = table.shortcut(Shortcut::new(Key::Enter), props.on_open.call(at));
         }
         table.shortcut(Shortcut::new(Key::Function(2)), props.on_open.call(at))
     }

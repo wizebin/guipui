@@ -4,6 +4,7 @@ use std::sync::Arc;
 use guipui::component::{Callback, Cx, Function, Setter, focus_key};
 use guipui::element::{Element, column, text};
 use guipui::style::Float;
+use guipui::text::rich::TextStyle;
 use guipui_macros::component;
 use guipui_widgets::controls::field;
 use guipui_widgets::menu::{MenuItem, menu, popup};
@@ -76,6 +77,12 @@ impl Garden {
     }
 }
 
+/// The tallest stand out.
+fn style((theme, garden): &(Theme, Garden), at: Cell) -> TextStyle {
+    let tall = &*garden.columns[at.column].title == "Height" && height(garden.plants[at.row]) >= 900;
+    if tall { TextStyle::new().bold().color(theme.accent) } else { TextStyle::new() }
+}
+
 fn height(plant: usize) -> usize {
     plant * 37 % 1000
 }
@@ -112,7 +119,16 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         let named = &*garden.columns[at.column].title == "Plant";
         named.then(|| (change.update(move |garden| garden.editing = Some(at)), focus_key("name")))
     });
+    let begin = Callback::with((change, now.clone()), |(change, garden), (at, typed): (Cell, String)| {
+        let named = &*garden.columns[at.column].title == "Plant";
+        let begun = change.update(move |garden| {
+            garden.editing = Some(at);
+            garden.rename(&typed);
+        });
+        named.then(|| (begun, focus_key("name")))
+    });
     let plants = table(TableProps {
+        cell_style: Some(Function::with((theme, now.clone()), style)),
         own_cell: Some(Function::with((theme, now.clone(), change), edited)),
         editing: now.editing,
         selects: Selects::Block,
@@ -120,6 +136,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         pinned: 1,
         on_pick: pick,
         on_open: edit,
+        on_type: begin,
         on_menu: Callback::with(asked.setter(), |asked: &Setter<_>, at| asked.set(Some(at))),
         on_sort: Callback::with(change, |change, by| change.update(move |garden| garden.sort(by))),
         on_move_column: Callback::with(change, |change, moved: Moved| {

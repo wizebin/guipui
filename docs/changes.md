@@ -2,6 +2,12 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.13.0
+
+- **`cell_style`** in `TableProps` gives a cell's words another colour or weight.
+- **`on_type`** in `TableProps` hears what's typed on a cell, and `on_open` hears Enter where there's no `on_pick`.
+- **`history.undo_with(..)`** and `redo_with` are for a history of what each step changed, rather than of the whole document.
+
 ## 0.12.1
 
 - **Undo and redo** in a field with nothing to undo or redo are left to your commands, as after a `number_field` is dragged.

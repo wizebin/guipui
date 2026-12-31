@@ -5,7 +5,10 @@ use guipui::component::{Callback, Function};
 use guipui::element::{Element, column, input, row};
 use guipui::event::{Direction, Event, Key, PointerId, PointerKind, Shortcut};
 use guipui::geometry::{Point, Size};
+use guipui::paint::Color;
+use guipui::paint::display::DrawCommand;
 use guipui::platform::MemoryClipboard;
+use guipui::text::rich::TextStyle;
 use guipui::ui::Ui;
 use guipui_widgets::reorder::Moved;
 use guipui_widgets::table::{Cell, Cells, Column, Order, Selection, Selects, TableProps, table};
@@ -15,6 +18,7 @@ enum Msg {
     Selected(Selection),
     Picked(Cell),
     Opened(Cell),
+    Typed((Cell, String)),
     Sorted((usize, Order)),
     Moved(Moved),
 }
@@ -234,4 +238,40 @@ fn a_press_on_the_line_between_two_cells_is_on_one_of_them() {
     let messages = drag(&mut ui, (101.0, 61.0), (101.0, 61.0));
     assert_eq!(messages, [block((2, 1), (2, 1))]);
     assert_eq!(ui.focused_key().as_deref(), Some("files-cell-2-size"));
+}
+
+#[test]
+fn a_cell_is_opened_with_enter_and_typed_in() {
+    let mut ui =
+        made(TableProps { on_open: Callback::new(Msg::Opened), on_type: Callback::new(Msg::Typed), ..props(10) });
+    let at = Cell::new(1, 1);
+    ui.click_key("files-cell-1-size");
+    assert_eq!(ui.press(Key::Enter).messages, [Msg::Opened(at)]);
+    assert_eq!(ui.type_text("7").messages, [Msg::Typed((at, "7".to_owned()))]);
+    ui.press(Key::Down);
+    assert_eq!(ui.type_text(" ").messages, [Msg::Typed((Cell::new(2, 1), " ".to_owned()))]);
+
+    let mut ui =
+        made(TableProps { on_open: Callback::new(Msg::Opened), on_pick: Callback::new(Msg::Picked), ..props(10) });
+    ui.click_key("files-cell-1-size");
+    assert_eq!(ui.press(Key::Enter).messages, [Msg::Picked(at)]);
+}
+
+#[test]
+fn only_the_words_of_a_cell_can_look_another_way() {
+    let red = Color::srgb(1.0, 0.0, 0.0);
+    let style = Function::with(red, |red: &Color, at: Cell| match at.row {
+        1 => TextStyle::new().color(*red),
+        _ => TextStyle::new(),
+    });
+    let mut ui = made(TableProps { cell_style: Some(style), ..props(10) });
+    let list = ui.display_list();
+    let reddened = list.iter().filter_map(|command| match command {
+        DrawCommand::Text { content, .. } => {
+            let spans = content.spans.as_ref()?;
+            spans.iter().any(|span| span.style.color == Some(red)).then(|| content.text.to_string())
+        }
+        _ => None,
+    });
+    assert_eq!(reddened.collect::<Vec<String>>(), ["1:0", "1:1", "1:2"]);
 }

@@ -89,3 +89,19 @@ fn a_run_that_came_to_nothing_is_no_step() {
     history.end_run_at(&1);
     assert_eq!((history.undo(2), history.undo(1)), (Some(1), Some(0)));
 }
+
+#[test]
+fn steps_can_be_only_what_changed() {
+    let mut cells = [1, 2, 3];
+    let mut history = History::default();
+    let mut set = |history: &mut History<(usize, i32)>, place: usize, to: i32| {
+        history.record("Edit", (place, std::mem::replace(&mut cells[place], to)));
+        cells
+    };
+    set(&mut history, 0, 10);
+    let mut cells = set(&mut history, 2, 30);
+    let mut swap = |(place, value): (usize, i32)| (place, std::mem::replace(&mut cells[place], value));
+    assert!(history.undo_with(&mut swap) && history.undo_with(&mut swap) && !history.undo_with(&mut swap));
+    assert!(history.redo_with(&mut swap));
+    assert_eq!(cells, [10, 2, 3]);
+}

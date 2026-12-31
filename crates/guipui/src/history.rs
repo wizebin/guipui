@@ -1,4 +1,4 @@
-//! Undo and redo, for a document that can be kept whole at each step.
+//! Undo and redo, for a document that can be kept whole at each step, or for what each step changed.
 //!
 //! ```
 //! use guipui::history::{Change, History};
@@ -182,6 +182,22 @@ impl<State> History<State> {
         let Step { label, weight, state } = self.future.pop()?;
         self.past.push_back(Step { label, weight, state: now });
         Some(state)
+    }
+
+    /// As `undo`, for a `State` that's only what a step changed: `swap` puts it back, and gives what was there instead. False with
+    /// nothing to undo.
+    pub fn undo_with(&mut self, swap: impl FnOnce(State) -> State) -> bool {
+        self.run = None;
+        let Some(Step { label, weight, state }) = self.past.pop_back() else { return false };
+        self.future.push(Step { label, weight, state: swap(state) });
+        true
+    }
+
+    pub fn redo_with(&mut self, swap: impl FnOnce(State) -> State) -> bool {
+        self.run = None;
+        let Some(Step { label, weight, state }) = self.future.pop() else { return false };
+        self.past.push_back(Step { label, weight, state: swap(state) });
+        true
     }
 
     pub fn can_undo(&self) -> bool {
