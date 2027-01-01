@@ -9,7 +9,7 @@ use std::any::TypeId;
 
 use crate::component::{Cx, Provided, Render, Screen, States};
 use crate::element::handlers::Handlers;
-use crate::element::{Element, InputContent, Motion, Shading, TextContent, TextEntry};
+use crate::element::{Element, InputContent, Motion, PartMotion, Shading, TextContent, TextEntry};
 use crate::geometry::{Axis, Insets, Point, Rect, Size};
 use crate::group::Group;
 use crate::id::{IdMap, NodeId, made_by};
@@ -96,6 +96,7 @@ pub struct Props {
     pub blocks_pointer: bool,
     pub keeps_drags: bool,
     pub motion: Option<Motion>,
+    pub part_motion: Option<PartMotion>,
     pub transform: Option<Transform>,
     pub group: Option<Group>,
     pub clips: bool,

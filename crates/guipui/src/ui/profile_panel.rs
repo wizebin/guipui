@@ -63,7 +63,7 @@ fn words(text: impl Into<String>, weight: u16, align: TextAlign) -> TextContent 
 
 fn say(rect: Rect, text: impl Into<String>, color: Color, align: TextAlign) -> DrawCommand {
     let down = ((rect.height - SMALL * 1.2) * 0.5).max(0.0);
-    DrawCommand::Text { rect: Rect { y: rect.y + down, ..rect }, content: words(text, 400, align), color }
+    DrawCommand::Text { rect: Rect { y: rect.y + down, ..rect }, content: words(text, 400, align), color, part: None }
 }
 
 fn laid_along(frame: &Frame) -> Vec<(f32, &Span)> {

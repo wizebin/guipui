@@ -1,18 +1,18 @@
 //! The list of things to draw that a renderer is given.
 
 use std::iter::successors;
-use std::ops::Index;
+use std::ops::{Index, Range};
 
-use crate::element::{MotionInput, Shading, TextContent};
+use crate::element::{MotionInput, Part, PartMotion, Shading, TextContent};
 use crate::geometry::{Axis, Insets, Point, Rect};
 use crate::id::NodeId;
 use crate::native::Natives;
 use crate::paint::image::ImageSource;
-use crate::paint::layers::{extent, reaches_corner};
+use crate::paint::layers::{LETTER_OVERHANG, extent, grown, reaches_corner};
 use crate::paint::projection::Projection;
 use crate::paint::shader::Effect;
 use crate::paint::stroke::Strokes;
-use crate::paint::{Blend, Border, Color, Corners, Gradient, Paint, Pose, Sides};
+use crate::paint::{Blend, Border, Color, Corners, Gradient, Paint, Pose, Shadow, Sides, Transform};
 use crate::text::rich::Spans;
 use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, EVERYWHERE, Layout, Node, ScrollInfo};
@@ -34,6 +34,8 @@ pub enum DrawCommand {
         rect: Rect,
         content: TextContent,
         color: Color,
+        /// The bytes of it that are drawn, which is all of it with none. They are where they'd be in the whole.
+        part: Option<Range<usize>>,
     },
     Image {
         rect: Rect,
@@ -120,12 +122,15 @@ pub struct Interaction<'a> {
     pub under: &'a dyn Fn(usize) -> Vec<(Rect, Color)>,
     /// How much room a field gives its text to lie in, which is no end of it for one that scrolls sideways.
     pub wide: &'a dyn Fn(usize) -> f32,
+    /// The parts of a text that are moved by themselves, and where they are.
+    pub parts: &'a dyn Fn(NodeId) -> Vec<(Range<usize>, Rect)>,
     pub editing: Vec<Editing>,
     pub scrollbars: Option<Scrollbars>,
     pub bar: &'a dyn Fn(NodeId, Axis) -> Bar,
     pub pointer: Option<Point>,
     pub pressed_at: Option<(Point, f32)>,
     pub less_motion: bool,
+    pub scale: f32,
     pub still: &'a dyn Fn(NodeId) -> bool,
     /// Whether to leave room for the views of `native`, which are behind the window.
     pub natives: &'a Natives,
@@ -255,6 +260,7 @@ fn input_of<M>(node: &Node<M>, interaction: &Interaction) -> MotionInput {
         hovered: interaction.hovered == Some(node.id),
         pressed: interaction.pressed == Some(node.id),
         size: node.rect.size(),
+        scale: interaction.scale,
         pointer: interaction.pointer.map(|pointer| pointer - corner),
         pressed_at: interaction.pressed_at.map(|(position, time)| (position - corner, time)),
         less_motion: interaction.less_motion,
@@ -269,12 +275,100 @@ pub fn effect_of<M>(node: &Node<M>, interaction: &Interaction) -> Option<Effect>
 }
 
 pub fn pose_of<M>(node: &Node<M>, interaction: &Interaction) -> Option<Pose> {
-    let moved = node.motion.as_ref().map(|motion| {
-        let input = input_of(node, interaction);
-        let rested = input.less_motion.then(|| motion(&MotionInput { age: LONG_AFTER, ..input }));
-        rested.filter(|pose| pose.settled).unwrap_or_else(|| motion(&input))
-    });
-    moved.or(node.transform.map(|transform| transform.settled()))
+    let moved = node.motion.as_ref().map(|motion| moved_by(&**motion, &input_of(node, interaction)));
+    let pose = moved.or(node.transform.map(|transform| transform.settled()));
+    if node.part_motion.is_none() {
+        return pose;
+    }
+    let pose = pose.unwrap_or(Transform::NONE.settled());
+    let settled = pose.settled && part_poses(node, interaction).iter().all(|(.., pose)| pose.settled);
+    Some(Pose { settled, ..pose })
+}
+
+fn moved_by(motion: &dyn Fn(&MotionInput) -> Pose, input: &MotionInput) -> Pose {
+    let rested = input.less_motion.then(|| motion(&MotionInput { age: LONG_AFTER, ..*input }));
+    rested.filter(|pose| pose.settled).unwrap_or_else(|| motion(input))
+}
+
+fn part_poses<M>(node: &Node<M>, interaction: &Interaction) -> Vec<(Range<usize>, Rect, Pose)> {
+    let Some(PartMotion { motion, .. }) = &node.part_motion else { return Vec::new() };
+    let whole = input_of(node, interaction);
+    let parts = (interaction.parts)(node.id);
+    let of = parts.len();
+    let posed = |(at, (part, rect)): (usize, (Range<usize>, Rect))| {
+        let corner = Point::new(rect.x - node.rect.x, rect.y - node.rect.y);
+        let input = MotionInput {
+            size: rect.size(),
+            pointer: whole.pointer.map(|pointer| pointer - corner),
+            pressed_at: whole.pressed_at.map(|(position, time)| (position - corner, time)),
+            ..whole
+        };
+        let pose = moved_by(&|input| motion(input, Part { at, of }), &input);
+        (part, rect, pose)
+    };
+    parts.into_iter().enumerate().map(posed).collect()
+}
+
+struct Words<'a> {
+    room: Rect,
+    content: &'a TextContent,
+    color: Color,
+    shadow: Option<Shadow>,
+}
+
+impl Words<'_> {
+    fn write(&self, parts: Vec<(Range<usize>, Rect, Pose)>, commands: &mut Vec<DrawCommand>) {
+        if parts.iter().all(|(.., pose)| *pose == Transform::NONE.settled()) {
+            commands.extend(self.shadow.map(|shadow| self.cast(shadow, None)));
+            return commands.push(self.letters(None));
+        }
+        let marked = self.content.spans.as_ref().is_some_and(Spans::marked);
+        // What's over something else fades as one with it.
+        let layered = |pose: &Pose| (self.shadow.is_some() || marked) && pose.transform.opacity < 1.0;
+        let push = |rect: &Rect, pose: &Pose, opacity: f32| {
+            let transform = pose.transform.projection(rect);
+            DrawCommand::PushTransform { transform, opacity, still: pose.settled }
+        };
+        // Under all the letters, as when they rest.
+        if let Some(shadow) = self.shadow {
+            for (part, rect, pose) in parts.iter().filter(|(.., pose)| !layered(pose)) {
+                commands.extend([push(rect, pose, 1.0), self.cast(shadow, Some(part)), DrawCommand::PopTransform]);
+            }
+        }
+        for (part, rect, pose) in &parts {
+            let opacity = pose.transform.opacity.clamp(0.0, 1.0);
+            if layered(pose) {
+                let layer = Layered { area: self.reach(rect, marked), shape: None, opacity, blend: Blend::Normal };
+                commands.extend([push(rect, pose, 1.0), DrawCommand::PushLayer(Box::new(layer))]);
+                commands.extend(self.shadow.map(|shadow| self.cast(shadow, Some(part))));
+                commands.extend([self.letters(Some(part)), DrawCommand::PopLayer]);
+            } else {
+                commands.extend([push(rect, pose, opacity), self.letters(Some(part))]);
+            }
+            commands.push(DrawCommand::PopTransform);
+        }
+    }
+
+    /// Where a part draws. What marks it goes on under the spaces beside it, which its own `rect` leaves out.
+    fn reach(&self, rect: &Rect, marked: bool) -> Rect {
+        let along = if marked { Rect::new(self.room.x, rect.y, self.room.width, rect.height) } else { *rect };
+        let own = grown(&rect.around(&along), self.content.size.max(rect.height) * LETTER_OVERHANG);
+        self.shadow.map_or(own, |shadow| own.around(&own.translate(shadow.offset)))
+    }
+
+    fn cast(&self, shadow: Shadow, part: Option<&Range<usize>>) -> DrawCommand {
+        let spans = self.content.spans.as_ref().map(Spans::in_shadow);
+        DrawCommand::Text {
+            rect: self.room.translate(shadow.offset),
+            content: TextContent { spans, ..self.content.clone() },
+            color: shadow.color,
+            part: part.cloned(),
+        }
+    }
+
+    fn letters(&self, part: Option<&Range<usize>>) -> DrawCommand {
+        DrawCommand::Text { rect: self.room, content: self.content.clone(), color: self.color, part: part.cloned() }
+    }
 }
 
 /// Where each node is moved to, worked out for only those that move something.
@@ -609,17 +703,9 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing) -> 
                             border: None,
                         });
                     }
-                    if let Some(shadow) = paint.shadow {
-                        let rect = inner.translate(shadow.offset);
-                        let content =
-                            TextContent { spans: content.spans.as_ref().map(Spans::in_shadow), ..content.clone() };
-                        commands.push(DrawCommand::Text { rect, content, color: shadow.color });
-                    }
-                    commands.push(DrawCommand::Text {
-                        rect: inner,
-                        content: content.clone(),
-                        color: paint.color.unwrap_or(node.ink),
-                    });
+                    let color = paint.color.unwrap_or(node.ink);
+                    let words = Words { room: inner, content, color, shadow: paint.shadow };
+                    words.write(part_poses(node, interaction), commands);
                 }
                 Content::Input(content) if redact && content.masked => {}
                 Content::Input(content) => {
@@ -657,6 +743,7 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing) -> 
                         rect: Rect::new(origin.x, origin.y, wide, size),
                         content: shown,
                         color: ink,
+                        part: None,
                     });
                     if let Some((_, part)) = composed {
                         let under = Rect::new(origin.x + part.x, origin.y + part.bottom(), part.width, 1.0);

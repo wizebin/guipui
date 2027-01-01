@@ -1,6 +1,7 @@
 //! A display list as triangles.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use guipui::element::TextContent;
@@ -240,7 +241,7 @@ impl Builder<'_> {
             DrawCommand::Gradient { rect, gradient, radius } => {
                 self.rect(rect, gradient.from, Some(*gradient), radius, None)
             }
-            DrawCommand::Text { rect, content, color } => self.text(rect, content, *color)?,
+            DrawCommand::Text { rect, content, color, part } => self.text(rect, content, *color, part.as_ref())?,
             DrawCommand::Image { rect, source, radius } => self.image(rect, source, radius)?,
             DrawCommand::Shadow { rect, color, radius, blur } => self.shadow(rect, *color, radius, *blur),
             DrawCommand::Strokes { corner, strokes } => {
@@ -567,14 +568,20 @@ impl Builder<'_> {
         (area, [left / size, top / size, right / size, bottom / size])
     }
 
-    fn text(&mut self, rect: &Rect, content: &TextContent, color: Color) -> Result<(), AtlasFull> {
+    fn text(
+        &mut self,
+        rect: &Rect,
+        content: &TextContent,
+        color: Color,
+        part: Option<&Range<usize>>,
+    ) -> Result<(), AtlasFull> {
         let Placing { clip, transform, opacity, .. } = self.placing();
         let seen = transform.is_identity().then(|| clip.rect());
         let cut = clip.rect();
         let near = Rect::new(cut.x - 2.0, cut.y - 2.0, cut.width + 4.0, cut.height + 4.0);
         let lettering = Lettering::new(&self.placing(), rect, content, self.scale);
         let detail = lettering.detail;
-        let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen);
+        let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen, part);
         for (rect, fill) in &placed.behind {
             self.rect(&lettering.beside(rect), *fill, None, &Corners::ZERO, None);
         }

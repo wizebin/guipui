@@ -1,4 +1,4 @@
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{
     Affected, DrawCommand, Interaction, Moved, display_list, pose_of, redacted_list, settled_paint, transforms,
@@ -10,9 +10,12 @@ use crate::paint::shader::Overlay;
 use crate::profile;
 use crate::profile::Phase;
 use crate::text::fonts::Fonts;
+use crate::text::line::parts;
+use crate::ui::layout::Content;
 use crate::ui::layout::marks::Mark;
 use crate::ui::{Fade, Ui};
 use std::iter::successors;
+use std::ops::Range;
 
 const SETTLES: f64 = 0.1;
 
@@ -122,6 +125,7 @@ impl<M: Clone + 'static> Ui<M> {
         let age = |id: NodeId| seen.get(&id).map_or(0.0, |seen| (now - seen.first) as f32);
         read(&Interaction {
             less_motion: self.preferences.less_motion,
+            scale: self.scale(),
             focused: self.shown_focus(),
             hovered: self.hover,
             lifted: self.away(),
@@ -132,6 +136,7 @@ impl<M: Clone + 'static> Ui<M> {
             marked: &|index| self.marking(index),
             under: &|index| self.under_text(index),
             wide: &|index| self.wide(index),
+            parts: &|id| self.text_parts(id),
             editing: self.all_editing(),
             scrollbars: self.scrollbars,
             bar: &|id, axis| self.bar((id, axis)),
@@ -140,6 +145,16 @@ impl<M: Clone + 'static> Ui<M> {
             still: &|id| self.poses.get(&id).is_none_or(|(_, since)| now - since >= SETTLES),
             natives: &self.tree.natives,
         })
+    }
+
+    fn text_parts(&self, id: NodeId) -> Vec<(Range<usize>, Rect)> {
+        let found = self.layout.get(id).and_then(|node| Some((node, node.part_motion.as_ref()?)));
+        let Some((node, moved)) = found else { return Vec::new() };
+        let Content::Text(content) = &node.content else { return Vec::new() };
+        let room = node.content_rect();
+        let lines = self.measure.lines(content, room.width);
+        let parts = parts(&content.text, &lines, moved.each).into_iter();
+        parts.map(|(part, rect)| (part, rect.translate(Point::new(room.x, room.y)))).collect()
     }
 
     /// A picture of the whole interface, drawn on the CPU.

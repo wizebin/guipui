@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-guipui"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "guipui",
  "guipui-widgets",
@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "guipui"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "cosmic-text",
  "gif",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-2d"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1674,7 +1674,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-accesskit"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "accesskit 0.21.1",
  "accesskit 0.25.2",
@@ -1684,14 +1684,14 @@ dependencies = [
 
 [[package]]
 name = "guipui-gpu"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "guipui",
 ]
 
 [[package]]
 name = "guipui-host"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-hotkeys"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "global-hotkey",
  "guipui",
@@ -1714,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-macros"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "guipui",
  "proc-macro2",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-mcp"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "guipui",
  "guipui-macros",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-model"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1754,9 +1754,10 @@ dependencies = [
 
 [[package]]
 name = "guipui-sound"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "cpal",
+ "lewton",
  "log",
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",
@@ -1766,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-wgpu"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "bytemuck",
  "guipui",
@@ -1778,7 +1779,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-widgets"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "guipui",
  "guipui-widgets",
@@ -1788,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "guipui-window"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_android",
@@ -2129,6 +2130,17 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lewton"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "777b48df9aaab155475a83a7df3070395ea1ac6902f5cd062b8f2b028075c030"
+dependencies = [
+ "byteorder",
+ "ogg",
+ "tinyvec",
+]
 
 [[package]]
 name = "libc"
@@ -2875,6 +2887,15 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-core-location",
  "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "ogg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6951b4e8bf21c8193da321bcce9c9dd2e13c858fe078bf9054a288b419ae5d6e"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]

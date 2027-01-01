@@ -32,14 +32,28 @@ fn whole(source: &str) -> String {
     format!("{source}\n{AROUND}")
 }
 
+/// What's wrong with the source of an `Effect`.
 pub fn problem_in(source: &str) -> Option<String> {
-    let whole = whole(source);
-    let module = match parse_str(&whole) {
+    problem_within(source, &whole(source))
+}
+
+/// What's wrong with an application's WGSL, which `source` begins with.
+pub fn problem_within(own: &str, source: &str) -> Option<String> {
+    let module = match parse_str(source) {
         Ok(module) => module,
-        Err(problem) => return Some(problem.emit_to_string(&whole)),
+        Err(problem) => return Some(problem.emit_to_string(source)),
     };
+    // wgpu would only find these as it makes a pipeline, and end the application.
+    let bound = module.global_variables.iter().filter(|(_, variable)| variable.binding.is_some());
+    let bound = bound.map(|(handle, _)| module.global_variables.get_span(handle));
+    let overrides = module.overrides.iter().map(|(handle, _)| module.overrides.get_span(handle));
+    let asks = bound.chain(overrides).find(|span| span.to_range().is_some_and(|range| range.start < own.len()));
+    if let Some(span) = asks {
+        let line = span.location(source).line_number;
+        return Some(format!("line {line} asks for a `@group` or an `override`, which there's nothing to give"));
+    }
     let checked = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module);
-    checked.err().map(|problem| problem.emit_to_string(&whole))
+    checked.err().map(|problem| problem.emit_to_string(source))
 }
 
 fn pipeline(

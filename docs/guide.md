@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.15.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.16.0 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -18,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -409,7 +409,7 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `bars`, `safe_area`, `safe_edges` | `guipui_widgets::bars`, `guipui_widgets::safe_area` |
-| `pages`, `fade_edges` | `guipui_widgets::pages`, `guipui_widgets::fade` |
+| `changing`, `pages`, `fade_edges` | `guipui_widgets::changing`, `guipui_widgets::pages`, `guipui_widgets::fade` |
 | `menu`, `popup` | `guipui_widgets::menu` |
 | `select`, `combo`, `date_picker`, `menu_button`, `reorder`, `table`, `tree`, `dock`, `palette`, `line_chart`, `plane`, `scrollbar` | `guipui_widgets::select` and so on, each with its own name |
 | `Theme`, `Tint`, `theme(cx)` | `guipui_widgets::theme` |
@@ -436,7 +436,7 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `Problem`, `Flaw` | `guipui::ui::review`, with the `testing` feature |
 | `Store` | `guipui_window::store` |
 | `Buzz`, `Showing`, `Frames`, `RawInput` | `guipui_window` |
-| `Input`, `Action`, `By`, `Moves`, and `Steps` for a game | `guipui_window::held` |
+| `Input`, `Control`, `By`, `Moves`, and `Pace` for a game | `guipui_window::held` |
 | `RawKey`, `RawButton`, `RawTouch` | `guipui_window` |
 | `Live`, `run_live`, `live`, `Running` | `guipui_2d::live`, with the `live` feature |
 | `Frame`, `Draw` | `guipui_2d::frame` |
@@ -985,9 +985,9 @@ fn main() -> Result<(), RunError> {
 ```
 
 ```toml
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
-guipui-2d = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0", features = ["live"] }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0" }
+guipui-2d = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0", features = ["live"] }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.16.0" }
 ```
 
 - `step` is the rules. It's a sixtieth of a second on every screen, or as `steps` says.
@@ -1064,17 +1064,17 @@ On the web, pictures in the program hold up the page. Put large ones in the fold
 `step` is given an `Input`, which says what's held and what just happened:
 
 ```rust
-const JUMP: Action = Action::new(&[By::Place("Space"), By::Pad(PadButton::South)]);
+const JUMP: Control = Control::new(&[By::Place("Space"), By::Pad(PadButton::South)]);
 
 if input.just_pressed(&JUMP) && self.grounded {
     self.speed.y = -8.0;
 }
 ```
 
-- `is_down`, `just_pressed` and `just_let_go` take an `Action`, which lists all there is to do it by. However short a tap is, one step hears it.
+- `is_down`, `just_pressed` and `just_let_go` take a `Control`, which lists all there is to do it by. However short a tap is, one step hears it.
 - `By::Place("KeyW")` is a key by where it is, whatever letters a keyboard has, by [a browser's name for
   it](https://developer.mozilla.org/docs/Web/API/UI_Events/Keyboard_event_code_values). `By::Letter('p')` is one by what's on it, `By::Pad` a controller's button,
-  and `By::Mouse(RawButton::Left)` a mouse's, or a finger. `Action::from(vec![By::place(&name)])` is for one from your settings.
+  and `By::Mouse(RawButton::Left)` a mouse's, or a finger. `Control::from(vec![By::place(&name)])` is for one from your settings.
 - `input.arrows()` is which way the arrow keys, WASD or a controller point, no longer than 1.
 - `input.pointer()` is where the pointer is, and `camera.pointer(input)` where that is in the scene. Both are `None` until there's been one.
   `input.wheel()` is how far the wheel turned.
@@ -1137,6 +1137,80 @@ frame.draw(&self.ground);
 - `.y_up()` has `y` go up. Then `camera.way_of(input.arrows())` is which way the arrows point in the scene.
 - To have the interface at the size things are on the screen, set another camera, or `Camera::default()`.
 
+### Elements in a scene
+
+A scene is an element, so what's made of elements goes between two of them in a `stack`. A camera takes both along:
+
+```rust
+let camera = Camera::seeing(450.0).toward(self.player);
+stack()
+    .child(drawn(camera, |frame, camera| draw_room(frame, *camera)))
+    .child(camera.show((120.0, 80.0), tv)) // its corner is there, and it's as large as its units say
+    .child(drawn(camera, |frame, camera| draw_what_is_in_front(frame, *camera)))
+    .child(camera.pin(self.player + Point::new(0.0, -40.0), text("Miso")))
+```
+
+- `camera.pin(place, label)` keeps its size. The middle of its bottom edge is at the place.
+- `camera.show(corner, element)` has it turned, zoomed and moved with the scene, and pressed as it is. Have a unit be about a pixel, as its sizes come
+  out at whole units, and letters and borders are sized in units too.
+- What's inside of it can be anything: another scene with a camera of its own, a model, or a page with buttons.
+- For many at once, `stack().fill().motion(camera.motion())` is a layer of them, each `.absolute()` with its place as margins. Give words there a size, as
+  they only have the layer's width to be in.
+- For a camera that's worked out from an `Animated`, `.motion(move |input| look(along.get()).pose(input))`, and `frame.follow(along)` in the scene.
+
+### Light
+
+Light is a dark scene over the rest that multiplies it, with what shines added in it:
+
+```rust
+fn draw_light(frame: &mut Frame, lamp: &Point) {
+    frame.background(Color::srgb(0.2, 0.2, 0.35)); // how dark it is where nothing shines
+    frame.draw(circle(*lamp, 120.0, Color::srgb(1.0, 0.8, 0.5)).soft().adds());
+}
+
+stack().child(world).child(drawn(self.lamp, draw_light).blend(Blend::Multiply).decorative()).child(labels)
+```
+
+- It falls on whatever is under it, elements too. What's put after it isn't lit.
+- White leaves what's there as it is, so draw what glows by itself, as a screen or a flame, in the light in white as well. Light can be elements too: put
+  the `.blend` on a `stack` of the dark scene and a white box where a screen is.
+- Nothing gets brighter than it was. For that, put another scene over it with `Blend::Add`.
+- `.soft()` has a circle, a ring or a box fade from its middle to nothing at its edge. In black, it's a shadow.
+
+### A picture within a scene
+
+An element is over or under a whole scene. For a screen that's among the sprites of one, sorted, tinted and turned with them, show what's on it as a sheet:
+
+```rust
+let screen = Sheet::shown(&self.other, 320, 240).whole(); // a `Scene`
+frame.draw(sprite(&screen, (120.0, 80.0)).turned(0.1));
+```
+
+- It takes a `Scene`, `scene::brought(deps, draw)` for what `drawn` would show, `guipui_model::element::brought(&model, None, view)` for 3D, and
+  `guipui_wgpu::draws::brought(..)` for wgpu of your own. Keep the sheet.
+- It's kept up with what it shows, and the window rests once nothing in it moves.
+- A scene can be shown within itself. There it's as it last was.
+- It's a picture, so nothing on it can be pressed. For that, use [an element](#elements-in-a-scene).
+
+### Pictures that change
+
+`sheet.write(x, y, &pixmap)` puts another picture over a part of a sheet, in every copy of it, and only that part is sent to the GPU. Whatever
+shows it is drawn again in the next frame.
+
+A `Paper` keeps what's drawn in it, for trails, what's left behind and drawing programs:
+
+```rust
+let paper = Paper::new(640, 360); // pixels
+paper.draw(|frame| frame.draw(circle(place, 4.0, ink)));
+frame.draw(sprite(&paper.sheet().whole(), middle)); // in a scene that shows it
+```
+
+- Each thing is drawn once, so it costs the same however much is in it. `frame.background(Color::TRANSPARENT)` empties it.
+- It's only on the GPU, and only in the first window that shows it. Keep what was drawn as well if it can't be lost, or has to be saved.
+
+`scene::icon(&cell)` shows a cell in the interface, as what someone carries, or a `Paper` as a map. It's from the
+sheet that the scenes have on the GPU already.
+
 ### What doesn't change
 
 A `Kept` is sent to the GPU once. Drawing it costs the same however much is in it, and about as much as ten sprites, so it's for the ground, and for maps made of tiles:
@@ -1162,7 +1236,7 @@ fewer sheets are faster.
 struct Arcade {
     game: Game,
     scene: Scene,
-    steps: Steps,
+    steps: Pace,
 }
 
 // In its `App`:
@@ -1186,10 +1260,10 @@ fn show(&mut self, ui: &mut Ui<Msg>) {
 }
 ```
 
-- It begins with `Scene::default()` and `Steps::per_second(60.0)`. The rules are a struct of their own, as the steps and the scene are borrowed while
+- It begins with `Scene::default()` and `Pace::per_second(60.0)`. The rules are a struct of their own, as the steps and the scene are borrowed while
   it's called.
 - `App::show` is called as it opens, after each message, and after each `frame` that returns true, so the scene is never behind what's in `view`.
-- `App::moves` says when `App::frame` is called, before each frame of the window. `Steps` makes steps of one length of that.
+- `App::moves` says when `App::frame` is called, before each frame of the window. `Pace` makes steps of one length of that.
 - To leave the interface as it is in a frame where only the scene changed, draw the scene in `frame` as well, and return false.
 - `input.place_in(..)` has the pointer's places be from the scene's corner. A press on the scene is for the scene even where the page scrolls, but the
   wheel is for what scrolls. A finger that begins on it is
@@ -1211,7 +1285,8 @@ fn waveform(samples: Arc<[f32]>) -> Element<Msg> {
 ```
 
 It's drawn again when what it's given or its size changes, or in the next frame if it calls `frame.again()`. The closure can't capture
-anything, so all it shows comes through what it's given. Without a GPU it shows nothing.
+anything, so all it shows comes through what it's given. `frame.follow(&along)` reads a number of `cx.animated` and has it drawn again for as long
+as that moves. Without a GPU it shows nothing.
 
 `painted` does the same on the processor, and works everywhere: it's for what changes now and then. `strokes` is for lines alone, and works everywhere
 too. `drawn` is for what moves, or has a great deal in it. Each
@@ -1233,10 +1308,12 @@ bench.draw(0.5);
 bench.picture(2.0).save_png("game.png")?;
 ```
 
+- `RawInput`, `RawKey`, `RawButton` and `RawTouch` are in `guipui_window`, and `Key` in `guipui::event`.
 - `RawInput::touch(1, RawTouch::Down, at)` is a finger, and then `Move` and `Up`.
 - What's heard goes to the interface too, as in a window. A button or a key is held until the same with `false`.
 - `bench.draw(0.5)` is a frame as if that long had gone by, with thirty steps in it. The first after a rest has one.
-- `bench.run(0.5)` goes on for that long frame by frame, and what fades or moves in the interface does too.
+- `bench.run(0.5)` goes on for that long frame by frame, and what fades or moves in the interface does too. It draws nothing, so `bench.draw` after it
+  for `bench.picture`.
 - `bench.app()` is borrowed until you let go of it, so use it in a line of its own. For a function of yours that's given the bench, its type is
   `Bench<Running<Game>>`.
 - The picture is see-through where nothing was drawn. A window is black there.
@@ -1244,9 +1321,33 @@ bench.picture(2.0).save_png("game.png")?;
 - It steps without a GPU too. `bench.draw` is then `None`, and the scene isn't in the picture.
 - `bench.pads(&[pad])` has a controller do something.
 
-### wgpu itself
+### When it isn't enough
 
-When one thing needs more than this has, only that has to be written with wgpu:
+Go one step further for only what needs it, and leave the rest. `step`, `view` and all the other drawing stay as they are.
+
+1. A `Material` changes how some of what's drawn looks, with WGSL of your own:
+
+```rust
+static SWAY: LazyLock<Material> = LazyLock::new(|| Material::new("
+fn material(here: Here) -> vec4<f32> {
+    let lean = sin(view.values[0].x + here.place.x) * (1.0 - here.within.y);
+    return drawn(vec2(lean * view.values[0].y, 0.0));
+}"));
+
+frame.with(SWAY.values(&[frame.time(), self.wind]), |frame| frame.draw(&self.leaves));
+```
+
+- `drawn(away)` is what would be drawn that far away in the scene, and `here` says where in the scene, in the sprite and in the sheet this is.
+  [`guipui_2d::material`](../crates/guipui-2d/src/material.rs) has all of it.
+- `fn moved(place: vec2<f32>) -> vec2<f32>`, instead or as well, moves the corners of what's drawn. Use it for tiles, which would come apart if
+  each leaned by itself.
+- `.picture(&sheet)` gives it another picture to read with `given(at)`, as noise, or a scene that's `shown` for a mirror or water.
+- It has no time of its own, so give it `frame.time()`. `drawn` has nothing outside of a sprite, a box or a line, so leave room
+  in it for what leans, or for waves above still water. A polygon is the same everywhere.
+- A mistake in it is in the log with its line, and what it's for is drawn without it. `SWAY.problem()` lets a test check there's none.
+  The few that only a GPU finds are in a browser's console instead, and may leave the scene blank there.
+
+2. `frame.raw` draws one thing with wgpu itself, between two others:
 
 ```rust
 frame.draw(&self.behind);
@@ -1254,15 +1355,19 @@ frame.raw(|gpu, pass, around| gpu.shared(Water::new).paint(pass, around.camera))
 frame.draw(&self.in_front);
 ```
 
+3. A renderer of your own draws all of it. Leave `draw` empty, and put a [`raw`](#draw-on-the-gpu) of `guipui_wgpu::draws`, given what there is to draw, at the
+   back of the `stack` in `view`. It has the same steps, input, tests and interface over it.
+
+With `frame.raw`:
+
 - It draws in the same pass as everything else. `guipui_2d::raw` says what a pipeline for it needs: `FORMAT`, `DEPTH` and `SAMPLES`. There's a depth and a
   stencil of its own for it.
 - All of a scene goes to the GPU at once, so two `raw`s that write into one buffer both draw what the last one wrote. Have all the models in one
   `Stage`, or give each `raw` a buffer of its own.
 - `gpu.shared(make)` keeps one of a kind for as long as the GPU is the same, such as pipelines. `around.camera` is the camera as a matrix, and
-  `around.picture(&sheet)` a sheet as a texture.
+  `around.picture(&sheet)` a sheet as a texture. For one that's `shown`, call `frame.shows(&sheet)` before.
 - A `Stage` of [`guipui-model`](#3d-models) can `prepare` and `paint` there. Make it `with_samples(device, queue, FORMAT, SAMPLES)`, in a struct of
   your own for `shared`.
-- For a renderer of your own in place of all this, keep the application and its steps, and show a [`raw`](#draw-on-the-gpu) of `guipui_wgpu::draws`.
 
 ### In 3D
 
@@ -1342,9 +1447,10 @@ An element's `.motion(..)` moves, turns, sizes or fades it without laying anythi
 ```rust
 let along = cx.animated("along", 0.0);
 along.aim(if *open.get() { 200.0 } else { 0.0 }, Feel::BOUNCY);
-let shift = |x: f32| Transform { translate: Point::new(x, 0.0), ..Transform::default() };
-column().motion(along.motion(shift))
+column().motion(along.motion(|x| Transform::NONE.moved((x, 0.0))))
 ```
+
+`moved`, `scaled`, `turned` and `faded` add up, in any order. The rest of a `Transform`, such as the point it turns about, are its fields.
 
 `aim` is for while rendering, and springs to its target from wherever it is. To set something off yourself, `play` some steps
 from a button, a timer, an effect or a `Proxy`:
@@ -1364,8 +1470,24 @@ button(&theme, "Go", Tone::Primary).on_press(along.play(steps))
 - `forever()` goes round again. `set(value)` puts a number somewhere at once.
 - Use `aim` or `play` on a number, not both, as rendering again would aim it back.
 - `animated_many("rows", count, |_| 0.0)` is one for each of several things.
-- Where less motion is asked for, each step is at its end at once, and what follows still happens.
+- `motion_sized(|along, size| ..)` is for a look that depends on how large the element is.
+- Where less motion is asked for, each spring and ease is at its end at once. A `wait` still waits, and what follows still happens.
 - Layout doesn't follow a number, so what's around the element stays where it is.
+
+### Letters and words
+
+`.motion_each` moves each letter, word or line of a text by itself. It's laid out as ever, so the letters keep their spacing:
+
+```rust
+let letters = cx.animated("letters", 0.0);
+letters.aim(1.0, Feel::SMOOTH);
+text("A small deck").motion_each(Each::Letter, letters.motion_each(|along, part| Transform::NONE.faded(part.in_turn(along, 3.0))))
+```
+
+- `part.in_turn(along, 3.0)` is how far along this one is when they come one after the other, three at a time. `part.at` and `part.of` are for
+  anything else, such as from the last or from the middle.
+- `Each` is `Letter`, `Word` or `Line`. A word is what has spaces round it, so a run of Thai, Chinese or Japanese is one. Words in a script whose letters join, such as Arabic, stay whole. For a font that looks like handwriting, use `Word`.
+- Each part is drawn by itself while it moves, so it's for titles and the like, not for pages of text.
 
 ### Swipes
 
@@ -1391,7 +1513,7 @@ row().on_swipe(SwipeWay::Sideways, move |swipe| match swipe.phase {
 let pages = pages(cx, PagesProps::new(*open.get(), 3, open.setter().into()));
 let near = (0..3).filter(|place| pages.is_near(*place)).map(|place| pages.page(place, page_of(place)));
 let mark = row().size(60, 3).background(theme.accent).motion(
-    pages.along().motion(|along| Transform { translate: Point::new(along * 60.0, 0.0), ..Transform::default() }),
+    pages.along().motion(|along| Transform::NONE.moved((along * 60.0, 0.0))),
 );
 column().fill().child(pages.swiped(stack().expand(1)).children(near)).child(mark).child(tabs)
 ```
@@ -1402,6 +1524,62 @@ column().fill().child(pages.swiped(stack().expand(1)).children(near)).child(mark
 - `page_by(place, page, |away, size| ..)` has a page come and go another way, such as fading or turning.
 - `PagesProps::feel` is how they spring.
 - Pages that aren't open are kept from keys and screen readers. `is_near` says which need making at all.
+
+### One thing in place of another
+
+An element is gone as soon as it isn't rendered. `changing`, from `guipui_widgets::changing`, keeps what was there until what replaces it has
+settled, for tabs, the steps of a form, panels and slides:
+
+```rust
+let change = changing(cx, "tab", *tab.get(), |tab| *tab, Feel::SMOOTH);
+let page = |tab: &usize| stack().background(theme.surface).child(page_of(*tab));
+let fade = change.along().motion(|along| Transform::NONE.faded(along));
+stack().clip().children(change.before(page)).child(change.after(page).motion(fade))
+```
+
+- It keeps the value and not a picture, and `page` makes both from theirs. So each keeps what was typed in it and how far it was scrolled.
+- After the value is what has to differ for it to be a change. With `|at| at.slide`, a new line on the same slide isn't one. Clone what can't be copied.
+- What's leaving is kept from the pointer, keys and screen readers.
+- Going back to it turns round from where it is. Going anywhere else ends the first change at once.
+- The new one is over the old, so give it a background, or have the old one leave too.
+- The `stack` is as large as the larger of the two until it's over. Give it a height if what's below mustn't move.
+
+`along()` goes from 0 to 1, and how that looks is yours. Here one pushes the other out, from the side it's on:
+
+```rust
+let way = change.both().map_or(1.0, |(before, after)| if after > before { 1.0 } else { -1.0 });
+let look = move |away: f32, size: Size| Transform::NONE.moved((away * way * size.width, 0.0));
+let leave = change.along().motion_sized(move |along, size| look(-along, size));
+let arrive = change.along().motion_sized(move |along, size| look(1.0 - along, size));
+stack()
+    .clip()
+    .children(change.before(page).map(|page| page.motion(leave)))
+    .child(change.after(page).motion(arrive))
+```
+
+`change.both()` is what was before and what's after, while there's a change. For one that grows a little as it comes, have `look` be
+`Transform::NONE.faded(along).scaled(0.9 + along * 0.1)`.
+
+A wipe, or anything else that isn't moving, sizing or fading, is a [shader](#shaders):
+
+```rust
+const WIPE: &str = "fn effect(uv: vec2<f32>) -> vec4<f32> { return shown(uv) * step(uv.x, view.values[0].x); }";
+
+let (wipe, along) = (Shader::new(WIPE), change.along().clone());
+let arriving = change.after(page).effect_by(move |_| Effect::new(wipe.clone()).values(&[along.get()]));
+```
+
+For a picture that grows from its thumbnail, give each a `Place` of its own with `place_in`, and the large one the motion between them:
+
+```rust
+let (small, large) = (cx.memo("small", (), Place::default), cx.memo("large", (), Place::default));
+photo().place_in(&large).motion(along.motion(between(&small, &large)))
+```
+
+`between`, from `guipui::animation`, is at `small` with 0 and where the picture itself is with 1, stretched from the one's shape to the other's. What moves a
+page isn't counted, so have the picture over both.
+
+Pages that follow a finger are [`pages`](#swipes), which goes past those between. This goes straight there.
 
 ## Fonts
 
@@ -2066,22 +2244,24 @@ A phone's controllers are heard too. On Android the button that goes back does a
 
 ## Sound
 
-`guipui-sound` plays sounds given as samples from -1 to 1, so read from a file or made up. Add it only if you need it. On Linux
-it takes the headers of ALSA to build (`libasound2-dev`).
+`guipui-sound` plays sounds from a file, or made up as samples from -1 to 1. Add it only if you need it. On Linux it takes the headers of ALSA to build (`libasound2-dev`).
 
 ```rust
 let sounds = Sounds::new();
-let coin = Clip::new(44_100, samples);
+let coin = Clip::read(include_bytes!("coin.wav"));
 sounds.play(&coin);
-sounds.play_as(&coin, Manner { volume: 0.5, speed: 1.2, side: -0.3 });
-let music = sounds.stream(44_100, composer, Manner { volume: 0.4, ..Manner::default() });
+sounds.play_as(&coin, Manner { volume: 0.5, speed: 1.2, side: -0.3, ..Manner::default() });
+let music = sounds.play_as(&tune, Manner { volume: 0.4, repeats: true, ..Manner::default() });
 music.stop(2.0);
 ```
 
 - Make one `Sounds` and keep it in your `App`: dropping it ends them all. Nothing is opened until something plays, and it's paused
   again after a few quiet seconds, so it doesn't keep a computer awake. A page goes on until `rest`.
 - Opening stops a page for about a tenth of a second. Call `sounds.open()` in `App::opened`, so it isn't in the middle of a game.
-- `stream` takes any `Iterator<Item = f32>`, and asks it for samples as they're heard. It can't wait for a file or a lock.
+- `Clip::read` takes a WAV, or an OGG with the feature `ogg`, and is silent with a line in the log for one it can't read. `Clip::try_read` gives the
+  error. All of it is unpacked into memory, about 20 MB for a minute of music in two channels. On the web, read large ones with `handle.load`.
+- `Clip::new(44_100, samples)` is one you make up, and `Clip::stereo` one with a left and a right.
+- `sounds.stream(44_100, samples, manner)` takes any `Iterator<Item = f32>`, and asks it for samples as they're heard. It can't wait for a file or a lock.
 - In `App::showing`, call `sounds.rest(!showing.seen)`, or a phone goes on playing in a pocket.
 - An iPhone in silent mode silences it, and music from elsewhere goes on. That's right for a game. Where sound is what the
   application is for, as with music or a book read aloud, make it with `Sounds::for_media()`: it's heard in silent mode, and other
@@ -2105,7 +2285,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.15.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.16.0 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```

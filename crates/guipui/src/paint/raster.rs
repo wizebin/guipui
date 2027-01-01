@@ -1,5 +1,6 @@
 //! The reference renderer: GPU backends must match it.
 
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::element::TextContent;
@@ -665,7 +666,7 @@ impl Target<'_> {
             DrawCommand::Gradient { rect, gradient, radius } => {
                 self.rect(rect, Fill::Gradient(*gradient), radius, None)
             }
-            DrawCommand::Text { rect, content, color } => self.text(rect, content, *color),
+            DrawCommand::Text { rect, content, color, part } => self.text(rect, content, *color, part.as_ref()),
             DrawCommand::Image { rect, source, radius } => self.image(rect, source, radius),
             DrawCommand::Shadow { rect, color, radius, blur } => self.shadow(rect, *color, radius, *blur),
             DrawCommand::Strokes { corner, strokes } => {
@@ -867,13 +868,13 @@ impl Target<'_> {
         }
     }
 
-    fn text(&mut self, rect: &Rect, content: &TextContent, color: Color) {
+    fn text(&mut self, rect: &Rect, content: &TextContent, color: Color, part: Option<&Range<usize>>) {
         let table = decode_table();
         let (transform, _) = self.transform();
         let seen = transform.is_identity().then(|| self.placing().clip.rect());
         let lettering = Lettering::new(&self.placing(), rect, content, self.scale);
         let detail = lettering.detail;
-        let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen);
+        let placed = self.fonts.place(content, rect.width, lettering.origin(rect), self.scale * detail, seen, part);
         for (rect, fill) in &placed.behind {
             self.rect(&lettering.beside(rect), Fill::Solid(*fill), &Corners::ZERO, None);
         }

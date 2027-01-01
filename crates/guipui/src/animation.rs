@@ -6,9 +6,11 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::component::{Task, Update};
-use crate::element::MotionInput;
+use crate::element::{MotionInput, Part};
+use crate::geometry::{Point, Size};
 use crate::paint::{Pose, Transform};
 use crate::style::Number;
+use crate::ui::layout::Place;
 
 const STEP: f32 = 1.0 / 240.0;
 const LONGEST_SPRING: f32 = 10.0;
@@ -209,6 +211,28 @@ impl Moving {
     }
 }
 
+/// For `.motion(..)`: from where one element was laid out, at 0, to where the element itself is, at 1, as a picture that grows
+/// from its thumbnail. `own` is the `.place_in` of the element that has the motion, and `from` of the other.
+///
+/// It's stretched from the one's shape to the other's. What moves either isn't followed, so have the one that travels
+/// outside of a page that's moving. If the other was never shown it's at its own place at once, so have it fade as well.
+pub fn between(from: &Place, own: &Place) -> impl Fn(f32) -> Transform + Send + Sync + 'static + use<> {
+    let (from, own) = (from.clone(), own.clone());
+    move |along| {
+        let (from, own) = (from.get(), own.get());
+        if from.is_empty() || own.is_empty() {
+            return Transform::NONE;
+        }
+        let part = |from: f32, own: f32| along + (1.0 - along) * from / own;
+        Transform {
+            origin: Point::ZERO,
+            translate: Point::new(from.x - own.x, from.y - own.y) * (1.0 - along),
+            scale: Point::new(part(from.width, own.width), part(from.height, own.height)),
+            ..Transform::NONE
+        }
+    }
+}
+
 /// A number that moves by itself. Clones are the same number.
 #[derive(Clone)]
 pub struct Animated(Arc<Mutex<Moving>>);
@@ -287,14 +311,34 @@ impl Animated {
         &self,
         look: impl Fn(f32) -> Transform + Send + Sync + 'static,
     ) -> impl Fn(&MotionInput) -> Pose + Send + Sync + 'static {
+        self.motion_sized(move |value, _| look(value))
+    }
+
+    /// As `motion`, for a look that depends on how large the element is, such as one that moves by its own width.
+    pub fn motion_sized(
+        &self,
+        look: impl Fn(f32, Size) -> Transform + Send + Sync + 'static,
+    ) -> impl Fn(&MotionInput) -> Pose + Send + Sync + 'static {
         let animated = self.clone();
-        move |_| {
-            let (value, settled) = {
-                let moving = animated.moving();
-                (moving.value, !moving.running())
-            };
-            Pose { transform: look(value), settled }
-        }
+        move |input| animated.posed(|value| look(value, input.size))
+    }
+
+    /// For `.motion_each(..)`: how each part of a text looks. `part.in_turn(value, 3.0)` has them come one after the
+    /// other as the number goes from 0 to 1.
+    pub fn motion_each(
+        &self,
+        look: impl Fn(f32, Part) -> Transform + Send + Sync + 'static,
+    ) -> impl Fn(&MotionInput, Part) -> Pose + Send + Sync + 'static {
+        let animated = self.clone();
+        move |_, part| animated.posed(|value| look(value, part))
+    }
+
+    fn posed(&self, look: impl FnOnce(f32) -> Transform) -> Pose {
+        let (value, settled) = {
+            let moving = self.moving();
+            (moving.value, !moving.running())
+        };
+        Pose { transform: look(value), settled }
     }
 
     pub(crate) fn advance(&self, seconds: f32, less_motion: bool, due: &mut Vec<Task>) {

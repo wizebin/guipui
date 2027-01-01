@@ -1,18 +1,21 @@
 //! Pictures with many smaller ones in them, and drawing one of those.
 
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glam::Vec2;
 use guipui::geometry::Point;
 use guipui::paint::Color;
+use guipui::paint::brought::Brought;
 use guipui::paint::image::Pixmap;
 
 use crate::frame::{Draw, Frame};
-use crate::vertex::{ADDS, PICTURE, SMOOTH, UPRIGHT, Vertex, bytes};
+use crate::vertex::{ADDS, EDGED, PICTURE, SMOOTH, UPRIGHT, Vertex, bytes};
 
 const RATE: f32 = 10.0;
+/// More than these and all of a sheet is sent again.
+const MOST_PARTS: usize = 256;
 /// What's shown for a picture that couldn't be read.
 const MISSING: [[u8; 4]; 2] = [[255, 0, 255, 255], [0, 0, 0, 255]];
 
@@ -21,7 +24,44 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug)]
 pub(crate) struct Pixels {
     pub id: u64,
+    pub wide: u32,
+    pub tall: u32,
+    pub texels: Texels,
+    /// Changes whenever a part of it is written.
+    pub wrote: Brought,
+}
+
+#[derive(Debug)]
+pub(crate) enum Texels {
+    Read(Mutex<Written>),
+    /// Drawn on the GPU by something else.
+    Shown(Brought),
+}
+
+/// A picture and the parts of it that were written since it was read.
+#[derive(Debug)]
+pub(crate) struct Written {
     pub pixmap: Pixmap,
+    /// Left, top, width and height.
+    pub parts: Vec<[u32; 4]>,
+    /// How many before those are no longer known.
+    pub forgotten: usize,
+}
+
+impl Pixels {
+    pub fn written(&self) -> Option<MutexGuard<'_, Written>> {
+        match &self.texels {
+            Texels::Read(written) => Some(written.lock().unwrap_or_else(PoisonError::into_inner)),
+            Texels::Shown(_) => None,
+        }
+    }
+
+    pub fn shown(&self) -> Option<&Brought> {
+        match &self.texels {
+            Texels::Shown(brought) => Some(brought),
+            Texels::Read(_) => None,
+        }
+    }
 }
 
 /// A picture, usually with many smaller ones in rows and columns. Keep it: one that's read again is sent to the GPU again.
@@ -51,12 +91,53 @@ impl Sheet {
     }
 
     pub fn new(pixmap: Pixmap, cell: u32) -> Sheet {
-        let pixels = Arc::new(Pixels { id: NEXT.fetch_add(1, Ordering::Relaxed), pixmap });
-        Sheet { pixels, cell: (cell.max(1), cell.max(1)), per_unit: 1.0, smooth: false }
+        let size = (pixmap.width, pixmap.height);
+        let pixmap = if pixmap.premultiplied { pixmap.to_straight() } else { pixmap };
+        let written = Written { pixmap, parts: Vec::new(), forgotten: 0 };
+        Sheet::of(size, (cell.max(1), cell.max(1)), Texels::Read(Mutex::new(written)))
+    }
+
+    /// What something else draws, as a picture this many pixels wide and tall: a `Scene`, a model, or anything of
+    /// `guipui_wgpu::draws`. So a screen in a scene can show another one, and be turned, tinted and lit like any sprite. It's
+    /// kept up with what it shows. It's smooth, and one cell.
+    pub fn shown(what: impl Into<Brought>, wide: u32, tall: u32) -> Sheet {
+        let size = (wide.max(1), tall.max(1));
+        Sheet::of(size, size, Texels::Shown(what.into())).smooth()
+    }
+
+    fn of((wide, tall): (u32, u32), cell: (u32, u32), texels: Texels) -> Sheet {
+        let pixels =
+            Arc::new(Pixels { id: NEXT.fetch_add(1, Ordering::Relaxed), wide, tall, texels, wrote: Brought::new(()) });
+        Sheet { pixels, cell, per_unit: 1.0, smooth: false }
     }
 
     pub(crate) fn pixels(&self) -> &Arc<Pixels> {
         &self.pixels
+    }
+
+    /// Puts another picture in place of a part of it, from this corner, in every copy of the sheet, and has
+    /// whatever shows it drawn again. What would be outside of it is left out, and nothing comes of it for one that's `shown`.
+    pub fn write(&self, x: u32, y: u32, picture: &Pixmap) {
+        let Some(mut written) = self.pixels.written() else { return };
+        let (wide, tall) = (self.pixels.wide, self.pixels.tall);
+        let width = picture.width.min(wide.saturating_sub(x));
+        let height = picture.height.min(tall.saturating_sub(y));
+        if width == 0 || height == 0 {
+            return;
+        }
+        let straight = picture.to_straight();
+        for row in 0..height {
+            let (from, to) = ((row * picture.width * 4) as usize, (((y + row) * wide + x) * 4) as usize);
+            let long = (width * 4) as usize;
+            written.pixmap.data[to..to + long].copy_from_slice(&straight.data[from..from + long]);
+        }
+        written.parts.push([x, y, width, height]);
+        if written.parts.len() > MOST_PARTS {
+            written.forgotten += written.parts.len();
+            written.parts.clear();
+        }
+        drop(written);
+        self.pixels.wrote.changed();
     }
 
     /// For cells that aren't square.
@@ -86,18 +167,19 @@ impl Sheet {
     }
 
     pub fn whole(&self) -> Cell {
-        self.part(0, 0, self.pixels.pixmap.width, self.pixels.pixmap.height)
+        self.part(0, 0, self.pixels.wide, self.pixels.tall)
     }
 
     /// The cells of a row from the left, without the empty ones at its end.
     pub fn row(&self, row: u32) -> Frames {
-        let count = self.pixels.pixmap.width / self.cell.0;
+        let count = self.pixels.wide / self.cell.0;
         let filled = (0..count).rev().find(|column| !self.is_empty(*column, row)).map_or(0, |last| last + 1);
         Frames::new((0..filled.max(1)).map(|column| self.cell(column, row)))
     }
 
     fn is_empty(&self, column: u32, row: u32) -> bool {
-        let ((wide, tall), pixmap) = (self.cell, &self.pixels.pixmap);
+        let Some(written) = self.pixels.written() else { return false };
+        let ((wide, tall), pixmap) = (self.cell, &written.pixmap);
         let (left, top) = (column * wide, row * tall);
         (top..(top + tall).min(pixmap.height)).all(|y| (left..left + wide).all(|x| pixmap.pixel(x, y)[3] == 0))
     }
@@ -111,6 +193,13 @@ pub struct Cell {
     area: [f32; 4],
     per_unit: f32,
     smooth: bool,
+}
+
+impl PartialEq for Cell {
+    fn eq(&self, other: &Cell) -> bool {
+        let look = |cell: &Cell| (cell.pixels.id, cell.area, cell.per_unit, cell.smooth);
+        look(self) == look(other)
+    }
 }
 
 impl Cell {
@@ -256,12 +345,11 @@ impl Draw for Sprite {
         }
         let kind = PICTURE
             + if self.adds { ADDS } else { 0 }
-            + if self.cell.smooth {
-                SMOOTH
-            } else if self.turn == 0.0 {
-                UPRIGHT
-            } else {
-                0
+            + match (self.cell.smooth, self.turn == 0.0) {
+                (true, true) => SMOOTH,
+                (true, false) => SMOOTH + EDGED,
+                (false, true) => UPRIGHT,
+                (false, false) => 0,
             };
         let (color, wash) = (bytes(self.tint), bytes(self.wash));
         // How far down is kept apart, as only the camera it's drawn with knows which way that is.

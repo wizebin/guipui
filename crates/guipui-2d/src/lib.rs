@@ -7,7 +7,9 @@ pub mod frame;
 pub mod kept;
 #[cfg(feature = "live")]
 pub mod live;
+pub mod material;
 mod painter;
+pub mod paper;
 pub mod raw;
 pub mod scene;
 pub mod shape;

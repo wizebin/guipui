@@ -826,9 +826,13 @@ impl<M: Clone + 'static> Ui<M> {
             return true;
         }
         let Some(front) = self.hit(point, |node| node.claims_pointer() || node.is_brought()) else { return false };
+        // What's brought can have something to press under it, as where it's the light over a scene.
+        let pressed = self.hit(point, Node::claims_pointer);
         let nodes = &self.layout.nodes;
-        !nodes[front].is_brought()
-            || successors(Some(front), |index| nodes[*index].parent).any(|index| nodes[index].acts_on_press())
+        let acts = |from: usize| {
+            successors(Some(from), |index| nodes[*index].parent).any(|index| nodes[index].acts_on_press())
+        };
+        !nodes[front].is_brought() || acts(front) || pressed.is_some_and(acts)
     }
 
     /// Whether anything has `on_dismiss`, as a menu does while it's open.

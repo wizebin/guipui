@@ -49,6 +49,12 @@ struct Counted {
     moves: bool,
 }
 
+impl PartialEq for Counted {
+    fn eq(&self, other: &Counted) -> bool {
+        Arc::ptr_eq(&self.draws, &other.draws)
+    }
+}
+
 impl Draws for Counted {
     fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
         self.draws.fetch_add(1, Ordering::Relaxed);

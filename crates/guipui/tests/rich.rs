@@ -66,13 +66,13 @@ fn underlines_strikes_and_highlights_are_drawn_with_the_words() {
     let fonts = fonts();
     let marked = TextStyle::new().underline().strike().highlight(RED);
     let words = content(rich(RichText::from("plain ").styled("marked words here", marked).and(" plain")));
-    let placed = fonts.place(&words, f32::INFINITY, Point::ZERO, 2.0, None);
+    let placed = fonts.place(&words, f32::INFINITY, Point::ZERO, 2.0, None, None);
     assert_eq!((placed.behind.len(), placed.over.len()), (1, 2));
     let line = &fonts.lines(&words, f32::INFINITY)[0];
     let under = placed.over[0].0;
     assert!((under.x - line.along(6)).abs() < 0.6 && (under.right() - line.along(23)).abs() < 0.6);
     assert!(under.y > line.baseline && placed.over[1].0.y < line.baseline);
-    let wrapped = fonts.place(&words, 100.0, Point::ZERO, 2.0, None);
+    let wrapped = fonts.place(&words, 100.0, Point::ZERO, 2.0, None, None);
     assert!(wrapped.behind.len() > 1, "each line has its own");
 }
 
@@ -197,7 +197,7 @@ fn text_cut_short_keeps_its_styles_on_the_right_words() {
     let fonts = fonts();
     let words = rich(RichText::from("Current managers and ").styled("owners", TextStyle::new().color(RED)));
     let middle = content(words.truncate_middle());
-    let placed = fonts.place(&middle, 140.0, Point::ZERO, 1.0, None);
+    let placed = fonts.place(&middle, 140.0, Point::ZERO, 1.0, None, None);
     let red = placed.glyphs.iter().filter(|glyph| glyph.color == Some(RED)).count();
     assert_eq!(red, 6, "all of the last word, and none of the rest");
 }

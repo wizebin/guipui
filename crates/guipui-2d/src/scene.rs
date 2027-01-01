@@ -1,14 +1,17 @@
 //! Scenes as elements.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use guipui::animation::Animated;
 use guipui::element::{self, Element};
 use guipui::geometry::Size;
 use guipui::paint::brought::Brought;
-use guipui_wgpu::draws::{self, Draws, Gpu, Place, brought};
+use guipui_wgpu::draws::{self, Draws, Gpu, Place};
 
 use crate::frame::{Frame, Recording};
-use crate::painter::{Painter, paint};
+use crate::painter::paint;
+use crate::sheet::{Cell, sprite};
 
 #[derive(Default)]
 struct Held {
@@ -26,20 +29,29 @@ impl Shared {
     }
 }
 
+/// The same one, and not one that looks the same.
+impl PartialEq for Shared {
+    fn eq(&self, other: &Shared) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl Draws for Shared {
     fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
         let recording = {
             let mut held = self.held();
-            (held.size, held.scale) = (size_of_place(place), place.scale);
+            // One that's on a sheet as well is drawn for how large it is as an element.
+            if !place.inside || held.size == Size::ZERO {
+                (held.size, held.scale) = (size_of_place(place), place.scale / place.zoom);
+            }
             held.recording.clone()
         };
-        let mut painter = gpu.shared(Painter::new);
-        paint(&mut painter, gpu, place, &recording);
+        paint(gpu, place, &recording, false);
         false
     }
 }
 
-fn size_of_place(place: &Place) -> Size {
+pub(crate) fn size_of_place(place: &Place) -> Size {
     Size::new(place.width as f32 / place.scale, place.height as f32 / place.scale)
 }
 
@@ -53,7 +65,14 @@ pub struct Scene {
 impl Default for Scene {
     fn default() -> Scene {
         let shared = Shared::default();
-        Scene { brought: brought(shared.clone()), shared }
+        Scene { brought: draws::brought(shared.clone()), shared }
+    }
+}
+
+/// The same one, and not one that looks the same.
+impl PartialEq for Scene {
+    fn eq(&self, other: &Scene) -> bool {
+        self.brought == other.brought
     }
 }
 
@@ -75,6 +94,13 @@ impl Scene {
     }
 }
 
+/// For `Sheet::shown`, and `guipui::element::brought`.
+impl From<&Scene> for Brought {
+    fn from(scene: &Scene) -> Brought {
+        scene.brought.clone()
+    }
+}
+
 /// As large as it can be. It can be shown in many places at once. A finger that begins on it is for it, and scrolls no page
 /// it's in, unless it has `.keeps_drags(false)`.
 pub fn scene<M: Clone>(scene: &Scene) -> Element<M> {
@@ -84,6 +110,7 @@ pub fn scene<M: Clone>(scene: &Scene) -> Element<M> {
 struct Once<Deps> {
     deps: Deps,
     draw: fn(&mut Frame, &Deps),
+    followed: Mutex<Vec<Animated>>,
 }
 
 impl<Deps: PartialEq> PartialEq for Once<Deps> {
@@ -92,15 +119,46 @@ impl<Deps: PartialEq> PartialEq for Once<Deps> {
     }
 }
 
-fn draw_once<Deps: PartialEq + Send + Sync + 'static>(once: &Once<Deps>, gpu: &Gpu, place: &Place) -> bool {
-    let mut frame = Frame::new(size_of_place(place), place.scale).timed(place.time, 0.0);
-    (once.draw)(&mut frame, &once.deps);
-    frame.paint(gpu, place);
-    frame.goes_on()
+impl<Deps> Once<Deps> {
+    fn followed(&self) -> MutexGuard<'_, Vec<Animated>> {
+        self.followed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<Deps: Send + Sync + 'static> Draws for Once<Deps> {
+    fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
+        let mut frame = Frame::new(size_of_place(place), place.scale / place.zoom).timed(place.time, 0.0);
+        (self.draw)(&mut frame, &self.deps);
+        frame.paint(gpu, place);
+        *self.followed() = std::mem::take(&mut frame.followed);
+        frame.goes_on()
+    }
+
+    fn drawn_from(&self) -> u64 {
+        let mut from = DefaultHasher::new();
+        self.followed().iter().for_each(|number| number.get().to_bits().hash(&mut from));
+        from.finish()
+    }
+}
+
+/// As `drawn`, to show somewhere else than in an element, as with `Sheet::shown`.
+pub fn brought<Deps: PartialEq + Send + Sync + 'static>(deps: Deps, draw: fn(&mut Frame, &Deps)) -> Brought {
+    draws::brought(Once { deps, draw, followed: Mutex::default() })
 }
 
 /// An element that `draw` draws, as large as it can be, again whenever `deps` or its size aren't what they were. `draw`
 /// can't capture anything, so whatever it shows must come through them.
 pub fn drawn<M: Clone, Deps: PartialEq + Send + Sync + 'static>(deps: Deps, draw: fn(&mut Frame, &Deps)) -> Element<M> {
-    draws::raw(Once { deps, draw }, draw_once)
+    element::brought(&brought(deps, draw)).fill()
+}
+
+fn draw_icon(frame: &mut Frame, cell: &Cell) {
+    let (size, own) = (frame.size(), cell.size());
+    let times = (size.width / own.x).min(size.height / own.y);
+    frame.draw(sprite(cell, (size.width * 0.5, size.height * 0.5)).scaled(times));
+}
+
+/// A cell in the interface, as large as it fits, from the sheet that the scenes have on the GPU.
+pub fn icon<M: Clone>(cell: &Cell) -> Element<M> {
+    drawn(cell.clone(), draw_icon)
 }

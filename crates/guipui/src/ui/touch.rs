@@ -302,7 +302,7 @@ impl<M: Clone + 'static> Ui<M> {
             },
             DrawCommand::Rect { rect: lens, fill: back, radius: Corners::all(height * 0.5), border: Some(edge) },
             DrawCommand::PushClip(Rect::new(lens.x + 12.0, lens.y + 1.0, width - 24.0, height - 2.0)),
-            DrawCommand::Text { rect: Rect::new(start.x, start.y, 1.0e6, size), content: text, color: ink },
+            DrawCommand::Text { rect: Rect::new(start.x, start.y, 1.0e6, size), content: text, color: ink, part: None },
             DrawCommand::Rect {
                 rect: Rect::new(center.x - 1.0, center.y - size * 0.65, 2.0, size * 1.3),
                 fill: HANDLE,

@@ -464,21 +464,44 @@ const DISTANCE: f32 = 900.0;
 
 impl Default for Transform {
     fn default() -> Transform {
-        Transform {
-            translate: Point::ZERO,
-            scale: Point::new(1.0, 1.0),
-            rotate: 0.0,
-            origin: Point::new(0.5, 0.5),
-            opacity: 1.0,
-            turn: Turn::NONE,
-            lift: 0.0,
-            distance: DISTANCE,
-            one_sided: false,
-        }
+        Transform::NONE
     }
 }
 
 impl Transform {
+    /// As it was laid out. Begin with this, and change what should be different.
+    pub const NONE: Transform = Transform {
+        translate: Point::ZERO,
+        scale: Point::new(1.0, 1.0),
+        rotate: 0.0,
+        origin: Point::new(0.5, 0.5),
+        opacity: 1.0,
+        turn: Turn::NONE,
+        lift: 0.0,
+        distance: DISTANCE,
+        one_sided: false,
+    };
+
+    /// By so much, in logical pixels.
+    pub fn moved(self, by: impl Into<Point>) -> Transform {
+        Transform { translate: self.translate + by.into(), ..self }
+    }
+
+    /// So many times larger, or smaller below 1.
+    pub fn scaled(self, times: impl Number) -> Transform {
+        Transform { scale: self.scale * times.to_f32(), ..self }
+    }
+
+    /// Clockwise, in radians.
+    pub fn turned(self, by: impl Number) -> Transform {
+        Transform { rotate: self.rotate + by.to_f32(), ..self }
+    }
+
+    /// From 0, where it can't be seen, to 1. A spring that goes past either end does no harm.
+    pub fn faded(self, opacity: impl Number) -> Transform {
+        Transform { opacity: self.opacity * opacity.to_f32().clamp(0.0, 1.0), ..self }
+    }
+
     pub fn settled(self) -> Pose {
         Pose { transform: self, settled: true }
     }

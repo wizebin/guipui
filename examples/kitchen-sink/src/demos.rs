@@ -70,6 +70,10 @@ pub mod bars {
     pub mod builders;
     pub mod rsx;
 }
+pub mod decks {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod dialogs {
     pub mod builders;
     pub mod rsx;
@@ -183,6 +187,18 @@ pub mod markdown {
     pub mod rsx;
 }
 pub mod rich_text {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod materials {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod screens {
+    pub mod builders;
+    pub mod rsx;
+}
+pub mod scenes {
     pub mod builders;
     pub mod rsx;
 }

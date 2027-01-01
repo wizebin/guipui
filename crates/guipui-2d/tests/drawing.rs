@@ -7,7 +7,10 @@ use guipui::paint::image::Pixmap;
 use guipui_2d::camera::Camera;
 use guipui_2d::frame::Frame;
 use guipui_2d::kept::Kept;
+use guipui_2d::material::Material;
+use guipui_2d::paper::Paper;
 use guipui_2d::raw;
+use guipui_2d::scene::Scene;
 use guipui_2d::shape::{area, circle, line, polygon, rect};
 use guipui_2d::sheet::{Sheet, sprite};
 use guipui_model::mesh::{Mesh, Surface};
@@ -335,4 +338,335 @@ fn green_triangle(device: &wgpu::Device) -> wgpu::RenderPipeline {
         multiview: None,
         cache: None,
     })
+}
+
+#[test]
+fn what_is_soft_fades_to_nothing_at_its_edge() {
+    let Some(screen) = Screen::new() else { return };
+    let white = Color::WHITE;
+    let picture = screen.show(2.0, |frame| frame.draw(circle((16.0, 16.0), 10.0, white).soft()));
+    let across: Vec<u8> = (32..56).step_by(4).map(|x| picture.pixel(x, 32)[0]).collect();
+    assert!(across[0] > 250 && across.is_sorted_by(|near, far| near > far || *far == 0), "{across:?}");
+    assert_eq!(picture.pixel(53, 32)[0], 0);
+}
+
+/// One pixel of it.
+fn dot(color: [u8; 4]) -> Pixmap {
+    Pixmap::picture(1, 1, color.to_vec())
+}
+
+#[test]
+fn what_is_written_in_a_sheet_shows_in_every_copy_of_it() {
+    let Some(screen) = Screen::new() else { return };
+    let (sheet, green) = (sheet(), [0, 255, 0, 255]);
+    let cell = sheet.cell(0, 0);
+    let look = || {
+        let shown = screen.show(1.0, |frame| frame.draw(sprite(&cell, (32.0, 32.0)).scaled(16.0)));
+        [(17, 17), (46, 17)].map(|(x, y)| rgb(&shown, x, y))
+    };
+    assert_eq!(look(), [[255, 0, 0], [0, 0, 255]]);
+    sheet.clone().write(1, 0, &dot(green));
+    assert_eq!(look(), [[255, 0, 0], [0, 255, 0]]);
+    sheet.write(4, 0, &dot(green));
+    sheet.write(3, 1, &Pixmap::picture(2, 2, [green; 4].concat()));
+    assert_eq!(look(), [[255, 0, 0], [0, 255, 0]]);
+    (0..1000).for_each(|_| sheet.write(0, 0, &dot([0, 0, 255, 255])));
+    sheet.write(1, 0, &dot([255, 0, 0, 255]));
+    assert_eq!(look(), [[0, 0, 255], [255, 0, 0]]);
+    sheet.write(0, 0, &dot(green));
+    assert_eq!(look(), [[0, 255, 0], [255, 0, 0]]);
+}
+
+#[test]
+fn paper_keeps_what_was_drawn_in_it() {
+    let Some(screen) = Screen::new() else { return };
+    let paper = Paper::new(64, 64);
+    let look = || {
+        let shown = screen.show(1.0, |frame| frame.draw(sprite(&paper.sheet().whole(), (32.0, 32.0))));
+        [(10, 10), (50, 10)].map(|(x, y)| rgb(&shown, x, y))
+    };
+    let half = |x: f32, color: Color| paper.draw(|frame| frame.draw(rect(Rect::new(x, 0.0, 32.0, 64.0), color)));
+    assert_eq!(look(), [[0; 3]; 2]);
+    half(0.0, RED);
+    assert_eq!(look(), [[255, 0, 0], [0; 3]]);
+    half(32.0, GREEN);
+    half(32.0, BLUE);
+    assert_eq!(look(), [[255, 0, 0], [0, 0, 255]]);
+    assert_eq!(look(), [[255, 0, 0], [0, 0, 255]]);
+    paper.draw(|frame| frame.background(Color::TRANSPARENT));
+    half(0.0, GREEN);
+    assert_eq!(look(), [[0, 255, 0], [0; 3]]);
+}
+
+#[test]
+fn a_scene_is_a_sprite_in_another() {
+    let Some(screen) = Screen::new() else { return };
+    let inner = Scene::default();
+    inner.draw(|frame| {
+        frame.background(Color::WHITE);
+        frame.draw(rect(Rect::new(0.0, 0.0, 16.0, 32.0), RED));
+    });
+    let picture = Sheet::shown(&inner, 32, 32).whole();
+    let half = std::f32::consts::PI;
+    let shown = screen.show(1.0, |frame| {
+        frame.draw(sprite(&picture, (16.0, 32.0)));
+        frame.draw(rect(Rect::new(0.0, 16.0, 8.0, 32.0), BLUE));
+        frame.draw(sprite(&picture, (48.0, 32.0)).turned(half).tinted(GREEN));
+    });
+    let row = [4, 12, 24, 40, 56].map(|x| rgb(&shown, x, 32));
+    assert_eq!(row, [[0, 0, 255], [255, 0, 0], [255; 3], [0, 255, 0], [0; 3]]);
+    // In what's kept too, and as it is by then.
+    let kept = Kept::new(|frame| frame.draw(sprite(&picture, (32.0, 32.0))));
+    inner.draw(|frame| frame.background(GREEN));
+    assert_eq!(rgb(&screen.show(1.0, |frame| frame.draw(&kept)), 32, 32), [0, 255, 0]);
+}
+
+#[test]
+fn a_smooth_sprite_that_is_turned_has_smooth_edges() {
+    let Some(screen) = Screen::new() else { return };
+    let white = Sheet::new(dot([255; 4]), 1).smooth().whole();
+    let blended = |turn: f32| {
+        let shown = screen.show(1.0, |frame| frame.draw(sprite(&white, (32.0, 32.0)).scaled(32.0).turned(turn)));
+        assert_eq!(rgb(&shown, 32, 32), [255; 3]);
+        shown.data.as_chunks::<4>().0.iter().filter(|pixel| !matches!(pixel[0], 0 | 255)).count()
+    };
+    assert_eq!(blended(0.0), 0);
+    assert!(blended(0.2) > 80);
+}
+
+const HALVES: &str = "
+fn material(here: Here) -> vec4<f32> {
+    return select(vec4(0.0, 1.0, 0.0, 1.0), drawn(vec2(0.0)), here.within.x < view.values[0].x);
+}";
+
+#[test]
+fn a_material_says_what_is_drawn_with_it_and_nothing_else() {
+    let Some(screen) = Screen::new() else { return };
+    let halves = Material::new(HALVES);
+    assert_eq!(halves.problem(), None);
+    let bar = |top: f32| rect(Rect::new(0.0, top, 64.0, 8.0), RED);
+    let kept = Kept::new(|frame| frame.draw(bar(16.0)));
+    let shown = screen.show(1.0, |frame| {
+        frame.with(halves.values(&[0.5]), |frame| {
+            frame.draw(bar(0.0));
+            frame.draw(&kept);
+            frame.with(halves.values(&[0.25]), |frame| frame.draw(bar(32.0)));
+        });
+        frame.draw(bar(48.0));
+    });
+    let row = |y: u32| [8, 24, 48].map(|x| rgb(&shown, x, y));
+    let (red, green) = ([255, 0, 0], [0, 255, 0]);
+    assert_eq!([4, 20, 36, 52].map(row), [[red, red, green], [red, red, green], [red, green, green], [red; 3]]);
+}
+
+#[test]
+fn a_material_moves_what_is_drawn_and_reads_a_picture_of_its_own() {
+    let Some(screen) = Screen::new() else { return };
+    let moved = Material::new("fn material(here: Here) -> vec4<f32> { return drawn(view.values[0].xy); }");
+    let cell = sheet().cell(0, 0);
+    let shown = screen.show(1.0, |frame| {
+        frame.camera(Camera::default().y_up());
+        frame.with(moved.values(&[16.0, 0.0]), |frame| frame.draw(sprite(&cell, (32.0, 32.0)).scaled(16.0)));
+    });
+    assert_eq!([(20, 20), (20, 44)].map(|(x, y)| rgb(&shown, x, y)), [[0, 0, 255]; 2]);
+    let shown = screen.show(1.0, |frame| {
+        frame.camera(Camera::default().y_up());
+        frame.with(moved.values(&[0.0, 16.0]), |frame| frame.draw(sprite(&cell, (32.0, 32.0)).scaled(16.0)));
+    });
+    assert_eq!(rgb(&shown, 20, 44), [255, 0, 0]);
+    let read = Material::new("fn material(here: Here) -> vec4<f32> { return given(here.sheet); }").picture(&sheet());
+    let shown = screen.show(1.0, |frame| {
+        let white = Sheet::new(dot([255; 4]), 1).whole();
+        frame.with(read, |frame| frame.draw(sprite(&white, (32.0, 32.0)).scaled(64.0)));
+    });
+    assert_eq!([(4, 4), (4, 60), (60, 30)].map(|(x, y)| rgb(&shown, x, y)), [[255, 0, 0], [0, 255, 0], [255; 3]]);
+}
+
+#[test]
+fn a_material_with_a_mistake_says_where_and_leaves_things_as_they_are() {
+    let Some(screen) = Screen::new() else { return };
+    let wrong = Material::new("fn material(here: Here) -> vec4<f32> {\n    return nothing;\n}");
+    assert!(wrong.problem().is_some_and(|problem| problem.contains("nothing") && problem.contains(":2:")));
+    for _ in 0..2 {
+        let shown = screen.show(1.0, |frame| {
+            frame.with(wrong.clone(), |frame| frame.draw(circle((32.0, 32.0), 20.0, RED)));
+        });
+        assert_eq!(rgb(&shown, 32, 32), [255, 0, 0]);
+    }
+}
+
+#[test]
+fn what_is_drawn_in_paper_that_nothing_shows_waits_in_order() {
+    let Some(screen) = Screen::new() else { return };
+    let paper = Paper::new(64, 64);
+    let every = Rect::new(0.0, 0.0, 64.0, 64.0);
+    paper.draw(|frame| {
+        frame.layer(3);
+        frame.draw(rect(every, RED));
+    });
+    (0..20_000).for_each(|_| paper.draw(|frame| frame.draw(circle((8.0, 8.0), 4.0, BLUE))));
+    paper.draw(|frame| {
+        frame.camera(Camera::zoomed(2.0));
+        frame.clipped(Rect::new(16.0, 16.0, 16.0, 16.0), |frame| frame.draw(rect(every, GREEN)));
+    });
+    let shown = screen.show(1.0, |frame| frame.draw(sprite(&paper.sheet().whole(), (32.0, 32.0))));
+    let corners = [(8, 8), (50, 8), (50, 50)].map(|(x, y)| rgb(&shown, x, y));
+    assert_eq!(corners, [[0, 0, 255], [255, 0, 0], [0, 255, 0]]);
+}
+
+#[test]
+fn raw_reads_what_another_scene_draws_once_it_is_said_to() {
+    let Some(screen) = Screen::new() else { return };
+    let inner = Scene::default();
+    let sheet = Sheet::shown(&inner, 24, 16);
+    for (says, width) in [(false, 1), (true, 24)] {
+        let given = sheet.clone();
+        screen.show(1.0, |frame| {
+            if says {
+                frame.shows(&sheet);
+            }
+            frame.raw(move |_gpu, _pass, around| assert_eq!(around.picture(&given).texture().width(), width));
+        });
+    }
+}
+
+#[test]
+fn what_is_larger_than_the_gpu_can_have_is_left_out() {
+    let Some(screen) = Screen::new() else { return };
+    let paper = Paper::new(100_000, 10);
+    let shown = screen.show(1.0, |frame| {
+        frame.draw(rect(Rect::new(0.0, 0.0, 64.0, 64.0), RED));
+        frame.draw(sprite(&paper.sheet().whole(), (32.0, 32.0)));
+    });
+    assert_eq!(rgb(&shown, 32, 32), [255, 0, 0]);
+}
+
+#[test]
+fn a_material_moves_corners_so_that_tiles_stay_together() {
+    let Some(screen) = Screen::new() else { return };
+    let leans = Material::new("fn moved(place: vec2<f32>) -> vec2<f32> { return place + vec2(place.y * 0.5, 0.0); }");
+    assert_eq!(leans.problem(), None);
+    let shown = screen.show(1.0, |frame| {
+        frame.with(leans, |frame| {
+            for top in [0.0, 32.0] {
+                frame.draw(rect(Rect::new(0.0, top, 16.0, 32.0), RED));
+            }
+        });
+    });
+    let red = |y: u32| (0..64).filter(|x| shown.pixel(*x, y)[0] > 200).collect::<Vec<u32>>();
+    for y in [4, 30, 34, 60] {
+        let (found, left) = (red(y), y / 2);
+        assert!(found.len() >= 14 && found[0].abs_diff(left) <= 1, "{found:?} at {y}");
+    }
+}
+
+#[test]
+fn a_material_that_asks_for_what_it_is_not_given_is_refused() {
+    let Some(screen) = Screen::new() else { return };
+    let plain = "fn material(here: Here) -> vec4<f32> { return drawn(vec2(0.0)) * vec4(more); }";
+    for asks in [
+        "@group(3) @binding(0) var<uniform> more: f32;",
+        "@group(0) @binding(0) var<storage, read> more: f32;",
+        "override more: f32 = 1.0;",
+    ] {
+        let material = Material::new(format!("\n{asks}\n{plain}"));
+        assert!(material.problem().is_some_and(|problem| problem.contains("line 2")), "{asks}");
+        let shown = screen.show(1.0, |frame| {
+            frame.with(material, |frame| frame.draw(circle((32.0, 32.0), 20.0, RED)));
+        });
+        assert_eq!(rgb(&shown, 32, 32), [255, 0, 0]);
+    }
+}
+
+#[test]
+fn a_material_knows_where_it_is_in_all_that_is_drawn_whichever_way_is_up() {
+    let Some(screen) = Screen::new() else { return };
+    let down = Material::new("fn material(here: Here) -> vec4<f32> { return vec4(here.within, 0.0, 1.0); }");
+    let white = Sheet::new(dot([255; 4]), 1).whole();
+    let square = [(0.0, 0.0), (64.0, 0.0), (64.0, 64.0), (0.0, 64.0)];
+    for up in [false, true] {
+        for which in 0..3 {
+            let shown = screen.show(1.0, |frame| {
+                frame.camera(if up { Camera::default().y_up() } else { Camera::default() });
+                frame.with(down.clone(), |frame| match which {
+                    0 => frame.draw(sprite(&white, (32.0, 32.0)).scaled(64.0)),
+                    1 => frame.draw(rect(Rect::new(0.0, 0.0, 64.0, 64.0), RED)),
+                    _ => frame.draw(polygon(square, RED)),
+                });
+            });
+            let (first, last) = (rgb(&shown, 4, 4), rgb(&shown, 60, 58));
+            assert!(first.iter().all(|part| *part < 90), "{first:?} {which} {up}");
+            assert!(last[0] > 220 && last[1] > 220, "{last:?} {which} {up}");
+        }
+    }
+}
+
+#[test]
+fn there_is_nothing_outside_of_a_sprite_and_a_kept_one_knows_where_it_was_put() {
+    let Some(screen) = Screen::new() else { return };
+    let away = Material::new("fn material(here: Here) -> vec4<f32> { return drawn(vec2(20.0, 0.0)); }");
+    let white = Sheet::new(dot([255; 4]), 1);
+    for cell in [white.whole(), white.clone().smooth().whole()] {
+        let shown = screen.show(1.0, |frame| {
+            frame.with(away.clone(), |frame| frame.draw(sprite(&cell, (32.0, 32.0)).scaled(40.0)));
+        });
+        assert_eq!([20, 44].map(|x| rgb(&shown, x, 32)[0]), [255, 0]);
+    }
+    let here =
+        Material::new("fn material(here: Here) -> vec4<f32> { return vec4(step(40.0, here.place.x), 0.0, 0.0, 1.0); }");
+    let kept = Kept::new(|frame| frame.draw(rect(Rect::new(0.0, 0.0, 10.0, 10.0), GREEN)));
+    let shown = screen.show(1.0, |frame| {
+        frame.with(here, |frame| [0.0, 50.0].into_iter().for_each(|x| frame.draw(kept.at((x, 0.0)))));
+    });
+    assert_eq!([5, 55].map(|x| rgb(&shown, x, 5)[0]), [0, 255]);
+}
+
+#[test]
+fn a_paper_nobody_shows_can_have_more_drawn_in_it_than_the_gpu_takes_at_once() {
+    let Some(screen) = Screen::new() else { return };
+    let paper = Paper::new(64, 64);
+    for _ in 0..1000 {
+        paper.draw(|frame| (0..1000).for_each(|_| frame.draw(circle((8.0, 8.0), 4.0, BLUE))));
+    }
+    paper.draw(|frame| frame.draw(circle((8.0, 8.0), 4.0, RED)));
+    let shown = screen.show(1.0, |frame| frame.draw(sprite(&paper.sheet().whole(), (32.0, 32.0))));
+    assert_eq!(rgb(&shown, 8, 8), [255, 0, 0]);
+}
+
+#[test]
+fn what_only_the_gpu_finds_wrong_is_drawn_without_it_too() {
+    let Some(screen) = Screen::new() else { return };
+    let noisy =
+        Material::new("fn moved(place: vec2<f32>) -> vec2<f32> { return place + given(place * 0.01).xy * 0.0; }");
+    let large = Material::new(
+        "var<private> many: array<vec4<f32>, 100000>;
+fn material(here: Here) -> vec4<f32> { many[u32(here.place.x)] = vec4(1.0); return many[u32(here.place.y)]; }",
+    );
+    let named = Material::new(
+        "const LINE = 1.0; // not a fn moved(place)
+fn texel() -> f32 { return LINE; }
+fn material (here: Here) -> vec4<f32> { return drawn(vec2(0.0)) * texel(); }",
+    );
+    assert_eq!([&noisy, &named].map(Material::problem), [None, None]);
+    for material in [noisy, large, named] {
+        let shown = screen.show(1.0, |frame| {
+            frame.with(material, |frame| frame.draw(circle((32.0, 32.0), 20.0, RED)));
+        });
+        assert_eq!(rgb(&shown, 32, 32), [255, 0, 0]);
+    }
+}
+
+#[test]
+fn what_a_material_has_is_found_however_it_is_written() {
+    let look = "fn material(here: Here) -> vec4<f32> { return drawn(vec2(0.0)); }";
+    for source in [
+        format!("const A = 1.0;{look}"),
+        format!("fn one() -> f32 {{ return 1.0; }}{look}"),
+        format!("/* http://x */ {look}"),
+        format!("/* fn moved(place: vec2<f32>) /* within */ fn moved( */ {look}"),
+        format!("// fn moved(\n{look}"),
+        look.replace("fn material", "fn /* the look */ material"),
+    ] {
+        assert_eq!(Material::new(source.as_str()).problem(), None, "{source}");
+    }
 }

@@ -133,6 +133,24 @@ pub const GROUPS: &[Group] = &[
                 "custom 2d gpu game sprite sheet pixel art shapes circle line drawn scene"
             ),
             entry!(
+                scenes from room,
+                "Scenes and elements",
+                "A dark room with a TV that shows another scene, something in 3D, or buttons to press. One camera sees it all, and light is a scene over the rest.",
+                "2d 3d game light lamp night multiply nested layers camera tv label"
+            ),
+            entry!(
+                screens from wall,
+                "Pictures within a scene",
+                "A scene, something in 3D and paper that keeps what's drawn in it, each a sprite in one scene. They swing, and could be tinted, sorted or lit.",
+                "2d 3d game sheet shown nested tv screen portal paper paint trail texture icon"
+            ),
+            entry!(
+                materials from lake,
+                "Materials",
+                "Programs of your own on the GPU for a part of a scene: water that shows the shore above it, and reeds that lean in the wind.",
+                "2d wgsl shader material water reflection ripple wind sway custom gpu"
+            ),
+            entry!(
                 pens from sketch,
                 "Pens, buttons and keys",
                 "A pen draws thicker as it presses harder. The middle button moves the drawing, a double click clears it, and the keys show while they're held.",
@@ -289,7 +307,18 @@ pub const GROUPS: &[Group] = &[
                 "Pages that follow a finger, with tabs of your own and a mark that goes along.",
                 "tabs carousel onboarding slide gesture phone mobile pager"
             ),
-            entry!(tabs, "Tabs", "One page at a time.", "pages sections navigation"),
+            entry!(
+                tabs from widget changing,
+                "Tabs",
+                "One page at a time. What's leaving stays until the next has settled.",
+                "pages sections navigation transition"
+            ),
+            entry!(
+                decks from deck,
+                "Deck",
+                "Pages that each arrive another way: a fade, a push, a wipe and a crumble. Go back half way and it turns round.",
+                "slides slideshow presentation transition changing wipe dissolve"
+            ),
             entry!(
                 accordion from accordion,
                 "Accordion",

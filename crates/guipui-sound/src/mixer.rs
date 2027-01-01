@@ -7,6 +7,8 @@ use crate::{Clip, Manner};
 const MOST: usize = 64;
 /// How long a change of loudness takes, so that it doesn't click.
 pub const SOFT: f32 = 0.01;
+/// How many of its samples a sound can go through in one of the device's. Past that there's nothing to hear.
+const QUICKEST: f32 = 256.0;
 /// Louder than this is pressed together, so that many sounds at once don't break up.
 const PRESSED: f32 = 0.8;
 
@@ -56,19 +58,30 @@ impl Control {
 }
 
 enum Source {
-    Clip(Clip, usize),
+    Clip { clip: Clip, at: usize, repeats: bool },
     Endless(Box<dyn Iterator<Item = f32> + Send>),
 }
 
 impl Source {
-    fn next(&mut self) -> Option<f32> {
-        match self {
-            Source::Clip(clip, at) => {
-                *at += 1;
-                clip.samples.get(*at - 1).copied()
+    fn next(&mut self) -> Option<[f32; 2]> {
+        let moment = match self {
+            Source::Clip { clip, at, repeats } => {
+                if *repeats && *at >= clip.samples.len() {
+                    *at = 0;
+                }
+                let moment = clip.samples.get(*at..*at + clip.channels)?;
+                *at += clip.channels;
+                Some([moment[0], moment[clip.channels - 1]])
             }
-            Source::Endless(samples) => samples.next(),
-        }
+            Source::Endless(samples) => samples.next().map(|sample| [sample; 2]),
+        };
+        // One that's no number would silence everything else.
+        moment.map(|moment| moment.map(|sample| if sample.is_finite() { sample } else { 0.0 }))
+    }
+
+    /// Over soon, so that nobody misses it.
+    fn is_short(&self) -> bool {
+        matches!(self, Source::Clip { repeats: false, .. })
     }
 }
 
@@ -76,7 +89,7 @@ struct Voice {
     source: Source,
     rate: f32,
     /// The two samples it's between, and how far along it is from one to the other.
-    between: [f32; 2],
+    between: [[f32; 2]; 2],
     along: f32,
     volume: f32,
     side: f32,
@@ -85,13 +98,14 @@ struct Voice {
 
 impl Voice {
     /// None once there's no more of it.
-    fn next(&mut self, step: f32) -> Option<f32> {
+    fn next(&mut self, step: f32) -> Option<[f32; 2]> {
         self.along += step;
         while self.along >= 1.0 {
             self.along -= 1.0;
             self.between = [self.between[1], self.source.next()?];
         }
-        Some(self.between[0] + (self.between[1] - self.between[0]) * self.along)
+        let [from, to] = self.between;
+        Some([0, 1].map(|side| from[side] + (to[side] - from[side]) * self.along))
     }
 }
 
@@ -130,18 +144,18 @@ impl Mixer {
             over: AtomicBool::new(false),
         });
         // Nobody wants to hear all at once what they missed.
-        if self.resting && matches!(source, Source::Clip(..)) {
+        if self.resting && source.is_short() {
             control.over.store(true, Ordering::Relaxed);
             return control;
         }
         if self.voices.len() == MOST {
-            let oldest = self.voices.iter().position(|voice| matches!(voice.source, Source::Clip(..))).unwrap_or(0);
+            let oldest = self.voices.iter().position(|voice| voice.source.is_short()).unwrap_or(0);
             self.voices.remove(oldest).control.over.store(true, Ordering::Relaxed);
         }
         self.voices.push(Voice {
             source,
             rate: rate as f32,
-            between: [0.0; 2],
+            between: [[0.0; 2]; 2],
             along: 1.0,
             volume: manner.volume.max(0.0),
             side: manner.side.clamp(-1.0, 1.0),
@@ -151,7 +165,7 @@ impl Mixer {
     }
 
     pub fn add_clip(&mut self, clip: &Clip, manner: Manner) -> Arc<Control> {
-        self.add(Source::Clip(clip.clone(), 0), clip.rate, manner)
+        self.add(Source::Clip { clip: clip.clone(), at: 0, repeats: manner.repeats }, clip.rate, manner)
     }
 
     pub fn add_endless(
@@ -175,9 +189,9 @@ impl Mixer {
     /// Forgets what's short, for when there's nothing to play it on.
     pub fn skip(&mut self) {
         self.voices.retain(|voice| {
-            let endless = matches!(voice.source, Source::Endless(_));
-            voice.control.over.store(!endless, Ordering::Relaxed);
-            endless
+            let short = voice.source.is_short();
+            voice.control.over.store(short, Ordering::Relaxed);
+            !short
         });
     }
 
@@ -191,15 +205,14 @@ impl Mixer {
             let change = 1.0 / (rate * control.takes.get());
             voice.volume += (control.volume.get() - voice.volume).clamp(-change, change);
             let faded = voice.volume <= 0.0 && control.stopped.load(Ordering::Relaxed);
-            let step = voice.rate / rate * control.speed.get();
+            let step = (voice.rate / rate * control.speed.get()).min(QUICKEST);
             let sample = if faded { None } else { voice.next(step) };
-            let Some(sample) = sample else {
+            let Some([left, right]) = sample else {
                 voice.control.over.store(true, Ordering::Relaxed);
                 return false;
             };
-            let sample = sample * voice.volume;
-            sum[0] += sample * (1.0 - voice.side.max(0.0));
-            sum[1] += sample * (1.0 + voice.side.min(0.0));
+            sum[0] += left * voice.volume * (1.0 - voice.side.max(0.0));
+            sum[1] += right * voice.volume * (1.0 + voice.side.min(0.0));
             true
         });
         sum.map(|sample| pressed(sample * self.volume))

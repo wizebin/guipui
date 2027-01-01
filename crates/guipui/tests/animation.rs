@@ -1,13 +1,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use guipui::animation::{Curve, Feel, Steps};
+use guipui::animation::{Curve, Feel, Steps, between};
 use guipui::component::{Cx, Emitter, SideEffect, component};
 use guipui::element::{Element, column, row, text};
 use guipui::geometry::{Point, Size};
 use guipui::paint::Transform;
 use guipui::platform::Preferences;
+use guipui::style::Align;
 use guipui::ui::Ui;
+use guipui::ui::layout::Place;
 
 const FRAME: f32 = 1.0 / 60.0;
 
@@ -182,4 +184,18 @@ fn curves_go_from_one_end_to_the_other() {
         assert_eq!((curve.at(0.0), curve.at(1.0)), (0.0, 1.0));
         assert!((1..=100).all(|step| curve.at(step as f32 / 100.0) > curve.at((step - 1) as f32 / 100.0)));
     }
+}
+
+#[test]
+fn one_goes_from_where_another_is_to_its_own_place() {
+    let (small, large) = (Place::default(), Place::default());
+    let grows = between(&small, &large);
+    assert_eq!(grows(0.0), Transform::NONE, "nothing has been laid out");
+    let page = row()
+        .align(Align::Start)
+        .child(row().size(40, 20).place_in(&small))
+        .child(row().size(200, 50).place_in(&large));
+    ui::<()>(page);
+    let middle = |along: f32| grows(along).projection(&large.get()).apply(large.get().center()).expect("it faces here");
+    assert_eq!([middle(0.0), middle(1.0)], [small.get().center(), large.get().center()]);
 }

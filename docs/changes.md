@@ -2,6 +2,39 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.16.0
+
+To change:
+
+- `Manner` of `guipui-sound` has `repeats`. Put `..Manner::default()` in one that names every field.
+- `Draws` has to be `Any`, which all that borrow nothing are. An `Interaction` of your own, for `display_list`, says what `scale` it's at, and has `parts`.
+- `Action` in `guipui_window::held` is `Control`, and `Steps` is `Pace`. `guipui` has both of the old names for other things.
+- `guipui_wgpu::draws::brought` takes something that's `PartialEq`. For one that shares its state, compare with `Arc::ptr_eq`.
+- `DrawCommand::Text` has a `part`, `Fonts::place` is given one, and `MotionInput` has a `scale`. Put `None` for a part to have all of it.
+
+What's new:
+
+- **`changing`**, in `guipui_widgets::changing`, keeps what's leaving until what replaces it has settled, for tabs, steps and slides that fade,
+  push or wipe. See [the guide](guide.md#one-thing-in-place-of-another).
+- **`Transform::NONE`** with `moved`, `scaled`, `turned` and `faded` writes a motion in a line, and **`motion_sized`** gives it the element's size.
+- **`between`** has an element grow from where another was laid out, as a picture from its thumbnail.
+- **Elements in a scene**: `camera.show(corner, element)` has one go along with what a camera sees, `camera.motion()` a layer of them, and `camera.pin(place, label)` keeps a label at a
+  place. See [the guide](guide.md#elements-in-a-scene).
+- **Light** is a scene that multiplies what's under it, with shapes that are `.soft()`. See [the guide](guide.md#light).
+- **`frame.follow(&number)`** has a `drawn` element drawn again for as long as an animated number moves.
+- **`draws::drawn_by`** shows a value that draws itself with wgpu, and draws it again only for one that isn't equal. `Draws::drawn_from` says when it has to be drawn anyway.
+- **`Sheet::shown`** has a sprite show another scene, a model or wgpu of your own. See [the guide](guide.md#a-picture-within-a-scene).
+- **`Paper`** keeps what's drawn in it, and **`sheet.write`** changes a part of a sheet. See [the guide](guide.md#pictures-that-change).
+- **`.motion_each`** moves each letter, word or line of a text by itself. See [the guide](guide.md#letters-and-words).
+- **`Material`** draws a part of a scene with WGSL of your own. See [the guide](guide.md#when-it-isnt-enough).
+- **`scene::icon`** shows a cell of a sheet in the interface.
+- **Smooth sprites** that are turned have smooth edges.
+- **A press** on a button that's under a light is no longer heard by the game as well.
+- **`Clip::read`** in `guipui-sound` reads WAV, and OGG with the feature `ogg`, in one channel or two, and **`repeats`** plays one over and over. See
+  [the guide](guide.md#sound).
+- **Scenes** and whatever else brings its own drawing stay sharp where they're zoomed into.
+- **Rows** of a list show what their effects changed as they appear, and not a frame later.
+
 ## 0.15.0
 
 To change:

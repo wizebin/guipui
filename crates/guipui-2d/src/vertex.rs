@@ -10,6 +10,8 @@ pub const SOLID: u32 = 3;
 pub const ADDS: u32 = 4;
 pub const SMOOTH: u32 = 8;
 pub const UPRIGHT: u32 = 16;
+pub const SOFT: u32 = 32;
+pub const EDGED: u32 = 64;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

@@ -10,7 +10,7 @@ use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
 use guipui_window::app::{App, Handle, run_app};
-use guipui_window::held::{Input, Moves, Steps};
+use guipui_window::held::{Input, Moves, Pace};
 use guipui_window::link::Link;
 use guipui_window::multi_window::Windows;
 use guipui_window::pad::Pad;
@@ -48,12 +48,12 @@ pub trait Live: App {
 pub struct Running<Own: Live> {
     own: Own,
     scene: Scene,
-    steps: Steps,
+    steps: Pace,
     stepped: u64,
 }
 
 pub fn live<Own: Live>(own: Own) -> Running<Own> {
-    Running { steps: Steps::per_second(own.steps()), own, scene: Scene::default(), stepped: 0 }
+    Running { steps: Pace::per_second(own.steps()), own, scene: Scene::default(), stepped: 0 }
 }
 
 /// Opens a window and runs it until it closes. `make` is as for `run_app`.

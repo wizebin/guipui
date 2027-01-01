@@ -7,10 +7,10 @@ use crate::paint::projection::Projection;
 use crate::ui::layout::EVERYWHERE;
 
 /// How far letters go past the box they're measured in, as a part of their size.
-const LETTER_OVERHANG: f32 = 0.25;
+pub(crate) const LETTER_OVERHANG: f32 = 0.25;
 const CORNER_SLACK: f32 = 0.05;
 
-fn grown(rect: &Rect, by: f32) -> Rect {
+pub(crate) fn grown(rect: &Rect, by: f32) -> Rect {
     Rect::new(rect.x - by, rect.y - by, rect.width + by * 2.0, rect.height + by * 2.0)
 }
 

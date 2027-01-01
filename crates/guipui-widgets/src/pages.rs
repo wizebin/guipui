@@ -5,8 +5,8 @@ use guipui::animation::{Animated, Feel, Steps};
 use guipui::component::{Callback, Cx, State};
 use guipui::element::{Element, stack};
 use guipui::event::{Swipe, SwipePhase, SwipeWay};
-use guipui::geometry::{Point, Size};
-use guipui::paint::{Pose, Transform};
+use guipui::geometry::Size;
+use guipui::paint::Transform;
 
 /// How much of a pull past the first or the last is followed.
 const RESISTS: f32 = 0.3;
@@ -75,10 +75,7 @@ impl<M: Clone + Send + Sync + 'static> Pages<M> {
     /// One of the pages, filling what they're in. All but the open one are kept from the pointer, the focus and screen
     /// readers.
     pub fn page(&self, place: usize, page: Element<M>) -> Element<M> {
-        self.page_by(place, page, |away, size| Transform {
-            translate: Point::new(away * size.width, 0.0),
-            ..Transform::default()
-        })
+        self.page_by(place, page, |away, size| Transform::NONE.moved((away * size.width, 0.0)))
     }
 
     /// As `page`, with a way of your own to come and go. `look` is given how far it is from being the one in sight, so 0
@@ -89,11 +86,8 @@ impl<M: Clone + Send + Sync + 'static> Pages<M> {
         page: Element<M>,
         look: impl Fn(f32, Size) -> Transform + Send + Sync + 'static,
     ) -> Element<M> {
-        let along = self.along.clone();
-        let page = stack().fill().child(page).motion(move |input| Pose {
-            transform: look(place as f32 - along.get(), input.size),
-            settled: !along.is_moving(),
-        });
+        let motion = self.along.motion_sized(move |along, size| look(place as f32 - along, size));
+        let page = stack().fill().child(page).motion(motion);
         if place == self.props.open { page } else { page.disabled(true).disabled_look(|paint| paint).decorative() }
     }
 

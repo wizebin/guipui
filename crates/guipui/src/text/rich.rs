@@ -293,6 +293,14 @@ impl Spans {
         &self.parts[first..last.max(first)]
     }
 
+    /// Whether anything is drawn with the letters, behind, under or through them.
+    pub(crate) fn marked(&self) -> bool {
+        let marks = |style: &TextStyle| {
+            style.highlight.is_some() || style.underline == Some(true) || style.strike == Some(true)
+        };
+        self.parts.iter().any(|span| marks(&span.style))
+    }
+
     /// The same letters all in one colour, for a shadow of them.
     pub(crate) fn in_shadow(&self) -> Spans {
         let plain = |span: &TextSpan| {

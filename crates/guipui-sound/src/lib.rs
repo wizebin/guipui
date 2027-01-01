@@ -1,5 +1,5 @@
 //! Sounds for an application: short ones, and music or anything else that's made as it's heard. They're given as
-//! samples from -1 to 1, so read from a file or made up on the way.
+//! samples from -1 to 1, or read from a WAV, or from an OGG with the feature `ogg`.
 //!
 //! ```no_run
 //! use guipui_sound::{Clip, Manner, Sounds};
@@ -18,27 +18,49 @@ mod device;
 #[cfg_attr(target_arch = "wasm32", path = "keeper_web.rs")]
 mod keeper;
 mod mixer;
+pub mod read;
 
 use std::sync::{Arc, Mutex};
 
 use crate::keeper::Keeper;
 use crate::mixer::{Control, Mixer, SOFT, Shared, lock};
+use crate::read::Unreadable;
 
 /// A short sound, kept in memory and cheap to clone.
 #[derive(Clone)]
 pub struct Clip {
     samples: Arc<[f32]>,
     rate: u32,
+    /// One, or left and right by turns.
+    channels: usize,
 }
 
 impl Clip {
     /// One channel, with `rate` samples a second.
     pub fn new(rate: u32, samples: impl IntoIterator<Item = f32>) -> Clip {
-        Clip { samples: samples.into_iter().collect(), rate }
+        Clip { samples: samples.into_iter().collect(), rate, channels: 1 }
+    }
+
+    /// Left and right.
+    pub fn stereo(rate: u32, samples: impl IntoIterator<Item = [f32; 2]>) -> Clip {
+        Clip { samples: samples.into_iter().flatten().collect(), rate, channels: 2 }
+    }
+
+    /// A WAV, or an OGG with the feature `ogg`, as from `include_bytes!`. It's unpacked at once: a minute of music in two
+    /// channels takes about 20 MB. One that can't be read is silent, and the log says why.
+    pub fn read(bytes: &[u8]) -> Clip {
+        Clip::try_read(bytes).unwrap_or_else(|why| {
+            log::error!("A sound isn't heard, as {why}.");
+            Clip::new(44_100, [])
+        })
+    }
+
+    pub fn try_read(bytes: &[u8]) -> Result<Clip, Unreadable> {
+        read::read(bytes)
     }
 
     pub fn seconds(&self) -> f32 {
-        self.samples.len() as f32 / self.rate as f32
+        (self.samples.len() / self.channels) as f32 / self.rate as f32
     }
 }
 
@@ -50,11 +72,13 @@ pub struct Manner {
     pub speed: f32,
     /// From -1, all on the left, to 1.
     pub side: f32,
+    /// Begins again whenever it ends, as music does, until it's told to `stop`.
+    pub repeats: bool,
 }
 
 impl Default for Manner {
     fn default() -> Manner {
-        Manner { volume: 1.0, speed: 1.0, side: 0.0 }
+        Manner { volume: 1.0, speed: 1.0, side: 0.0, repeats: false }
     }
 }
 
@@ -243,6 +267,20 @@ mod tests {
         let music = sounds.stream(RATE, std::iter::repeat(0.5), Manner::default());
         sounds.rest(false);
         assert_eq!((sounds.take(RATE, 30)[29], music.is_over()), ([0.5, 0.5], false));
+    }
+
+    #[test]
+    fn what_repeats_has_no_gap_and_goes_on_after_a_rest() {
+        let sounds = Sounds::unheard();
+        sounds.rest(true);
+        let music = sounds.play_as(&steady(40), Manner { repeats: true, ..Manner::default() });
+        let nothing = sounds.play_as(&steady(0), Manner { repeats: true, ..Manner::default() });
+        sounds.rest(false);
+        assert!(sounds.take(RATE, 500)[1..].iter().all(|taken| *taken == [0.5, 0.5]));
+        assert!(!music.is_over() && nothing.is_over());
+        music.stop(0.01);
+        sounds.take(RATE, 50);
+        assert!(music.is_over());
     }
 
     #[test]

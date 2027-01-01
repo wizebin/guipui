@@ -462,9 +462,10 @@ impl Fonts {
         origin: Point,
         scale: f32,
         seen: Option<Rect>,
+        part: Option<&Range<usize>>,
     ) -> PlacedText {
         let mut inner = self.lock();
-        let shown = fitted(&mut inner, content, width).0;
+        let (shown, cut) = fitted(&mut inner, content, width);
         let room = room_for(&mut inner, content, &shown, width);
         let content = &shown;
         let text = shape(&mut inner, content, room);
@@ -479,10 +480,19 @@ impl Fonts {
                 text.lines.partition_point(|line| line.top - line.height * 0.5 <= below),
             )
         });
+        // The dots stand for all that was cut.
+        let shown_at = |at: usize| match &cut {
+            Some(cut) if at >= cut.end => at - cut.end + cut.start + ELLIPSIS.len(),
+            Some(cut) => at.min(cut.start),
+            None => at,
+        };
+        let part = part.map_or(0..usize::MAX, |part| shown_at(part.start)..shown_at(part.end));
+        let first = first.max(text.lines.partition_point(|line| line.part.end <= part.start));
+        let last = last.min(text.lines.partition_point(|line| line.part.start < part.end));
         let mut placed = PlacedText::default();
         for (line, shaped) in text.lines[first..last.max(first)].iter().zip(&text.shaped[first..last.max(first)]) {
             for glyph in &shaped.block.glyphs[shaped.glyphs.clone()] {
-                if glyph.metadata == IS_ROOM {
+                if glyph.metadata == IS_ROOM || !part.contains(&(shaped.start + glyph.start)) {
                     continue;
                 }
                 let physical = glyph.physical((origin.x * scale, (origin.y + shaped.baseline) * scale), scale);
@@ -497,7 +507,7 @@ impl Fonts {
                 }
             }
             if let Some(spans) = &content.spans {
-                decorate(&mut placed, spans, line, origin, scale);
+                decorate(&mut placed, spans, line, &part, origin, scale);
             }
         }
         placed
@@ -510,8 +520,12 @@ fn whole_pixels(rect: Rect, scale: f32) -> Rect {
     Rect::new(left, top, edge(rect.right()) - left, edge(rect.bottom()) - top)
 }
 
-fn decorate(placed: &mut PlacedText, spans: &Spans, line: &TextLine, origin: Point, scale: f32) {
+fn decorate(placed: &mut PlacedText, spans: &Spans, line: &TextLine, only: &Range<usize>, origin: Point, scale: f32) {
     for TextSpan { part, style } in spans.within(&line.part) {
+        let part = part.start.max(only.start)..part.end.min(only.end);
+        if part.is_empty() {
+            continue;
+        }
         if style.highlight.is_none() && style.underline != Some(true) && style.strike != Some(true) {
             continue;
         }

@@ -71,6 +71,7 @@ impl Effect {
     }
 
     pub fn values(mut self, values: &[f32]) -> Effect {
+        debug_assert!(values.len() <= self.values.len(), "an effect has eight values");
         self.values.iter_mut().zip(values).for_each(|(kept, value)| *kept = *value);
         self
     }

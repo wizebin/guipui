@@ -71,7 +71,7 @@ fn props_differ(kept: &Props, fresh: &Props) -> Difference {
             native,
             inset
         },
-        there { motion, effect },
+        there { motion, part_motion, effect },
         left {}
     )
 }

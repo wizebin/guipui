@@ -2,19 +2,24 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::pin::pin;
 use std::sync::{Arc, Weak};
+use std::task::{Context, Poll, Waker};
 
 use bytemuck::{Pod, Zeroable, bytes_of, cast, cast_slice};
 use glam::{Mat4, UVec2, Vec2};
-use guipui::geometry::Size;
+use guipui::paint::image::Pixmap;
+use guipui::paint::shader::Shader;
 use guipui::paint::{linear_to_srgb, srgb_to_linear};
 use guipui_wgpu::draws::{Gpu, Place};
 
 use crate::camera::{Camera, Seen};
 use crate::frame::{Recording, State, What, joins};
 use crate::kept::Inner;
+use crate::material::{Material, plain, problem_in, whole};
 use crate::raw::{Around, DEPTH, FORMAT, Raw, SAMPLES};
-use crate::sheet::Pixels;
+use crate::scene::size_of_place;
+use crate::sheet::{Pixels, Written};
 use crate::vertex::Vertex;
 
 const FIRST_BYTES: u64 = 1 << 16;
@@ -29,10 +34,13 @@ struct Uniform {
     up: f32,
     whole: f32,
     spare: f32,
+    by: [f32; 2],
+    spare_too: [f32; 2],
+    values: [f32; 8],
 }
 
-impl From<Seen> for Uniform {
-    fn from(seen: Seen) -> Uniform {
+impl Uniform {
+    fn new(seen: Seen, by: Vec2, values: [f32; 8]) -> Uniform {
         Uniform {
             turn: seen.turn.to_cols_array(),
             moved: seen.moved.into(),
@@ -41,6 +49,9 @@ impl From<Seen> for Uniform {
             up: if seen.up { -1.0 } else { 1.0 },
             whole: f32::from(u8::from(seen.whole)),
             spare: 0.0,
+            by: by.into(),
+            spare_too: [0.0; 2],
+            values,
         }
     }
 }
@@ -81,6 +92,8 @@ struct Sent<Owner> {
 
 struct Picture {
     owner: Weak<Pixels>,
+    /// How many of the parts that were written to it since it was read are in it.
+    parts: usize,
     view: wgpu::TextureView,
     bound: wgpu::BindGroup,
 }
@@ -102,24 +115,30 @@ struct Step {
     camera: usize,
     /// Left, top, width and height, in pixels.
     clip: [u32; 4],
+    material: Option<Material>,
     ready: Ready,
 }
 
 /// What a recording is drawn within.
-#[derive(Clone, Copy)]
-struct Within {
+struct Outer<'within> {
     layer: i32,
     camera: Camera,
     by: Vec2,
     clip: [u32; 4],
+    material: Option<&'within Material>,
 }
 
 pub(crate) struct Painter {
-    /// Without a depth, and with one for where there's something of `raw`.
-    pipelines: [wgpu::RenderPipeline; 2],
+    /// By the material's program, and whether there's a depth, as where there's something of `raw`.
+    pipelines: HashMap<(u64, bool), wgpu::RenderPipeline>,
+    layout: wgpu::PipelineLayout,
+    plain: Shader,
     pictures: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// White, for what has no picture.
     blank: wgpu::BindGroup,
+    nothing: wgpu::TextureView,
+    unseen: wgpu::BindGroup,
     cameras: Buffer,
     cameras_bound: wgpu::BindGroup,
     cameras_layout: wgpu::BindGroupLayout,
@@ -133,25 +152,23 @@ pub(crate) struct Painter {
     sorted: Vec<u32>,
 }
 
-fn pipeline(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout], depth: bool) -> wgpu::RenderPipeline {
-    let module = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, source: &str, depth: bool) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("guipui 2d"),
-        bind_group_layouts: layouts,
-        push_constant_ranges: &[],
+        source: wgpu::ShaderSource::Wgsl(whole(source).into()),
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("guipui 2d"),
-        layout: Some(&layout),
+        layout: Some(layout),
         vertex: wgpu::VertexState {
             module: &module,
-            entry_point: Some("vertex"),
+            entry_point: Some("guipui_vertex"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[Vertex::LAYOUT],
         },
         fragment: Some(wgpu::FragmentState {
             module: &module,
-            entry_point: Some("fragment"),
+            entry_point: Some("guipui_fragment"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: FORMAT,
@@ -174,8 +191,8 @@ fn pipeline(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout], depth: bo
 }
 
 /// With alpha multiplied in as light, so that what's between two pixels has no dark edge.
-fn multiplied(pixels: &Pixels) -> Vec<u8> {
-    let straight = pixels.pixmap.to_straight();
+fn multiplied(pixmap: &Pixmap) -> Vec<u8> {
+    let straight = pixmap.to_straight();
     let light: Vec<f32> = (0..=255).map(|level| srgb_to_linear(level as f32 / 255.0)).collect();
     let mut data = straight.data;
     for texel in data.as_chunks_mut::<4>().0 {
@@ -208,6 +225,39 @@ fn picture(gpu: (&wgpu::Device, &wgpu::Queue), width: u32, height: u32, data: &[
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+fn cut(from: &Pixmap, [left, top, width, height]: [u32; 4]) -> Pixmap {
+    let row = |y: u32| {
+        let first = ((y * from.width + left) * 4) as usize;
+        &from.data[first..first + (width * 4) as usize]
+    };
+    let data = (top..top + height).flat_map(row).copied().collect();
+    Pixmap { premultiplied: from.premultiplied, ..Pixmap::picture(width, height, data) }
+}
+
+fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, [x, y, width, height]: [u32; 4], data: &[u8]) {
+    let rows = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None };
+    let origin = wgpu::Origin3d { x, y, z: 0 };
+    let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+    queue.write_texture(wgpu::TexelCopyTextureInfo { origin, ..texture.as_image_copy() }, data, rows, size);
+}
+
+/// What's told at once, which everything but a browser does.
+fn told_already(told: impl Future<Output = Option<wgpu::Error>>) -> Option<wgpu::Error> {
+    match pin!(told).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(problem) => problem,
+        Poll::Pending => None,
+    }
+}
+
+fn fits(gpu: &Gpu, Pixels { wide, tall, .. }: &Pixels) -> bool {
+    let most = gpu.device.limits().max_texture_dimension_2d;
+    let fits = *wide.max(tall) <= most && *wide.min(tall) > 0;
+    if !fits {
+        log::error!("A sheet of {wide} by {tall} isn't shown. This GPU has none of over {most}.");
+    }
+    fits
+}
+
 impl Painter {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Painter {
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
@@ -228,14 +278,18 @@ impl Painter {
             entries: &[
                 entry(
                     0,
-                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
                     wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
                 ),
-                entry(1, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
+                entry(
+                    1,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                ),
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -246,9 +300,18 @@ impl Painter {
         let stride = (size_of::<Uniform>() as u32).next_multiple_of(device.limits().min_uniform_buffer_offset_alignment)
             as usize;
         let cameras = Buffer::new(device, wgpu::BufferUsages::UNIFORM, stride as u64 * 16);
-        let layouts = [&cameras_layout, &pictures];
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("guipui 2d"),
+            bind_group_layouts: &[&cameras_layout, &pictures, &pictures],
+            push_constant_ranges: &[],
+        });
+        let nothing = picture((device, queue), 1, 1, &[0; 4]);
         Painter {
-            pipelines: [false, true].map(|depth| pipeline(device, &layouts, depth)),
+            unseen: bound(device, &pictures, &sampler, &nothing),
+            nothing,
+            pipelines: HashMap::new(),
+            layout,
+            plain: plain(),
             blank: bound(device, &pictures, &sampler, &picture((device, queue), 1, 1, &[255; 4])),
             cameras_bound: cameras_bound(device, &cameras_layout, &cameras),
             vertices: Buffer::new(device, wgpu::BufferUsages::VERTEX, FIRST_BYTES),
@@ -265,25 +328,77 @@ impl Painter {
         }
     }
 
-    fn send_sheet(&mut self, gpu: &Gpu, pixels: &Arc<Pixels>) {
-        if self.sheets.contains_key(&pixels.id) {
+    fn ready(&mut self, device: &wgpu::Device, shader: &Shader, depth: bool) {
+        let known = (shader.id(), depth);
+        if self.pipelines.contains_key(&known) {
             return;
         }
-        let (width, height) = (pixels.pixmap.width, pixels.pixmap.height);
-        let most = gpu.device.limits().max_texture_dimension_2d;
-        let fits = width.max(height) <= most && width.min(height) > 0;
-        if !fits {
-            log::error!("A sheet of {width} by {height} isn't shown. This GPU has none of over {most}.");
+        let problem = shader.problem().is_some() || {
+            let found = problem_in(shader.source());
+            if let Some(problem) = &found {
+                log::error!("a material can't be used: {problem}");
+                shader.set_problem(problem.as_str());
+            }
+            found.is_some()
+        };
+        let plain = || pipeline(device, &self.layout, self.plain.source(), depth);
+        let made = if problem {
+            plain()
+        } else {
+            // Some of what a GPU refuses is only known by trying. A browser says so later, in its console.
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let made = pipeline(device, &self.layout, shader.source(), depth);
+            let refused = [device.pop_error_scope(), device.pop_error_scope()].map(told_already);
+            match refused.into_iter().flatten().next() {
+                Some(refused) => {
+                    log::error!("a material can't be used: {refused}");
+                    shader.set_problem(refused.to_string());
+                    plain()
+                }
+                None => made,
+            }
+        };
+        self.pipelines.insert(known, made);
+    }
+
+    fn send_sheet(&mut self, gpu: &Gpu, pixels: &Arc<Pixels>) {
+        // What's shown was there before anything else.
+        let Some(written) = pixels.written() else { return };
+        gpu.follow(&pixels.wrote);
+        let Written { pixmap, parts, forgotten } = &*written;
+        let all = forgotten + parts.len();
+        if let Some(sent) = self.sheets.get_mut(&pixels.id).filter(|sent| sent.parts >= *forgotten) {
+            for part in parts.get(sent.parts - forgotten..).unwrap_or_default() {
+                write(gpu.queue, sent.view.texture(), *part, &multiplied(&cut(pixmap, *part)));
+            }
+            sent.parts = sent.parts.max(all);
+            return;
         }
+        let (width, height) = (pixels.wide, pixels.tall);
+        let fits = fits(gpu, pixels);
         let both = (gpu.device, gpu.queue);
-        let view = if fits { picture(both, width, height, &multiplied(pixels)) } else { picture(both, 1, 1, &[0; 4]) };
+        let view = if fits { picture(both, width, height, &multiplied(pixmap)) } else { picture(both, 1, 1, &[0; 4]) };
+        // One that isn't shown has no parts to write to.
+        self.bind(gpu, pixels, view, if fits { all } else { usize::MAX });
+    }
+
+    fn bind(&mut self, gpu: &Gpu, pixels: &Arc<Pixels>, view: wgpu::TextureView, parts: usize) {
         let bound = bound(gpu.device, &self.pictures, &self.sampler, &view);
-        self.sheets.insert(pixels.id, Picture { owner: Arc::downgrade(pixels), view, bound });
+        self.sheets.insert(pixels.id, Picture { owner: Arc::downgrade(pixels), parts, view, bound });
     }
 
     pub fn view(&mut self, gpu: &Gpu, pixels: &Arc<Pixels>) -> wgpu::TextureView {
         self.send_sheet(gpu, pixels);
-        self.sheets[&pixels.id].view.clone()
+        self.sheets.get(&pixels.id).map_or_else(
+            || {
+                log::error!(
+                    "What draws itself isn't there for `raw` until `frame.shows(&sheet)` was called before it."
+                );
+                self.nothing.clone()
+            },
+            |sent| sent.view.clone(),
+        )
     }
 
     fn send_kept(&mut self, gpu: &Gpu, kept: &Arc<Inner>) {
@@ -364,8 +479,7 @@ fn crossed([left, top, width, height]: [u32; 4], (low, high): (Vec2, Vec2)) -> [
 struct Steps<'steps> {
     painter: &'steps mut Painter,
     gpu: &'steps Gpu<'steps>,
-    size: Size,
-    scale: f32,
+    place: &'steps Place<'steps>,
     uniforms: Vec<Uniform>,
     /// Where each is, by its bytes.
     known: HashMap<[u8; size_of::<Uniform>()], usize>,
@@ -373,27 +487,35 @@ struct Steps<'steps> {
 }
 
 impl Steps<'_> {
-    fn add(&mut self, recording: &Recording, from: Source, within: Within) {
+    fn add(&mut self, recording: &Recording, from: Source, within: Outer) {
         let camera_of = |camera: Option<usize>| camera.map_or(within.camera, |at| recording.cameras[at]);
-        let (size, scale) = (self.size, self.scale);
-        let seen = |camera: Option<usize>| camera_of(camera).seen(size, scale).shifted(within.by);
+        let (size, &Place { scale, zoom, .. }) = (size_of_place(self.place), self.place);
+        let seen = |camera: Option<usize>| camera_of(camera).seen(size, scale / zoom).zoomed(zoom).shifted(within.by);
         // Each clip is after the one it's within.
         let mut clips: Vec<[u32; 4]> = Vec::with_capacity(recording.clips.len());
         for clip in &recording.clips {
             let around = clip.within.map_or(within.clip, |at| clips[at]);
             clips.push(crossed(around, seen(clip.camera).covered(clip.area)));
         }
-        let mut last: Option<(Option<usize>, usize)> = None;
-        for (State { layer, camera, clip }, what) in &recording.calls {
+        let mut last: Option<(Option<usize>, Option<usize>, usize)> = None;
+        for (State { layer, camera, clip, material: own }, what) in &recording.calls {
             let (layer, clip) = (within.layer.saturating_add(*layer), clip.map_or(within.clip, |at| clips[at]));
             if clip[2] == 0 || clip[3] == 0 {
                 continue;
             }
+            let material = own.map(|at| &recording.materials[at]).or(within.material);
+            if let Some(pixels) = material.and_then(|material| material.picture.as_ref()) {
+                self.painter.send_sheet(self.gpu, pixels);
+            }
             let at = match last {
-                Some((had, at)) if had == *camera => at,
-                _ => self.uniform(seen(*camera).into()),
+                Some((had, had_material, at)) if (had, had_material) == (*camera, *own) => at,
+                _ => self.uniform(Uniform::new(
+                    seen(*camera),
+                    within.by,
+                    material.map_or([0.0; 8], |material| material.values),
+                )),
             };
-            last = Some((*camera, at));
+            last = Some((*camera, *own, at));
             let ready = match what {
                 What::Mesh { pixels, from: first, to } => {
                     if let Some(pixels) = pixels {
@@ -405,12 +527,12 @@ impl Steps<'_> {
                 What::Kept(placed) => {
                     let inner = &placed.kept.0;
                     self.painter.send_kept(self.gpu, inner);
-                    let inside = Within { layer, camera: camera_of(*camera), by: within.by + placed.by, clip };
+                    let inside = Outer { layer, camera: camera_of(*camera), by: within.by + placed.by, clip, material };
                     self.add(&inner.recording, Source::Kept(inner.id), inside);
                     continue;
                 }
             };
-            self.steps.push(Step { layer, camera: at, clip, ready });
+            self.steps.push(Step { layer, camera: at, clip, material: material.cloned(), ready });
         }
     }
 
@@ -434,9 +556,11 @@ fn in_order(mut steps: Vec<Step>, indices: &[u32], sorted: &mut Vec<u32>) -> Vec
             sorted.extend_from_slice(&indices[range.start as usize..range.end as usize]);
             *range = first..sorted.len() as u32;
         }
-        if let Some(Step { camera, clip, ready: Ready::Mesh { from, pixels, indices }, .. }) = joined.last_mut()
+        if let Some(Step { camera, clip, material, ready: Ready::Mesh { from, pixels, indices }, .. }) =
+            joined.last_mut()
             && let Ready::Mesh { from: next_from, pixels: next_pixels, indices: next } = &step.ready
             && (*camera, *clip, *from) == (step.camera, step.clip, *next_from)
+            && *material == step.material
             && indices.end == next.start
             && joins(pixels, next_pixels.as_ref())
         {
@@ -451,14 +575,30 @@ fn in_order(mut steps: Vec<Step>, indices: &[u32], sorted: &mut Vec<u32>) -> Vec
     joined
 }
 
-pub(crate) fn paint(painter: &mut Painter, gpu: &Gpu, place: &Place, recording: &Recording) {
+/// Over what's there already if it `keeps` that and has no background of its own.
+pub(crate) fn paint(gpu: &Gpu, place: &Place, recording: &Recording, keeps: bool) {
+    // These may be drawn with the painter too, so they come first.
+    let shown: Vec<_> = recording
+        .shown
+        .iter()
+        .filter(|pixels| fits(gpu, pixels))
+        .filter_map(|pixels| Some((pixels, gpu.picture(pixels.shown()?, (pixels.wide, pixels.tall), place))))
+        .collect();
+    let painter = &mut *gpu.shared(Painter::new);
+    for (pixels, view) in shown {
+        painter.bind(gpu, pixels, view, 0);
+    }
     painter.kept.retain(|_, sent| sent.owner.strong_count() > 0);
     painter.sheets.retain(|_, sent| sent.owner.strong_count() > 0);
-    let size = Size::new(place.width as f32 / place.scale, place.height as f32 / place.scale);
-    let whole = Within { layer: 0, camera: Camera::default(), by: Vec2::ZERO, clip: [0, 0, place.width, place.height] };
+    let whole = Outer {
+        layer: 0,
+        camera: Camera::default(),
+        by: Vec2::ZERO,
+        clip: [0, 0, place.width, place.height],
+        material: None,
+    };
     let (uniforms, steps) = (Vec::new(), Vec::new());
-    let mut all =
-        Steps { painter: &mut *painter, gpu, size, scale: place.scale, uniforms, known: HashMap::new(), steps };
+    let mut all = Steps { painter: &mut *painter, gpu, place, uniforms, known: HashMap::new(), steps };
     all.add(recording, Source::Frame, whole);
     let Steps { uniforms, steps, .. } = all;
 
@@ -475,19 +615,27 @@ pub(crate) fn paint(painter: &mut Painter, gpu: &Gpu, place: &Place, recording: 
         painter.cameras_bound = cameras_bound(gpu.device, &painter.cameras_layout, &painter.cameras);
     }
 
+    let plain = painter.plain.clone();
     let has_raw = steps.iter().any(|step| matches!(step.ready, Ready::Raw(..)));
     let depth = has_raw.then(|| painter.depth(gpu.device, UVec2::new(place.width, place.height)));
+    painter.ready(gpu.device, &plain, has_raw);
+    for Step { material, .. } in &steps {
+        material.iter().for_each(|material| painter.ready(gpu.device, &material.shader, has_raw));
+    }
     let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let [red, green, blue, alpha] =
         recording.background.map_or([0.0; 4], |color| color.linear_premultiplied()).map(f64::from);
-    let clear = wgpu::LoadOp::Clear(wgpu::Color { r: red, g: green, b: blue, a: alpha });
+    let load = match keeps && recording.background.is_none() {
+        true => wgpu::LoadOp::Load,
+        false => wgpu::LoadOp::Clear(wgpu::Color { r: red, g: green, b: blue, a: alpha }),
+    };
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("guipui 2d"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
             view: place.target,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load: clear, store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
         })],
         depth_stencil_attachment: depth.as_ref().map(|view| wgpu::RenderPassDepthStencilAttachment {
             view,
@@ -496,15 +644,15 @@ pub(crate) fn paint(painter: &mut Painter, gpu: &Gpu, place: &Place, recording: 
         }),
         ..Default::default()
     });
-    let mut bound_from = None;
-    for Step { camera, clip: [left, top, width, height], ready, .. } in steps {
+    let (mut bound_from, mut bound_program) = (None, None);
+    for Step { camera, clip: [left, top, width, height], material, ready, .. } in steps {
         pass.set_scissor_rect(left, top, width, height);
         match ready {
             Ready::Raw(raw, matrix) => {
                 let mut around = Around { camera: matrix, width: place.width, height: place.height, painter, gpu };
                 raw.paint(gpu, &mut pass, &mut around);
                 // Whatever that left set isn't ours.
-                bound_from = None;
+                (bound_from, bound_program) = (None, None);
                 pass.set_viewport(0.0, 0.0, place.width as f32, place.height as f32, 0.0, 1.0);
             }
             Ready::Mesh { from, pixels, indices } => {
@@ -513,14 +661,24 @@ pub(crate) fn paint(painter: &mut Painter, gpu: &Gpu, place: &Place, recording: 
                         Source::Frame => (&painter.vertices, &painter.indices),
                         Source::Kept(id) => (&painter.kept[&id].vertices, &painter.kept[&id].indices),
                     };
-                    pass.set_pipeline(&painter.pipelines[usize::from(has_raw)]);
                     pass.set_vertex_buffer(0, vertices.buffer.slice(..));
                     pass.set_index_buffer(indices.buffer.slice(..), wgpu::IndexFormat::Uint32);
                     bound_from = Some(from);
                 }
-                let picture = pixels.map_or(&painter.blank, |pixels| &painter.sheets[&pixels.id].bound);
+                let program = material.as_ref().map_or(&plain, |material| &material.shader).id();
+                if bound_program != Some(program) {
+                    pass.set_pipeline(&painter.pipelines[&(program, has_raw)]);
+                    bound_program = Some(program);
+                }
+                let bound = |pixels: Option<Arc<Pixels>>| {
+                    pixels.map_or(&painter.blank, |pixels| {
+                        painter.sheets.get(&pixels.id).map_or(&painter.unseen, |sent| &sent.bound)
+                    })
+                };
+                let (picture, beside) = (bound(pixels), bound(material.and_then(|material| material.picture)));
                 pass.set_bind_group(0, &painter.cameras_bound, &[(camera * painter.stride) as u32]);
                 pass.set_bind_group(1, picture, &[]);
+                pass.set_bind_group(2, beside, &[]);
                 pass.draw_indexed(indices, 0, 0..1);
             }
         }

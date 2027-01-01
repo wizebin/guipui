@@ -211,3 +211,17 @@ fn an_effect_left_out_of_a_render_is_cleaned_up() {
     ui.layout();
     assert_eq!(*seen.lock().unwrap(), ["started", "stopped"]);
 }
+
+fn greeting(cx: &mut Cx, _: &()) -> Element<Msg> {
+    let met = cx.state("met", || false);
+    let meets = met.set(true);
+    cx.effect("meets", (), move |effects| effects.apply(meets));
+    text(if *met.get() { "hello" } else { "..." })
+}
+
+#[test]
+fn what_a_row_sets_off_as_it_is_made_shows_at_once() {
+    let mut ui = ui(list(1, 20, |_| component(greeting, ())).height(100));
+    let shown: Vec<_> = ui.layout().nodes.iter().filter_map(|node| node.text()).map(str::to_owned).collect();
+    assert_eq!(shown, ["hello"]);
+}

@@ -57,6 +57,7 @@ impl<M: Clone + 'static> Ui<M> {
                 rect: Rect::new(label.x + 6.0, label.y + 4.0, text.width, text.height),
                 content,
                 color: ink,
+                part: None,
             },
         ]
     }
@@ -103,7 +104,7 @@ impl<M: Clone + 'static> Ui<M> {
         let words = Rect::new(rect.x + across, rect.y + down, text.width, text.height);
         vec![
             DrawCommand::Rect { rect, fill: style.background, radius: style.radius.into(), border: None },
-            DrawCommand::Text { rect: words, content, color: style.color },
+            DrawCommand::Text { rect: words, content, color: style.color, part: None },
         ]
     }
 }

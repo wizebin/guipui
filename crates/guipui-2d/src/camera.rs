@@ -1,7 +1,9 @@
 //! Which part of a scene is seen.
 
 use glam::{Mat2, Mat4, Vec2, Vec4};
+use guipui::element::{Element, MotionInput, stack};
 use guipui::geometry::{Point, Rect, Size};
+use guipui::paint::{Pose, Transform};
 
 /// As far as a side can be, as nothing comes of an endless one turned by nothing.
 const FAR: f32 = 1e9;
@@ -104,6 +106,54 @@ impl Camera {
         Rect::new(corners.0.x, corners.0.y, corners.1.x - corners.0.x, corners.1.y - corners.0.y)
     }
 
+    /// Has an interface go along with the scene: `stack().fill().motion(camera.motion())`, in a `stack` with the scene. What's
+    /// in it is placed and sized in units from 0, 0, to the right and down even where the scene's y goes up.
+    pub fn motion(&self) -> impl Fn(&MotionInput) -> Pose + Send + Sync + 'static + use<> {
+        let camera = *self;
+        move |input| camera.pose(input)
+    }
+
+    /// As `motion`, for a camera that's worked out as it moves: `.motion(move |input| look(along.get()).pose(input))`.
+    pub fn pose(&self, input: &MotionInput) -> Pose {
+        self.with_corner_at(Point::ZERO, input)
+    }
+
+    fn with_corner_at(&self, place: Point, input: &MotionInput) -> Pose {
+        let seen = self.seen(input.size, input.scale);
+        // Up or down, what's in an element goes down.
+        let across = seen.turn.x_axis;
+        Transform { origin: Point::ZERO, rotate: across.y.atan2(across.x), ..Transform::NONE }
+            .moved(self.on_screen(place, input.size, input.scale))
+            .scaled(seen.pixels / input.scale)
+            .settled()
+    }
+
+    /// Shows an element in the scene, in a `stack` with it: its top left corner is at this place, and it's as large as its units
+    /// say. It's turned and zoomed with everything else. Its sizes come out at whole units, so have a unit be about a pixel.
+    pub fn show<M: Clone>(&self, corner: impl Into<Point>, element: Element<M>) -> Element<M> {
+        let (camera, corner) = (*self, corner.into());
+        stack()
+            .fill()
+            .motion(move |input| camera.with_corner_at(corner, input))
+            .child(stack().absolute().child(element))
+    }
+
+    /// A label that stays at a place in the scene and keeps its size, in a `stack` with the scene. The middle of its bottom
+    /// edge is there, so give it padding to have it higher.
+    pub fn pin<M: Clone>(&self, place: impl Into<Point>, label: Element<M>) -> Element<M> {
+        let (camera, place) = (*self, place.into());
+        // Letters are only sharp at whole pixels.
+        let whole = |at: Point, scale: f32| Point::new((at.x * scale).round(), (at.y * scale).round()) * (1.0 / scale);
+        let to_place = move |input: &MotionInput| {
+            Transform::NONE.moved(whole(camera.on_screen(place, input.size, input.scale), input.scale)).settled()
+        };
+        let over = move |input: &MotionInput| {
+            let from = Point::new(input.size.width * -0.5, -input.size.height);
+            Transform::NONE.moved(whole(from, input.scale)).settled()
+        };
+        stack().fill().motion(to_place).child(stack().absolute().child(label).motion(over))
+    }
+
     pub(crate) fn seen(&self, size: Size, scale: f32) -> Seen {
         let size = Vec2::new(size.width, size.height).max(Vec2::splat(f32::MIN_POSITIVE)) * scale;
         let mut pixels = match self.zoom {
@@ -165,6 +215,12 @@ impl Seen {
         let near = |side: f32| side.clamp(-FAR, FAR);
         let (low, high) = (Vec2::new(near(area.x), near(area.y)), Vec2::new(near(area.right()), near(area.bottom())));
         self.corners(low, high, |corner| self.screen(corner))
+    }
+
+    /// Where the whole element is zoomed into.
+    pub fn zoomed(self, by: f32) -> Seen {
+        let Seen { turn, moved, size, pixels, .. } = self;
+        Seen { turn: turn * by, moved: moved * by, size: size * by, pixels: pixels * by, ..self }
     }
 
     pub fn shifted(self, by: Vec2) -> Seen {

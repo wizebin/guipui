@@ -17,6 +17,9 @@ fn content_of<M>(element: &Element<M>) -> Content {
 }
 
 pub(super) fn props_of<M>(element: &Element<M>) -> Props {
+    if element.part_motion.is_some() && !matches!(element.kind, Kind::Text(_)) {
+        log::warn!("`motion_each` moves the parts of a text, and does nothing for {:?}", element.key);
+    }
     Props {
         key: element.key.clone(),
         content: content_of(element),
@@ -26,6 +29,7 @@ pub(super) fn props_of<M>(element: &Element<M>) -> Props {
         blocks_pointer: element.blocks_pointer,
         keeps_drags: element.keeps_drags,
         motion: element.motion.clone(),
+        part_motion: element.part_motion.clone(),
         transform: element.transform,
         group: element.group.clone(),
         clips: element.clips,
@@ -61,6 +65,8 @@ pub(super) fn same_props<M>(props: &Props, element: &Element<M>) -> bool {
     };
     props.motion.is_none()
         && element.motion.is_none()
+        && props.part_motion.is_none()
+        && element.part_motion.is_none()
         && same_content
         && props.key == element.key
         && props.paint == element.paint

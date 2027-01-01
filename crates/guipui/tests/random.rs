@@ -161,15 +161,14 @@ fn counted(cx: &mut Cx, spec: &Spec) -> Element<()> {
     let next = count.setter();
     let reached = *count.get();
     let limit = spec.looks[1] % 3;
-    cx.effect("count", (reached, limit), move |_| {
-        if reached < limit {
-            drop(next.set(reached + 1));
+    cx.effect("count", (reached, limit), move |effects| {
+        // Down as well as up, or what it's at would depend on what it was.
+        if reached != limit {
+            effects.apply(next.set(if reached < limit { reached + 1 } else { limit }));
         }
     });
-    let more = count.setter();
-    let press = move || drop(more.set(reached + 1));
     row()
-        .on_press(press)
+        .on_press(count.set(reached + 1))
         .children((0..reached % 4).map(|place| text(WORDS[place + 1])))
         .children(spec.inside.iter().map(made))
 }

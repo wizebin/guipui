@@ -74,7 +74,11 @@ impl PartialEq for ImageSource {
             (
                 ImageSource::Brought { brought, revision },
                 ImageSource::Brought { brought: other_brought, revision: other_revision },
-            ) => (brought == other_brought && revision == other_revision) || brought.is_alike(other_brought),
+            ) => {
+                // One that's only alike is as good while what they draw from hasn't changed.
+                let current = *revision == brought.revision() && *other_revision == other_brought.revision();
+                (brought == other_brought && revision == other_revision) || (current && brought.is_alike(other_brought))
+            }
             _ => false,
         }
     }

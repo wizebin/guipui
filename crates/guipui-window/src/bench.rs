@@ -151,6 +151,17 @@ impl<Own: App> Bench<Own> {
     /// until `draw` has been called, and there from then on.
     #[track_caller]
     pub fn picture(&mut self, scale: f32) -> Pixmap {
+        let snap = self.ui.pixel_snap();
+        if self.ui.scale() != scale {
+            self.ui.set_pixel_snap(Some(scale));
+        }
+        let picture = self.picture_at(scale);
+        self.ui.set_pixel_snap(snap);
+        picture
+    }
+
+    #[track_caller]
+    fn picture_at(&mut self, scale: f32) -> Pixmap {
         self.draw_viewports(scale, 0.0);
         let fonts = self.fonts.as_ref().expect("a picture needs a bench made with_fonts");
         let Some(renderer) = &mut self.renderer else { return self.ui.render(scale, fonts, &Textures::new()) };

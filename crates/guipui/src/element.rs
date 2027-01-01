@@ -50,6 +50,8 @@ pub struct MotionInput {
     pub pressed: bool,
     /// The element's, before anything moves it.
     pub size: Size,
+    /// How many of the screen's pixels there are to each of the interface's.
+    pub scale: f32,
     /// From the element's corner, before anything moves it, and wherever in the window it is.
     pub pointer: Option<Point>,
     /// The last press anywhere in the window, from the same corner, and its `time`.
@@ -75,6 +77,42 @@ impl PartialEq for Shading {
 }
 
 pub type Motion = Arc<dyn Fn(&MotionInput) -> Pose + Send + Sync>;
+
+/// Which part of a text it is, in the order they're read, and of how many. Spaces aren't counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// From 0.
+    pub at: usize,
+    pub of: usize,
+}
+
+impl Part {
+    /// How far along this one is, from 0 to 1, when all of them together are this far and one comes after the other. About
+    /// `at_once` of them are on their way at a time.
+    pub fn in_turn(self, along: f32, at_once: f32) -> f32 {
+        let at_once = at_once.max(f32::EPSILON);
+        let reached = along * (self.of.saturating_sub(1) as f32 + at_once);
+        ((reached - self.at as f32) / at_once).clamp(0.0, 1.0)
+    }
+}
+
+pub type EachMotion = Arc<dyn Fn(&MotionInput, Part) -> Pose + Send + Sync>;
+
+/// How text is taken apart, to move each of its parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Each {
+    /// Where the letters of a script join, as in Arabic and Hindi, it's the word.
+    Letter,
+    Word,
+    /// As it wrapped.
+    Line,
+}
+
+#[derive(Clone)]
+pub struct PartMotion {
+    pub each: Each,
+    pub motion: EachMotion,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Truncate {
@@ -310,6 +348,7 @@ pub struct Element<M> {
     pub(crate) blocks_pointer: bool,
     pub(crate) keeps_drags: bool,
     pub(crate) motion: Option<Motion>,
+    pub(crate) part_motion: Option<PartMotion>,
     pub(crate) transform: Option<Transform>,
     pub(crate) group: Option<Group>,
     pub(crate) clips: bool,
@@ -547,6 +586,7 @@ impl<M> Element<M> {
             blocks_pointer: false,
             keeps_drags: false,
             motion: None,
+            part_motion: None,
             transform: None,
             group: None,
             clips: false,
@@ -661,6 +701,7 @@ impl<M: Clone> Element<M> {
             && self.states.is_none()
             && self.handlers.is_none()
             && self.motion.is_none()
+            && self.part_motion.is_none()
             && self.transform.is_none()
             && self.group.is_none()
             && self.cursor.is_none()
@@ -714,6 +755,7 @@ impl<M: Clone> Element<M> {
             blocks_pointer: outer.blocks_pointer || self.blocks_pointer,
             keeps_drags: outer.keeps_drags || self.keeps_drags,
             motion: outer.motion.or(self.motion),
+            part_motion: outer.part_motion.or(self.part_motion),
             transform: outer.transform.or(self.transform),
             group: outer.group.or(self.group),
             clips: outer.clips || self.clips,
@@ -1660,6 +1702,16 @@ impl<M: Clone> Element<M> {
         self
     }
 
+    /// Moves each letter, word or line of a text as `motion` does an element, told which one it is. The text is laid out as it would be. It's for titles and the like, as each part is drawn by itself.
+    pub fn motion_each<Moved: Into<Pose>>(
+        mut self,
+        each: Each,
+        motion: impl Fn(&MotionInput, Part) -> Moved + Send + Sync + 'static,
+    ) -> Self {
+        self.part_motion = Some(PartMotion { each, motion: Arc::new(move |input, part| motion(input, part).into()) });
+        self
+    }
+
     /// Moves, sizes or turns it and everything in it, without changing where anything else is.
     pub fn transform(mut self, transform: Transform) -> Self {
         self.transform = Some(transform);
@@ -2024,6 +2076,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             blocks_pointer: self.blocks_pointer,
             keeps_drags: self.keeps_drags,
             motion: self.motion,
+            part_motion: self.part_motion,
             transform: self.transform,
             group: self.group,
             clips: self.clips,

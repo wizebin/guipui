@@ -720,7 +720,9 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn is_at_rest(&self) -> bool {
-        let waits = self.stale || self.rebuild || self.redraw_text_menu || self.kept_for != self.focus;
+        // Rows are made as they are laid out, so what they set off is only known then.
+        let started = self.tree.components.states.waiting();
+        let waits = started || self.stale || self.rebuild || self.redraw_text_menu || self.kept_for != self.focus;
         !waits && !self.tree.components.states.any_dirty() && !self.tree.needs_layout(self.room().size())
     }
 
@@ -1140,7 +1142,8 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn motions_heard(&self) -> Vec<(NodeId, bool)> {
         let heard = |node: &&Node<M>| {
-            node.motion.is_some() && node.handlers.as_ref().is_some_and(|handlers| handlers.rest.is_some())
+            (node.motion.is_some() || node.part_motion.is_some())
+                && node.handlers.as_ref().is_some_and(|handlers| handlers.rest.is_some())
         };
         self.with_interaction(|interaction| {
             let nodes = self.layout.marked(Mark::Moves).map(|(_, node)| node).filter(heard);
@@ -1242,7 +1245,8 @@ impl<M: Clone + 'static> Ui<M> {
                 })
             });
         let moving = self.with_interaction(|interaction| {
-            let nodes = self.layout.marked(Mark::Moves).filter(|(_, node)| node.motion.is_some());
+            let nodes =
+                self.layout.marked(Mark::Moves).filter(|(_, node)| node.motion.is_some() || node.part_motion.is_some());
             nodes.filter_map(|(_, node)| pose_of(node, interaction)).any(|pose| !pose.settled)
         });
         self.ease_paints();

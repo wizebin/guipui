@@ -92,7 +92,7 @@ fn hinting_can_change_while_running() {
     let words = content(text(NAME).font_size(13));
     let drawn = || -> Vec<Vec<u8>> {
         fonts
-            .place(&words, 200.0, Point::new(0.0, 0.0), 1.0, None)
+            .place(&words, 200.0, Point::new(0.0, 0.0), 1.0, None, None)
             .glyphs
             .iter()
             .map(|glyph| glyph.mask.data.clone())
@@ -123,7 +123,7 @@ fn only_the_lines_in_view_are_placed_and_parts_keep_their_colours() {
     let words: String = (0..200).map(|line| format!("line {line}\n")).collect();
     let red = Color::srgb(1.0, 0.0, 0.0);
     let content = content(text(words).spans([TextSpan::new(7..11, TextStyle::new().color(red))]));
-    let place = |seen| fonts.place(&content, f32::INFINITY, Point::ZERO, 1.0, seen).glyphs;
+    let place = |seen| fonts.place(&content, f32::INFINITY, Point::ZERO, 1.0, seen, None).glyphs;
     let (whole, top) = (place(None), place(Some(Rect::new(0.0, 0.0, 200.0, 30.0))));
     assert!(top.len() * 20 < whole.len(), "{} of {}", top.len(), whole.len());
     let colored: Vec<bool> = top.iter().map(|glyph| glyph.color == Some(red)).collect();

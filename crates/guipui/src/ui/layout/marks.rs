@@ -46,12 +46,13 @@ impl Marks {
     }
 
     fn of(props: &Props) -> Marks {
+        let motion = props.motion.is_some() || props.part_motion.is_some();
         let shades_by = matches!(props.effect, Some(Shading::By(_)));
         Marks::each([
-            (Mark::Moves, props.motion.is_some() || props.transform.is_some()),
+            (Mark::Moves, motion || props.transform.is_some()),
             (Mark::Shades, props.effect.is_some()),
             (Mark::Eases, props.transition.is_some()),
-            (Mark::Timed, props.motion.is_some() || shades_by),
+            (Mark::Timed, motion || shades_by),
             (Mark::Scope, props.focus_scope),
             (Mark::Autofocus, props.autofocus),
             (Mark::Focusable, props.focusable),

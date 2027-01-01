@@ -2,12 +2,61 @@
 
 use std::ops::Range;
 
+use crate::element::Each;
+use crate::geometry::Rect;
+
 /// Whether any of `text` is read from right to left.
 pub fn has_leftward(text: &str) -> bool {
     text.chars().any(|letter| {
         matches!(letter, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}')
             || matches!(letter, '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}' | '\u{200F}' | '\u{202B}' | '\u{2067}')
     })
+}
+
+/// Whether this letter is drawn joined to the one beside it in most words.
+fn joins(letter: char) -> bool {
+    matches!(letter, '\u{600}'..='\u{8FF}' | '\u{900}'..='\u{A7F}' | '\u{1800}'..='\u{18AF}')
+        || matches!(letter, '\u{200D}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFE}')
+}
+
+/// The letters, words or lines of a text that have something to draw, in the order they're read.
+pub(crate) fn parts(text: &str, lines: &[TextLine], each: Each) -> Vec<(Range<usize>, Rect)> {
+    let mut parts: Vec<(Range<usize>, Rect)> = Vec::new();
+    for line in lines {
+        let mut letters: Vec<&Letter> = line.letters.iter().collect();
+        letters.sort_by_key(|letter| letter.part.start);
+        let first = parts.len();
+        let mut apart = true;
+        for letter in letters {
+            let Some(shown) = text.get(letter.part.clone()) else { continue };
+            if shown.chars().all(char::is_whitespace) {
+                apart = true;
+                // What's under or behind a space goes with what's before it, or after it where a line begins.
+                if let Some((part, _)) = parts[first..].last_mut() {
+                    part.end = letter.part.end;
+                }
+                continue;
+            }
+            let rect = Rect::new(letter.left, line.top, letter.width, line.height);
+            let goes_on = match each {
+                Each::Line => true,
+                Each::Word => !apart,
+                Each::Letter => {
+                    let before = text[..letter.part.start].chars().next_back();
+                    !apart && before.is_some_and(joins) && shown.chars().next().is_some_and(joins)
+                }
+            };
+            apart = false;
+            match parts[first..].last_mut().filter(|_| goes_on) {
+                Some((part, around)) => (part.end, *around) = (letter.part.end, around.around(&rect)),
+                None => {
+                    let start = if parts.len() == first { line.part.start } else { letter.part.start };
+                    parts.push((start..letter.part.end, rect));
+                }
+            }
+        }
+    }
+    parts
 }
 
 /// The smallest piece of text a caret goes round and not into, and where it is along its line.

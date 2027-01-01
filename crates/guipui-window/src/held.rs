@@ -58,13 +58,13 @@ impl By {
     }
 }
 
-/// What someone can do, and all there is to do it by: `const JUMP: Action = Action::new(&[By::Place("Space")])`.
+/// What someone can do, and all there is to do it by: `const JUMP: Control = Control::new(&[By::Place("Space")])`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Action(Cow<'static, [By]>);
+pub struct Control(Cow<'static, [By]>);
 
-impl Action {
-    pub const fn new(by: &'static [By]) -> Action {
-        Action(Cow::Borrowed(by))
+impl Control {
+    pub const fn new(by: &'static [By]) -> Control {
+        Control(Cow::Borrowed(by))
     }
 
     pub fn by(&self) -> &[By] {
@@ -72,9 +72,9 @@ impl Action {
     }
 }
 
-impl From<Vec<By>> for Action {
-    fn from(by: Vec<By>) -> Action {
-        Action(Cow::Owned(by))
+impl From<Vec<By>> for Control {
+    fn from(by: Vec<By>) -> Control {
+        Control(Cow::Owned(by))
     }
 }
 
@@ -87,12 +87,12 @@ struct Down {
 }
 
 impl Down {
-    fn does(&self, action: &Action) -> bool {
+    fn does(&self, control: &Control) -> bool {
         let does = |by: &By| match by {
             By::Letter(letter) => self.letter.is_some_and(|own| own.to_lowercase().eq(letter.to_lowercase())),
             by => *by == self.by,
         };
-        !self.stale && action.0.iter().any(does)
+        !self.stale && control.0.iter().any(does)
     }
 }
 
@@ -132,34 +132,34 @@ fn leans(pad: &Pad) -> bool {
     pad.left.length() > SLACK || pad.right.length() > SLACK
 }
 
-const ARROWS: [(Action, Point); 4] = [
-    (Action::new(&[By::Place("ArrowLeft"), By::Place("KeyA"), By::Pad(PadButton::Left)]), Point::new(-1.0, 0.0)),
-    (Action::new(&[By::Place("ArrowRight"), By::Place("KeyD"), By::Pad(PadButton::Right)]), Point::new(1.0, 0.0)),
-    (Action::new(&[By::Place("ArrowUp"), By::Place("KeyW"), By::Pad(PadButton::Up)]), Point::new(0.0, -1.0)),
-    (Action::new(&[By::Place("ArrowDown"), By::Place("KeyS"), By::Pad(PadButton::Down)]), Point::new(0.0, 1.0)),
+const ARROWS: [(Control, Point); 4] = [
+    (Control::new(&[By::Place("ArrowLeft"), By::Place("KeyA"), By::Pad(PadButton::Left)]), Point::new(-1.0, 0.0)),
+    (Control::new(&[By::Place("ArrowRight"), By::Place("KeyD"), By::Pad(PadButton::Right)]), Point::new(1.0, 0.0)),
+    (Control::new(&[By::Place("ArrowUp"), By::Place("KeyW"), By::Pad(PadButton::Up)]), Point::new(0.0, -1.0)),
+    (Control::new(&[By::Place("ArrowDown"), By::Place("KeyS"), By::Pad(PadButton::Down)]), Point::new(0.0, 1.0)),
 ];
 
 impl Input {
     /// Whether it's held, or was for a moment since the last step.
-    pub fn is_down(&self, action: &Action) -> bool {
-        self.down.iter().chain(&self.pressed).any(|down| down.does(action))
+    pub fn is_down(&self, control: &Control) -> bool {
+        self.down.iter().chain(&self.pressed).any(|down| down.does(control))
     }
 
     /// Whether it went down since the last step.
-    pub fn just_pressed(&self, action: &Action) -> bool {
-        self.pressed.iter().any(|down| down.does(action))
+    pub fn just_pressed(&self, control: &Control) -> bool {
+        self.pressed.iter().any(|down| down.does(control))
     }
 
     /// Whether it came up since the last step.
-    pub fn just_let_go(&self, action: &Action) -> bool {
-        self.let_go.iter().any(|down| down.does(action))
+    pub fn just_let_go(&self, control: &Control) -> bool {
+        self.let_go.iter().any(|down| down.does(control))
     }
 
     /// Which way the arrow keys, WASD, or the left stick or cross of a controller point, no longer than 1. Down is positive, as
     /// everywhere in the interface.
     pub fn arrows(&self) -> Point {
         let keys =
-            ARROWS.iter().filter(|(action, _)| self.is_down(action)).fold(Point::ZERO, |sum, (_, way)| sum + *way);
+            ARROWS.iter().filter(|(control, _)| self.is_down(control)).fold(Point::ZERO, |sum, (_, way)| sum + *way);
         let stick = self.pads().iter().map(|pad| pad.left).find(|lean| lean.length() > SLACK).unwrap_or_default();
         let both = keys + stick;
         both * (1.0 / both.length().max(1.0))
@@ -402,15 +402,16 @@ pub(crate) fn heed<M: Clone + 'static>(ui: &mut Ui<M>, input: &RawInput, moves: 
 }
 
 /// Makes steps that are all as long out of frames that aren't, so that what goes by them comes out the same on every screen.
+/// Have one for an `Input`, as its steps use up what was pressed.
 #[derive(Clone, Debug)]
-pub struct Steps {
+pub struct Pace {
     each: f32,
     owed: f32,
 }
 
-impl Steps {
-    pub fn per_second(count: f32) -> Steps {
-        Steps { each: 1.0 / count.max(1.0), owed: 0.0 }
+impl Pace {
+    pub fn per_second(count: f32) -> Pace {
+        Pace { each: 1.0 / count.max(1.0), owed: 0.0 }
     }
 
     /// How long one is, in seconds.
@@ -444,12 +445,12 @@ mod tests {
     use guipui::event::Key;
     use guipui::geometry::Point;
 
-    use super::{Action, By, Heed, Input, Moves, Steps};
+    use super::{By, Control, Heed, Input, Moves, Pace};
     use crate::pad::{Pad, PadButton};
     use crate::{RawButton, RawInput, RawKey, RawTouch};
 
-    const JUMP: Action = Action::new(&[By::Place("Space"), By::Pad(PadButton::South), By::Letter('j')]);
-    const FIRE: Action = Action::new(&[By::Mouse(RawButton::Left)]);
+    const JUMP: Control = Control::new(&[By::Place("Space"), By::Pad(PadButton::South), By::Letter('j')]);
+    const FIRE: Control = Control::new(&[By::Mouse(RawButton::Left)]);
 
     fn key(key: Key, place: &str, down: bool) -> RawInput {
         RawInput::key(RawKey::Known(key), place, down)
@@ -460,7 +461,7 @@ mod tests {
     }
 
     /// Whether it was down and just pressed, in each step of these frames.
-    fn told(steps: &mut Steps, input: &mut Input, frames: &[f32]) -> Vec<(bool, bool)> {
+    fn told(steps: &mut Pace, input: &mut Input, frames: &[f32]) -> Vec<(bool, bool)> {
         let mut told = Vec::new();
         for seconds in frames {
             steps.take(*seconds, input, |input| told.push((input.is_down(&JUMP), input.just_pressed(&JUMP))));
@@ -471,7 +472,7 @@ mod tests {
 
     #[test]
     fn a_tap_between_two_steps_is_heard_in_one_and_no_more() {
-        let (mut steps, mut input) = (Steps::per_second(60.0), Input::default());
+        let (mut steps, mut input) = (Pace::per_second(60.0), Input::default());
         input.hear(&space(true), Heed::All);
         input.hear(&space(false), Heed::All);
         let quick = 1.0 / 240.0;
@@ -517,7 +518,7 @@ mod tests {
 
     #[test]
     fn what_goes_on_by_input_goes_on_until_a_step_has_heard_it() {
-        let (mut steps, mut input) = (Steps::per_second(60.0), Input::default());
+        let (mut steps, mut input) = (Pace::per_second(60.0), Input::default());
         assert!(!input.goes_on(Moves::OnInput));
         input.hear(&RawInput::Pointer { position: Point::new(4.0, 4.0) }, Heed::All);
         let mut frames = 0;
@@ -574,13 +575,13 @@ mod tests {
     #[test]
     fn steps_lose_and_gain_no_time_on_any_screen() {
         for rate in [30.0, 59.94, 60.0, 66.0, 75.0, 120.0, 144.0] {
-            let (mut steps, mut input, mut count) = (Steps::per_second(60.0), Input::default(), 0);
+            let (mut steps, mut input, mut count) = (Pace::per_second(60.0), Input::default(), 0);
             for _ in 0..(rate * 20.0) as usize {
                 steps.take(1.0 / rate, &mut input, |_| count += 1);
             }
             assert!((1198..=1201).contains(&count), "{count} at {rate}");
         }
-        let (mut steps, mut input) = (Steps::per_second(60.0), Input::default());
+        let (mut steps, mut input) = (Pace::per_second(60.0), Input::default());
         for frame in 0..600 {
             let mut count = 0;
             steps.take(if frame % 2 == 0 { 0.0162 } else { 1.0 / 30.0 - 0.0162 }, &mut input, |_| count += 1);

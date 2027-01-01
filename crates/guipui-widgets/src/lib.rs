@@ -9,6 +9,7 @@
 //! | [`choice`], [`number_field`], [`color_picker`] | `radio`, `segmented`, `stepper`, a number to type or drag, and a colour |
 //! | [`line_chart`] | Lines over an axis, with the values under the pointer |
 //! | [`bars`], [`safe_area`] | A page on a phone: its title, the way back, tabs, and staying clear of the clock |
+//! | [`changing`] | What's leaving, kept until what replaces it has settled |
 //! | [`pages`], [`fade`] | Pages a finger swipes between, and fading out at the edges |
 //! | [`plane`] | Things on a surface that moves and zooms, such as a map or a board |
 //! | [`scrollbar`] | For what an application scrolls itself |
@@ -19,6 +20,7 @@
 
 pub mod badge;
 pub mod bars;
+pub mod changing;
 pub mod choice;
 pub mod code;
 pub mod color_picker;

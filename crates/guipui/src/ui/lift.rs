@@ -294,6 +294,7 @@ impl<M: Clone + 'static> Ui<M> {
                     marked: &|_| Vec::new(),
                     under: &|_| Vec::new(),
                     wide: &|_| f32::INFINITY,
+                    parts: &|_| Vec::new(),
                     editing: Vec::new(),
                     ..*interaction
                 },

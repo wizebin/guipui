@@ -6,7 +6,7 @@ use guipui::paint::Color;
 
 use crate::cut::{signed, triangles};
 use crate::frame::{Draw, Frame};
-use crate::vertex::{ADDS, BOX, LINE, SOLID, Vertex, bytes};
+use crate::vertex::{ADDS, BOX, LINE, SOFT, SOLID, Vertex, bytes};
 
 /// Beyond this many times its width a corner isn't drawn to its point.
 const LONGEST: f32 = 3.0;
@@ -22,6 +22,7 @@ pub struct Shape {
     turn: f32,
     color: Color,
     adds: bool,
+    soft: bool,
 }
 
 pub fn circle(middle: impl Into<Point>, radius: f32, color: Color) -> Shape {
@@ -33,7 +34,7 @@ pub fn rect(area: Rect, color: Color) -> Shape {
 }
 
 fn filled(middle: Vec2, half: Vec2, color: Color) -> Shape {
-    Shape { middle, half, radius: 0.0, ring: 0.0, turn: 0.0, color, adds: false }
+    Shape { middle, half, radius: 0.0, ring: 0.0, turn: 0.0, color, adds: false, soft: false }
 }
 
 impl Shape {
@@ -49,6 +50,11 @@ impl Shape {
     /// Round its middle, in radians.
     pub fn turned(self, angle: f32) -> Shape {
         Shape { turn: angle, ..self }
+    }
+
+    /// Fades from its middle to nothing at its edge, as light and shadows do.
+    pub fn soft(self) -> Shape {
+        Shape { soft: true, ..self }
     }
 
     /// Makes what's behind it brighter and never darker.
@@ -70,7 +76,7 @@ impl Draw for Shape {
             at: [half.x * across, half.y * down],
             shape: [half.x, half.y, radius, self.ring.max(0.0)],
             color: bytes(self.color),
-            kind: BOX + if self.adds { ADDS } else { 0 },
+            kind: BOX + if self.adds { ADDS } else { 0 } + if self.soft { SOFT } else { 0 },
             ..Vertex::default()
         };
         frame.quad(None, [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]);
@@ -245,6 +251,8 @@ impl Outline {
             return;
         }
         let round = signed(points).signum();
+        let least = points.iter().copied().reduce(Vec2::min).unwrap_or_default();
+        let most = points.iter().copied().reduce(Vec2::max).unwrap_or_default();
         let out = |from: Vec2, to: Vec2| -round * (to - from).normalize_or_zero().perp();
         // Each corner is half a pixel in, where it's solid, and half a pixel out, where it's gone.
         let corners = (0..count).flat_map(|at| {
@@ -259,6 +267,7 @@ impl Outline {
                 place: here.into(),
                 offset: offset.into(),
                 at: [solid, 0.0],
+                shape: [least.x, least.y, most.x, most.y],
                 color: bytes(of.color),
                 kind: SOLID + if of.adds { ADDS } else { 0 },
                 ..Vertex::default()
