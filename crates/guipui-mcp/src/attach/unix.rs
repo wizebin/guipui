@@ -55,7 +55,9 @@ pub(crate) fn accept(listener: &UnixListener, shared: &Arc<Shared>) -> io::Resul
     let (stream, _) = listener.accept()?;
     let (writer, other) = (stream.try_clone()?, stream.try_clone()?);
     Ok(shared.serve(stream, writer, false, move || {
-        other.shutdown(Shutdown::Both).ok();
+        // Not `Both`, which macOS refuses whole when the other side has already shut its half.
+        other.shutdown(Shutdown::Write).ok();
+        other.shutdown(Shutdown::Read).ok();
     }))
 }
 

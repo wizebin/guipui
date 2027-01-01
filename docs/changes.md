@@ -2,6 +2,10 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.13.1
+
+- **`guipui-mcp attach`** closes on a Mac once its client has gone, rather than when the application does.
+
 ## 0.13.0
 
 - **`cell_style`** in `TableProps` gives a cell's words another colour or weight.

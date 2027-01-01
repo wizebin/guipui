@@ -318,12 +318,15 @@ fn a_running_application_can_be_attached_to_and_shut_again() {
         control.is_open() && ours()
     });
     assert!(waited, "it can be found");
-    let mut bridge = Command::new(env!("CARGO_BIN_EXE_guipui-mcp"))
-        .args(["attach", &format!("attach-test-{}", std::process::id())])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let attached = || {
+        Command::new(env!("CARGO_BIN_EXE_guipui-mcp"))
+            .args(["attach", &format!("attach-test-{}", std::process::id())])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut bridge = attached();
     let mut session = Session::new(bridge.stdout.take().unwrap(), bridge.stdin.take().unwrap());
     session.call("ui_wait", json!({ "words": "Connected: tester" })).unwrap();
     assert!(session.call("ui_read", json!({})).unwrap().contains("Connected: tester"));
@@ -332,6 +335,16 @@ fn a_running_application_can_be_attached_to_and_shut_again() {
     assert!(!ours(), "and can't be found");
     control.open().unwrap();
     assert!(ours());
+    let mut leaver = attached();
+    let mut session = Session::new(leaver.stdout.take().unwrap(), leaver.stdin.take().unwrap());
+    session.call("ui_read", json!({})).unwrap();
+    drop(session);
+    let left = (0..250).any(|_| {
+        thread::sleep(Duration::from_millis(20));
+        leaver.try_wait().unwrap().is_some()
+    });
+    leaver.kill().ok();
+    assert!(left, "a client that hangs up is let go of");
     control.close();
 }
 
