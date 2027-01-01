@@ -5,7 +5,7 @@ use guipui::event::{Swipe, SwipePhase, SwipeWay};
 use guipui::geometry::Point;
 use guipui::paint::Transform;
 use guipui::platform::Cursor;
-use guipui::style::Align;
+use guipui::style::{Align, Length};
 use guipui_macros::component;
 use guipui_widgets::controls::{Tone, button};
 use guipui_widgets::theme::theme;
@@ -52,7 +52,8 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let gone = |title: &'static str| letters.update(move |letters| letters.retain(|other| *other != title));
     let lines = letters.get().iter().map(|title| letter(LetterProps { title, gone: gone(title) }).key(*title));
     column()
-        .width(WIDTH)
+        .width(Length::Fill(1.0))
+        .max_width(WIDTH)
         .gap(8)
         .children(lines)
         .child(button(&theme, "Bring them back", Tone::Plain).key("back").on_press(letters.set(LETTERS.to_vec())))

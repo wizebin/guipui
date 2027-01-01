@@ -2,6 +2,14 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## Next
+
+- **`bench.review_at([small, large])`** says what's wrong with how a page is laid out at each size: cut off, out of reach, overlapping, covered,
+  too small for its words, without a name, or there at one size and not at another. `ui.review()` does it at the size it is, and
+  `ui.in_view("key")` says whether something shows without scrolling. See [the guide](guide.md#looking-over-a-page).
+- **`markdown`** in `guipui_widgets::markdown`, with the feature `markdown`, shows Markdown with the theme. `Language::named("rs")` finds a
+  language by what a block of code calls it.
+
 ## 0.14.0
 
 To change: the names and descriptions in `Field` and `Shape::Choice` are `Cow<'static, str>`. Put `.into()` after those you write out. `Command`'s

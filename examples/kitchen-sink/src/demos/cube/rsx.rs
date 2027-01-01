@@ -52,7 +52,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
                 {side(&theme, "Top", vec![up])}
                 {side(&theme, "You found the bottom", Vec::new())}
             </cube>
-            <row gap=8>{turns.collect::<Vec<_>>()}</row>
+            <wrap gap=8 justify={Justify::Center}>{turns.collect::<Vec<_>>()}</wrap>
         </column>
     }
 }

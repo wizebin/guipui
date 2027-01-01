@@ -343,6 +343,8 @@ title. Work on other threads may be done before the next line or not, so wait fo
 - **The pointer:** `bench.act(|ui| ui.hover(point))` moves it without a press, and `ui.hover_key("name")` to something with a key.
   `ui.drag(from, to, 8)` drags a finger there over 8 frames, and `ui.drag_mouse` a mouse.
 - **A phone's clock and bar:** [mobile.md](mobile.md#trying-it-in-a-test) says how to have them there.
+- **How it's laid out:** `assert_eq!(bench.review_at([small, large]), [])` looks over the whole page at each size. [What it finds](#looking-over-a-page) is
+  below.
 - **A `viewport`** is empty in a picture until `bench.draw(seconds)` has drawn it. [Making a game](#making-a-game) has more. Only
   `bench.run(seconds)` moves what's animated in the interface.
 - **Two clicks in one place** are a double press, as no time goes by between them: `bench.run(1.0)` in between makes them two.
@@ -352,6 +354,32 @@ title. Work on other threads may be done before the next line or not, so wait fo
   `Window::load_fonts` gives them.
 
 `Handle::apart()` is less: a `Handle` with no window, and what's sent through it.
+
+### Looking over a page
+
+```rust
+let problems = bench.review_at([Size::new(390.0, 800.0), Size::new(1280.0, 800.0)]);
+assert_eq!(problems, []);
+```
+
+Each `Problem` has a `flaw`, and puts itself in words: `at 390×800, button "Save" (key "save") is cut off by 65 across, 150×34 at 305, 278`.
+
+| `Flaw` | |
+| --- | --- |
+| `Unseen`, `Cut` | It can't be seen, or not all of it, however it's scrolled |
+| `SticksOut` | It goes past the edge of the painted box it's in |
+| `Squeezed` | Its words need more room than it has. Those with `truncate` don't |
+| `Overlaps`, `Covered` | It's partly where something else is, or something else takes its presses |
+| `Nameless` | It can be used, and a screen reader has nothing to call it |
+| `Missing` | It's there at another of the sizes |
+| `Restless` | The page goes on changing by itself |
+
+- **It looks at what's open now.** Go to each page, and open each dialog, and review it there.
+- **Something meant to be so** is left out with its key or its flaw: `problems.retain(|problem| problem.flaw != Flaw::Missing)`, as for a
+  sidebar that's put away on a phone.
+- **What's moving** isn't looked at while it's out of its place, so `bench.run(1.0)` first.
+- **What must show at once** is another question: `assert!(bench.ui.in_view("save"))`. What can be scrolled to isn't a problem to `review`.
+- **Real letters** are often narrower than a test's. `Bench::with_fonts` has the window's own.
 
 **Testing a real page.** What's there for screen readers is in the page as elements, each with its role and name, over what they
 stand for. So Playwright and other tools for browsers find a button by its name, though it's all drawn in one canvas:
@@ -376,6 +404,7 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `progress_bar`, `progress_ring`, `spinner`, `level_meter` | `guipui_widgets::progress` |
 | `Icon`, `icon` | `guipui_widgets::icons` |
 | `toasts`, `banner`, `color_picker` | `guipui_widgets::toast`, `guipui_widgets::color_picker` |
+| `markdown` | `guipui_widgets::markdown`, with the `markdown` feature |
 | `dialog` | `guipui_widgets::dialog` |
 | `drawer` | `guipui_widgets::drawer` |
 | `bars`, `safe_area`, `safe_edges` | `guipui_widgets::bars`, `guipui_widgets::safe_area` |
@@ -403,6 +432,7 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `run_app`, `App`, `Handle` | `guipui_window::app` |
 | `Window`, `run`, `Request`, `Viewport`, `ViewportFrame`, `VIEWPORT_FORMAT` | `guipui_window` |
 | `Bench` | `guipui_window::bench`, with the `testing` feature |
+| `Problem`, `Flaw` | `guipui::ui::review`, with the `testing` feature |
 | `Store` | `guipui_window::store` |
 | `Buzz`, `Showing`, `Frames`, `RawInput` | `guipui_window` |
 | `Sounds`, `Clip`, `Manner` | `guipui_sound` |
@@ -1460,6 +1490,18 @@ let button = button(&theme, "Bold", Tone::Plain).on_press(Restyle::Toggle(bold))
 
 The button mustn't take the focus, or nothing would be selected. `now.style(&words)` in `on_selection` says what's true of
 all that's selected, for showing which buttons are on.
+
+### Markdown
+
+With the feature `markdown` of `guipui-widgets`:
+
+```rust
+markdown(MarkdownProps::new(reply.as_str(), Callback::new(Msg::Open)))
+```
+
+It has headings, lists, tasks, quotes, tables, links, and code in the colours of its `Language`. Give it more as more arrives: what's
+half written is shown as far as it goes. HTML is shown as it's written, and a picture as a link, so nothing is fetched. A
+link's address is whatever the Markdown says, so look at it before opening it.
 
 ### An editor of your own
 

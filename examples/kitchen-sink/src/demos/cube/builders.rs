@@ -1,5 +1,5 @@
 use guipui::component::Cx;
-use guipui::element::{Element, column, row, text};
+use guipui::element::{Element, column, text, wrap};
 use guipui::style::{Align, Justify, Length};
 use guipui_macros::component;
 use guipui_widgets::controls::{Tone, button, checkbox, field, slider, switch};
@@ -47,5 +47,5 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         let turn = spin.update(move |spin| spin.send(facing(place)));
         button(&theme, label, Tone::Plain).key(label).on_press(turn)
     });
-    column().gap(8).align(Align::Center).child(shown).child(row().gap(8).children(turns))
+    column().gap(8).align(Align::Center).child(shown).child(wrap().gap(8).justify(Justify::Center).children(turns))
 }

@@ -194,7 +194,8 @@ last did, and Cmd or Ctrl and `/` makes lines comments. Escape, then Tab, moves 
 
 `rich(..)` shows a `RichText`, whose words can each have their own colour, weight, size, underline and so on, or be links,
 which `.on_link(|to| ..)` hears pressed. `text(..)` takes elements among its words with `.child(..)`, and they wrap with
-them. `rich_input(..)` edits a `RichText`, styles and all, and `rich_editor` in `guipui-widgets` adds the buttons. Text
+them. `rich_input(..)` edits a `RichText`, styles and all, and `rich_editor` in `guipui-widgets` adds the buttons. `markdown`
+there shows [Markdown](guide.md#markdown). Text
 read from the right works throughout. See [the guide](guide.md#styled-text).
 
 Every key that edits text runs a named command, which a `Keymap` can give other keys. The arrows stay in a field of

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use guipui::access::Role;
 use guipui::component::Cx;
-use guipui::element::{Element, column, painted, row, stack, text};
+use guipui::element::{Element, column, painted, row, stack, text, wrap};
 use guipui::event::{Direction, PointerEvent};
 use guipui::geometry::Point;
 use guipui::paint::canvas::{Painter, Path};
@@ -172,11 +172,11 @@ pub fn donut<M: Clone + Send + Sync + 'static>(
         .gap(12)
         .child(text(title.to_string()).font_size(theme.text_size + 1.0).weight(600).color(theme.text))
         .child(
-            row()
+            wrap()
                 .gap(20)
                 .align(Align::Center)
                 .child(figure)
-                .child(column().expand(1).max_width(320).children(slices.iter().enumerate().map(line))),
+                .child(column().expand(1).min_width(220).max_width(320).children(slices.iter().enumerate().map(line))),
         )
 }
 

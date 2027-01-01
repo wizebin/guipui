@@ -41,6 +41,12 @@ impl<M: Clone + 'static> Tree<M> {
         self.index.contains_key(&id)
     }
 
+    /// It's put over the rest of what it's in, wherever that leaves it.
+    #[cfg(feature = "testing")]
+    pub(crate) fn is_laid_over(&self, id: NodeId) -> bool {
+        self.index.get(&id).is_some_and(|index| self.at(*index).style.absolute)
+    }
+
     fn emit_floats(&self, bounds: Rect, [room, clear]: [Rect; 2], taken: &mut Taken<M>) {
         let mut next = 0;
         while let Some(Floating { index, parent, against }) = taken.floats.get(next).copied() {

@@ -28,7 +28,7 @@ fn notes(cx: &mut Cx) -> Element<Msg> {
 }
 
 fn listed(lines: &[&str], theme: &Theme) -> Element<Msg> {
-    let line = |words: &&str| text(*words).font_size(theme.text_size - 1.0).color(theme.muted);
+    let line = |words: &&str| text(*words).truncate().font_size(theme.text_size - 1.0).color(theme.muted);
     column().pad(12).gap(8).children(lines.iter().map(line))
 }
 

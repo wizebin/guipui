@@ -220,6 +220,18 @@ impl Language {
         JSON.clone()
     }
 
+    /// The one a block of code in Markdown says it's in, such as `rs` or `python`.
+    pub fn named(name: &str) -> Option<Language> {
+        match name.to_ascii_lowercase().as_str() {
+            "rust" | "rs" => Some(Language::rust()),
+            "javascript" | "js" | "jsx" | "typescript" | "ts" | "tsx" => Some(Language::javascript()),
+            "python" | "py" => Some(Language::python()),
+            "sql" => Some(Language::sql()),
+            "json" => Some(Language::json()),
+            _ => None,
+        }
+    }
+
     /// What each piece that isn't plain is, in order.
     pub fn parts(&self, source: &str) -> Parts {
         match &self.reader {

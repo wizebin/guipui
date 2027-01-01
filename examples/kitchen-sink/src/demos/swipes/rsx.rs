@@ -5,7 +5,7 @@ use guipui::event::{Swipe, SwipePhase, SwipeWay};
 use guipui::geometry::Point;
 use guipui::paint::Transform;
 use guipui::platform::Cursor;
-use guipui::style::Align;
+use guipui::style::{Align, Length};
 use guipui_macros::{component, rsx};
 use guipui_widgets::controls::{Tone, button};
 use guipui_widgets::theme::theme;
@@ -55,7 +55,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let letters = cx.state("letters", || LETTERS.to_vec());
     let gone = |title: &'static str| letters.update(move |letters| letters.retain(|other| *other != title));
     rsx! {
-        <column width={WIDTH} gap=8>
+        <column width={Length::Fill(1.0)} max_width={WIDTH} gap=8>
             {letters.get().iter().copied().map(|title| rsx! {
                 <Letter key={title} title={title} gone={gone(title)} />
             }).collect::<Vec<_>>()}

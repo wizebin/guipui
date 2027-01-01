@@ -17,6 +17,7 @@ use guipui::native::Data;
 use guipui::paint::image::{Pixmap, Textures};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
+use guipui::ui::review::{Problem, together};
 use guipui_wgpu::{Renderer, headless};
 
 use crate::app::{App, Handle, parts};
@@ -245,6 +246,21 @@ impl<Own: App> Bench<Own> {
         }
     }
 
+    /// What's wrong with how it's laid out at each of these sizes, and what's there at one and missing at another:
+    /// `assert_eq!(bench.review_at([small, large]), [])`. It's as `Ui::review_at`, and the application hears of each size.
+    pub fn review_at(&mut self, sizes: impl IntoIterator<Item = Size>) -> Vec<Problem> {
+        let own = self.ui.size();
+        let mut all = Vec::new();
+        for size in sizes {
+            self.ui.resize(size);
+            self.settle();
+            all.push(self.ui.look_over());
+        }
+        self.ui.resize(own);
+        self.settle();
+        together(&all)
+    }
+
     /// Lets time go by for the interface, a frame at a time. What `Handle::send_after` and other threads do takes as long as
     /// it takes: `wait_until` waits for that.
     pub fn run(&mut self, seconds: f32) {
@@ -469,6 +485,15 @@ mod tests {
         assert_eq!(bench.ui.visible_texts(), ["opened asked saved page there unseen seen"]);
         assert!(bench.close(Closing::Quit));
         assert_eq!(bench.app().did.last().map(String::as_str), Some("closed"));
+    }
+
+    #[test]
+    fn an_application_is_told_of_each_size_it_is_reviewed_at() {
+        let mut bench =
+            Bench::new(Size::new(300.0, 300.0), |handle, _| Files { handle, wide: Vec::new(), chosen: None });
+        let problems = bench.review_at([Size::new(500.0, 300.0), Size::new(40.0, 300.0)]);
+        assert!(problems.iter().all(|problem| problem.size.width == 40.0), "{problems:?}");
+        assert_eq!(bench.app().wide, [300.0, 500.0, 40.0, 300.0]);
     }
 
     struct Two;

@@ -14,6 +14,7 @@
 //! | [`scrollbar`] | For what an application scrolls itself |
 //! | [`badge`], [`progress`], [`toast`] | Counts, faces, how far along things are, and notices |
 //! | [`code`], [`rich`] | Editors for code and styled text |
+//! | `markdown` | Markdown, with the feature of that name |
 //! | [`theme`], [`words`], [`icons`] | How they look and what they say |
 
 pub mod badge;
@@ -33,6 +34,8 @@ pub mod hsv;
 pub mod icons;
 pub mod language;
 pub mod line_chart;
+#[cfg(feature = "markdown")]
+pub mod markdown;
 pub mod menu;
 pub mod menu_bar;
 pub mod menu_button;

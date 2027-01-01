@@ -188,6 +188,12 @@ pub const GROUPS: &[Group] = &[
                 "bold italic underline strike highlight link inline styles editor hebrew arabic rtl bidi"
             ),
             entry!(
+                markdown,
+                "Markdown",
+                "Headings, lists, tasks, tables, code and links, from Markdown as it's written.",
+                "md text document chat readme heading list table code link"
+            ),
+            entry!(
                 text_fields,
                 "Text fields",
                 "A line of text, with limits, filters and passwords.",

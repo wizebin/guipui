@@ -174,6 +174,10 @@ pub mod reorder {
     pub mod builders;
     pub mod rsx;
 }
+pub mod markdown {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod rich_text {
     pub mod builders;
     pub mod rsx;

@@ -4,6 +4,7 @@ use guipui::element::Element;
 use guipui::event::{Key, Shortcut};
 use guipui::keymap::Keymap;
 use guipui::menu::Menu;
+use guipui::style::Length;
 use guipui_macros::{component, rsx};
 use guipui_widgets::menu_bar::{MenuBarProps, menu_bar};
 use guipui_widgets::shortcuts::{ShortcutsProps, shortcuts};
@@ -41,7 +42,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
     let bar = MenuBarProps::new(menus, commands.clone(), keymap.get().clone());
     let changing = ShortcutsProps::new(infos, keymap.get().clone(), keymap.setter().into());
     let page = rsx! {
-        <column gap=16 width=420>
+        <column gap=16 width={Length::Fill(1.0)} max_width=420>
             {menu_bar(bar)}
             <text key="said" font_size=18 weight=600 color={theme.accent}>{*said.get()}</text>
             {shortcuts(changing)}

@@ -12,7 +12,7 @@ guipui-macros.workspace = true
 guipui-model.workspace = true
 glam = "0.30"
 guipui-sound.workspace = true
-guipui-widgets.workspace = true
+guipui-widgets = { workspace = true, features = ["markdown"] }
 guipui-window = { workspace = true, features = ["dialogs", "tray"] }
 web-time = "1.1"
 

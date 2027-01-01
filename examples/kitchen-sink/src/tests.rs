@@ -10,6 +10,7 @@ use guipui::text::commands::TextCommand;
 use guipui::text::fonts::Fonts;
 use guipui::ui::driver::FRAME;
 use guipui::ui::layout::Content;
+use guipui::ui::review::Flaw;
 use guipui::ui::{Options, Ui};
 use guipui_sound::Sounds;
 use guipui_wgpu::effects::problem_in;
@@ -962,4 +963,20 @@ fn a_number_is_dragged_and_undone_in_one_step() {
     assert_eq!(written(&mut driven), "190");
     driven.click("undo-wide");
     assert_eq!(written(&mut driven), "120");
+}
+
+/// Each is as wide as it is on purpose: a cube with its corners out, and a picture of a phone.
+const WIDE_ON_PURPOSE: [&str; 2] = ["cube", "tab_bar"];
+
+#[test]
+fn nothing_in_a_demo_is_cut_off_or_overlaps_on_a_phone_or_a_desk() {
+    let mut problems = Vec::new();
+    for entry in entries().filter(|entry| !WIDE_ON_PURPOSE.contains(&entry.id)) {
+        let mut driven = Driven::on(entry.id);
+        driven.run(1.0);
+        let found = driven.ui.review_at([WIDE, Size::new(390.0, 800.0)]).into_iter();
+        // The sidebar is put away on a phone.
+        problems.extend(found.filter(|problem| problem.flaw != Flaw::Missing).map(|problem| (entry.id, problem)));
+    }
+    assert_eq!(problems, []);
 }

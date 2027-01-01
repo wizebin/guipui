@@ -25,6 +25,8 @@ mod pace;
 mod pinch;
 mod pointer;
 mod profile_panel;
+#[cfg(feature = "testing")]
+pub mod review;
 mod scroll;
 mod text_menu;
 mod touch;
