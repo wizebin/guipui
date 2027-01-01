@@ -386,8 +386,8 @@ impl<M: Clone + 'static> Ui<M> {
             let painted = node.paint.background.is_some_and(|color| color.alpha >= 1.0) || node.native.is_some();
             if pressed { node.claims_pointer() } else { painted }
         };
-        let middle = nodes[index].pieces.first().map_or(shown, |piece| piece.intersect(&shown)).center();
-        let over = self.hit(self.drawn_at(index, middle), hides)?;
+        let part = nodes[index].pieces.first().map_or(shown, |piece| piece.intersect(&shown));
+        let over = self.hit(self.middle_that_shows(index, part)?, hides)?;
         let related = self.layout.is_within(over, index) || self.layout.is_within(index, over);
         (!related && over > index && self.surface_of(over) == self.surface_of(index)).then_some(over)
     }

@@ -16,6 +16,7 @@ use guipui::paint::panel::Panel;
 use guipui::paint::picture::Picture;
 use guipui::paint::{Color, srgb_to_linear};
 
+use crate::bent::Wrap;
 use crate::cover::Cover;
 use crate::mesh::Mesh;
 use crate::pose::{Joint, Pose};
@@ -199,6 +200,7 @@ pub struct Model {
     /// Its bones as it rests, which is how most of what's in a scene is.
     resting: OnceLock<Vec<Mat4>>,
     flat: OnceLock<Vec<Flat>>,
+    wrap: OnceLock<Option<Arc<Wrap>>>,
     warned: OnceLock<()>,
     parents: Vec<Option<usize>>,
     order: Vec<usize>,
@@ -369,6 +371,7 @@ impl Model {
             rest,
             resting: OnceLock::new(),
             flat: OnceLock::new(),
+            wrap: OnceLock::new(),
             warned: OnceLock::new(),
             parents,
             order,
@@ -534,7 +537,7 @@ impl Model {
         Cow::Owned(made(pose))
     }
 
-    /// Where its picture is, for one that's seen at rest. None of it for one that's round or bent.
+    /// Where its picture is, for one that's seen at rest. Nothing for one that's round or bent.
     pub(crate) fn flat(&self) -> &[Flat] {
         self.flat.get_or_init(|| {
             let mut found: Vec<Flat> = Vec::new();
@@ -561,10 +564,19 @@ impl Model {
         })
     }
 
+    /// What its picture goes over, for one where that isn't flat.
+    pub(crate) fn wrap(&self) -> Option<&Arc<Wrap>> {
+        let threes = self.pieces.iter().flat_map(|Piece { indices, look }| {
+            let corners = self.indices[indices.start as usize..indices.end as usize].as_chunks::<3>().0;
+            corners.iter().map(|corners| (corners.map(|corner| &self.vertices[corner as usize]), look.both_sides))
+        });
+        self.wrap.get_or_init(|| Wrap::of(threes).map(Arc::new)).as_ref()
+    }
+
     /// Says once that what's on it can't be pressed, if it's a panel.
-    pub(crate) fn warn_of_bends(&self, shown: &Picture) {
-        if self.flat().is_empty() && Panel::of(shown).is_some() && self.warned.set(()).is_ok() {
-            log::warn!("what's on a `Panel` can be pressed only where it's flat, and a model that shows one is bent");
+    pub(crate) fn warn_of_copies(&self, shown: &Picture) {
+        if Panel::of(shown).is_some() && self.warned.set(()).is_ok() {
+            log::warn!("a model has a `Panel` on it in too many places for it to be pressed: see `Mesh::wrapped`");
         }
     }
 
@@ -681,6 +693,7 @@ impl From<Mesh> for Model {
             rest: Pose { joints: vec![Joint::STILL], shapes: Vec::new() },
             resting: OnceLock::new(),
             flat: OnceLock::new(),
+            wrap: OnceLock::new(),
             warned: OnceLock::new(),
             parents: vec![None],
             order: vec![0],

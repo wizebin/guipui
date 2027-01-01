@@ -18,5 +18,8 @@ half = { version = "2", features = ["bytemuck"] }
 log = "0.4"
 wgpu = "27"
 
+[dev-dependencies]
+guipui = { path = "../guipui", features = ["testing"] }
+
 [lints]
 workspace = true

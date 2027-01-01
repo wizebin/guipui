@@ -362,7 +362,7 @@ impl<M> Layout<M> {
     }
 
     /// The panel it's on, or None if that's the window.
-    pub(crate) fn panel_of(&self, index: usize) -> Option<usize> {
+    pub fn panel_of(&self, index: usize) -> Option<usize> {
         self.marked(Mark::Panel).map(|(panel, _)| panel).rfind(|panel| *panel <= index)
     }
 

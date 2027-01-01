@@ -694,9 +694,9 @@ impl<M: Clone + 'static> Tree<M> {
         if !same_props(&node.props, element) {
             let mut props = props_of(element);
             if let (Content::Image(shown), Content::Image(source)) = (&node.props.content, &props.content)
-                && shown == source
+                && let Some(kept) = shown.kept_over(source)
             {
-                props.content = Content::Image(shown.clone());
+                props.content = Content::Image(kept);
             }
             // As it was once it had made room for what's in it.
             if let (Content::Text(_), false) = (&node.props.content, reshaped) {

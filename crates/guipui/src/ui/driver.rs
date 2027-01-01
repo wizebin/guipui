@@ -25,10 +25,10 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn point_on(&mut self, key: &str) -> Point {
         let layout = self.layout();
         let node = layout.find(key).unwrap_or_else(|| panic!("no node keyed {key:?}"));
-        let (index, center) = (layout.index[&node.id], node.rect.intersect(&node.own_clip()).center());
+        let (index, seen) = (layout.index[&node.id], node.rect.intersect(&node.own_clip()));
         assert!(self.is_shown(index), "{key:?} is scrolled or clipped out of view");
-        assert!(!self.shown_rect(index).is_empty(), "{key:?} is on a panel that nothing shows");
-        self.drawn_at(index, center)
+        let shown = self.middle_that_shows(index, seen);
+        shown.unwrap_or_else(|| panic!("{key:?} is on a panel that nothing shows, or is round the back of something"))
     }
 
     /// Presses and lets go of the mouse there.

@@ -499,6 +499,12 @@ pub const GROUPS: &[Group] = &[
                 "3d game panel screen computer terminal monitor interface in world texture render to paint canvas easel television diegetic"
             ),
             entry!(
+                arcade from arcade,
+                "An arcade",
+                "A cabinet with a bulging screen and a ball that turns, each with real controls on it.",
+                "3d game panel screen crt curved round bent sphere globe monitor interface in world buttons slider diegetic"
+            ),
+            entry!(
                 backdrops from backdrop,
                 "Living backdrop",
                 "A gradient that flows, leans to the pointer and ripples as you press and type.",

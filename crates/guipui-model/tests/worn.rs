@@ -1,5 +1,6 @@
 //! Pictures that change, worn by models.
 
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -200,6 +201,8 @@ fn a_panel_is_pressed_just_where_it_is_seen_however_its_picture_is_put_on() {
         let half = spots.map(|spot| Vec2::new(from + spot.x * 0.5, spot.y));
         face(0.5, half).moved(Mat4::from_rotation_y(turn) * Mat4::from_translation(Vec3::X * (from * 2.0 - 0.5)))
     };
+    let lit = Surface { unlit: true, ..Color::WHITE.into() };
+    let glass = |pieces, place: fn(Vec2) -> Vec3| Mesh::default().wrapped(pieces, pieces, lit, place);
     let cases = [
         ("as it is", face(1.0, spots), front, middle, true),
         ("mirrored on it", face(1.0, mirrored), front, middle, true),
@@ -208,7 +211,20 @@ fn a_panel_is_pressed_just_where_it_is_seen_however_its_picture_is_put_on() {
         ("only its left", face(0.5, spots.map(|spot| Vec2::new(spot.x * 0.5, spot.y))), front, middle, true),
         ("past the camera", face(4.0, spots), Vec3::new(2.5, 0.0, 1.0), Vec3::X * 4.0, true),
         ("in large units", face(1e4, spots), front * 1e4, middle, true),
-        ("bent", bent(0.5, 0.0).with(bent(-0.5, 0.5)), front, middle, false),
+        ("bent", bent(0.5, 0.0).with(bent(-0.5, 0.5)), front, middle, true),
+        ("bulging", glass(8, |spot| bulge(spot, 0.5)), front, middle, true),
+        ("bulging from its side", glass(8, |spot| bulge(spot, 0.5)), Vec3::new(3.0, 1.0, 2.0), middle, true),
+        (
+            "bulging past the camera",
+            glass(8, |spot| bulge(spot, 0.5) * 4.0),
+            Vec3::new(2.5, 0.0, 2.5),
+            Vec3::X * 4.0,
+            true,
+        ),
+        ("rippled, over itself", glass(24, rippled), Vec3::new(3.0, 0.5, 2.0), middle, true),
+        ("round", glass(24, round), Vec3::new(3.0, 1.0, 3.0), middle, true),
+        ("round from inside", glass(24, round), Vec3::Z * 0.2, Vec3::X, false),
+        ("on every side of a ball", Mesh::default().ball(middle, 1.0, lit), front, middle, false),
     ];
     for (name, mesh, from, toward, presses) in cases {
         let computer = Panel::new(40, 40);
@@ -279,4 +295,59 @@ fn a_painted_canvas_on_a_model_is_sent_whole_when_it_is_painted_again() {
     BLUE_NOW.store(true, Ordering::Relaxed);
     Picture::from(&canvas).changed();
     near(window.frame().pixel(50, 50), [0, 0, 255]);
+}
+
+/// A model, and how far it's turned.
+struct Turned(Model, f32);
+
+impl PartialEq for Turned {
+    fn eq(&self, _: &Turned) -> bool {
+        false
+    }
+}
+
+impl Draws for Turned {
+    fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
+        let model = Placed { turn: Quat::from_rotation_y(self.1), ..Placed::new(&self.0, self.0.rest()) };
+        let camera = Camera::new(Vec3::Z * 5.0, Vec3::ZERO).lens(Lens::Flat(2.0));
+        Scene { background: Color::BLACK, ..Scene::new(camera, &[model]) }.draw(gpu, place);
+        false
+    }
+}
+
+/// The glass of an old television.
+fn bulge(spot: Vec2, by: f32) -> Vec3 {
+    let place = (spot - 0.5) * 2.0;
+    Vec3::new(place.x, -place.y, by * (1.0 - place.length_squared() * 0.5))
+}
+
+fn rippled(spot: Vec2) -> Vec3 {
+    Vec3::new(spot.x * 2.0 - 1.0, 1.0 - spot.y * 2.0, (spot.x * 12.0).sin() * 0.3)
+}
+
+fn round(spot: Vec2) -> Vec3 {
+    let (turn, tilt) = (spot.x * TAU, spot.y * PI);
+    Vec3::new(turn.sin() * tilt.sin(), tilt.cos(), turn.cos() * tilt.sin())
+}
+
+#[test]
+fn one_picture_goes_all_round_a_ball() {
+    let canvas = Canvas::new(64, 32);
+    canvas.draw(|painter| {
+        painter.rect(Rect::new(0.0, 0.0, 64.0, 16.0), 0.0, RED);
+        painter.rect(Rect::new(0.0, 16.0, 64.0, 16.0), 0.0, BLUE);
+        painter.rect(Rect::new(32.0, 0.0, 32.0, 16.0), 0.0, Color::WHITE);
+    });
+    let surface = Surface { unlit: true, ..Color::WHITE.into() };
+    let ball: Model =
+        Mesh::default().wrapped(32, 16, surface, round).pictured(&Arc::new(Cover::shown(&canvas, 64, 32))).into();
+    // Its left edge faces the camera, and its right half is to the left of that.
+    for (turn, left, right) in [(0.0, [255; 3], [255, 0, 0]), (PI, [255, 0, 0], [255; 3])] {
+        let Some(mut window) = Window::new(drawn_by(Turned(ball.clone(), turn))) else { return };
+        let drawn = window.frame();
+        near(drawn.pixel(35, 35), left);
+        near(drawn.pixel(65, 35), right);
+        near(drawn.pixel(50, 70), [0, 0, 255]);
+        near(drawn.pixel(2, 2), [0, 0, 0]);
+    }
 }

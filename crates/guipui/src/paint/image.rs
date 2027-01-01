@@ -51,6 +51,19 @@ impl ImageSource {
             ImageSource::Picture { picture, .. } => picture.size(),
         }
     }
+
+    /// This, if it shows the same as what would replace it. A picture that has changed since is the same one still, and knows
+    /// what was last seen in it, which a new one doesn't until it's drawn.
+    pub(crate) fn kept_over(&self, other: &ImageSource) -> Option<ImageSource> {
+        match (self, other) {
+            (ImageSource::Picture { picture, .. }, ImageSource::Picture { picture: new, .. })
+                if new.revision() == 0 && picture.is_alike(new) =>
+            {
+                Some(ImageSource::Picture { picture: picture.clone(), revision: picture.revision() })
+            }
+            _ => (self == other).then(|| self.clone()),
+        }
+    }
 }
 
 impl PartialEq for ImageSource {

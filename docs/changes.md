@@ -2,6 +2,29 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.18.0
+
+To change:
+
+| Was | Is |
+| --- | --- |
+| `picture.set_shows([(other, place, part)])` | `picture.set_shows([Shows::flat(&other, place, part)])` |
+
+New:
+
+- **A `Panel` can be pressed on something round or bent**, as the glass of an old television or a ball, just where it's seen.
+- **`Mesh::wrapped`** puts one picture over a surface of any shape.
+- **`Bent`**, `Shows::bent` and `gpu.shows(..)` are for a renderer of your own that bends pictures.
+- **Of two panels that cross or overlap in a 3D scene**, the nearer is pressed at each point.
+- `Layout::panel_of` tells which panel something is on.
+- The kitchen sink has an arcade, with a bulging screen and a ball that turns.
+
+Fixed:
+
+- An item that's dropped where nothing takes it, on a tilted panel, goes back from where it was let go of.
+- A drag on a panel doesn't jump when the page is made again before the scene is next drawn.
+- Something on a panel that's partly round the back, or past the edge of the scene, is pressed where it shows by `click_key` and `aim`.
+
 ## 0.17.0
 
 To change:

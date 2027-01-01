@@ -232,7 +232,8 @@ impl<M: Clone + 'static> Ui<M> {
         self.hit_on(None, self.moved().as_ref(), point, &accepts)
     }
 
-    /// What's on a panel is found where the picture that shows it is, with whatever is over that in front.
+    /// What's on a panel is found where the picture that shows it is, with whatever is over that in front. The point is of the
+    /// panel, or of the window.
     fn hit_on(
         &self,
         panel: Option<usize>,
@@ -252,17 +253,19 @@ impl<M: Clone + 'static> Ui<M> {
                     .filter(|_| node.picture().is_some())
                     .into_iter()
                     .flat_map(|moved| moved.panels_at(index, point));
-                let reached =
-                    |panel: &usize| self.layout.nodes[*panel].panel.as_ref().is_some_and(|mounted| mounted.reached);
-                let inner = within.filter(reached).find_map(|panel| self.hit_on(Some(panel), moved, point, accepts));
+                let reached = |(panel, _): &(usize, Point)| {
+                    self.layout.nodes[*panel].panel.as_ref().is_some_and(|mounted| mounted.reached)
+                };
+                let inner = within.filter(reached).find_map(|(panel, at)| self.hit_on(Some(panel), moved, at, accepts));
                 inner.or_else(|| accepts(node).then_some(index))
             },
         )
     }
 
+    /// The point is of the panel it's on, if it's on one.
     pub(super) fn shows_at(&self, moved: &Moved<M>, index: usize, point: Point) -> bool {
         let nodes = &self.layout.nodes;
-        let at = |index: usize| moved[index].inverse().and_then(|inverse| inverse.apply(point));
+        let at = |index: usize| moved.inside(index).inverse().and_then(|inverse| inverse.apply(point));
         if !at(index).is_some_and(|local| nodes[index].covers(local)) {
             return false;
         }
@@ -340,23 +343,28 @@ impl<M: Clone + 'static> Ui<M> {
         if under.is_some_and(|index| self.open_text_menu(index, Some(position))) {
             return Response::consumed();
         }
-        self.open_context(id, position)
+        self.open_context(id, Some(position))
     }
 
     pub(super) fn menu(&mut self) -> Response<M> {
         let marked = || self.marked.as_ref().and_then(|marked| self.layout.index.get(&marked.id()).copied());
         let Some(index) = self.focused_index().or_else(marked) else { return Response::ignored() };
         let node = &self.layout.nodes[index];
-        let (id, middle) = (node.id, self.shown_rect(index).center());
+        let id = node.id;
         if self.open_text_menu(index, None) {
             return Response::consumed();
         }
-        self.open_context(Some(id), middle)
+        self.open_context(Some(id), None)
     }
 
-    pub(super) fn open_context(&mut self, under: Option<NodeId>, position: Point) -> Response<M> {
+    /// In the middle of what's under it, unless a position is given.
+    pub(super) fn open_context(&mut self, under: Option<NodeId>, position: Option<Point>) -> Response<M> {
         let index = under.and_then(|id| self.layout.index.get(&id).copied());
-        let place = index.map_or(position, |index| self.beside(index, position));
+        let place = match (index, position) {
+            (Some(index), Some(position)) => self.beside(index, position),
+            (Some(index), None) => self.shown_inside(index).center(),
+            (None, position) => position.unwrap_or_default(),
+        };
         let open = self
             .chain(under)
             .into_iter()
@@ -447,6 +455,7 @@ impl<M: Clone + 'static> Ui<M> {
             thumb,
             dragging: None,
             swiping: None,
+            swiped: 0.0,
             pace: Pace::new(self.now),
             idle: 0.0,
             began: self.now,
@@ -621,9 +630,12 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn drag_region(&mut self, press_index: usize, track: Track, position: Point) -> Response<M> {
         let from = std::mem::replace(&mut self.presses[press_index].last, position);
-        let amount = -track.1.of(self.own_way(self.layout.index.get(&track.0).copied(), from, position));
+        let index = self.layout.index.get(&track.0).copied();
+        let amount = -track.1.of(self.own_way(index, from, position));
         let leftover = self.scroll_region(track, f64::from(amount)) as f32;
-        self.presses[press_index].pace.went(amount - leftover);
+        let went = amount - leftover;
+        let went = index.map_or(went, |index| self.steadied(index, went, [from, position], track.1));
+        self.presses[press_index].pace.went(went);
         Response::consumed()
     }
 
@@ -672,10 +684,19 @@ impl<M: Clone + 'static> Ui<M> {
         // It may move as it's swiped, and what it's in doesn't.
         let around = self.layout.get(swiping.id).and_then(|node| node.drawn_in());
         let axis = swiping.way.axis();
-        let moved = axis.of(self.own_way(around, start, position));
         let went = axis.of(self.own_way(around, last, position));
+        let moved = axis.of(self.own_way(around, start, position));
+        let round = around.map_or(0.0, |around| self.round(around, axis));
+        // More than half way round, the short way to where it began is the other way.
+        let moved = match phase {
+            SwipePhase::Began => moved,
+            _ if round > 0.0 => moved + ((self.presses[press_index].swiped + went - moved) / round).round() * round,
+            _ => moved,
+        };
+        let steady = around.map_or(went, |around| self.steadied(around, went, [last, position], axis));
         let press = &mut self.presses[press_index];
-        press.pace.went(went);
+        press.pace.went(steady);
+        press.swiped = moved;
         press.last = position;
         let speed = press.pace.speed(self.now);
         let mut messages = Vec::new();
@@ -728,7 +749,7 @@ impl<M: Clone + 'static> Ui<M> {
             return Response::consumed();
         }
         if self.holds_for_menu(&press) {
-            let opened = self.open_context(press.target, press.start);
+            let opened = self.open_context(press.target, Some(press.start));
             if opened.consumed {
                 return opened;
             }
@@ -764,7 +785,10 @@ impl<M: Clone + 'static> Ui<M> {
         let pressed = self.layout.index.get(&target).copied().and_then(|index| {
             let node = &self.layout.nodes[index];
             let inside = match self.moved() {
-                Some(moved) => self.shows_at(&moved, index, at),
+                Some(moved) => {
+                    let on = moved.onto(self.layout.panel_of(index), at);
+                    on.is_some_and(|at| self.shows_at(&moved, index, at))
+                }
                 None => node.contains(at),
             };
             inside.then_some(node)

@@ -176,12 +176,13 @@ fn every_page_fits_the_narrowest_window() {
     let edge = 700.5;
     for entry in entries() {
         driven.send(vec![Msg::Open(entry.id)]);
-        let nodes = &driven.ui.layout().nodes;
-        let over = nodes.iter().find(|node| {
+        let layout = driven.ui.layout();
+        let mut nodes = layout.nodes.iter().enumerate();
+        let over = nodes.find(|(index, node)| {
             let held = node.clip.right() < 700.0 - 24.0;
-            !held && node.rect.right() > edge && node.is_visible()
+            !held && node.rect.right() > edge && node.is_visible() && layout.panel_of(*index).is_none()
         });
-        let over = over.map(|node| (node.rect, node.key.clone(), node.text().map(str::to_owned)));
+        let over = over.map(|(_, node)| (node.rect, node.key.clone(), node.text().map(str::to_owned)));
         assert_eq!(over, None, "{} runs off the side", entry.id);
     }
 }
@@ -1030,4 +1031,43 @@ fn a_computer_in_a_room_chooses_what_its_arm_paints_with() {
     driven.send(messages);
     driven.click("judge");
     driven.expect("0% covered");
+}
+
+/// Everything here is pressed where the GPU drew it, on a screen that bulges and a ball that turns.
+#[test]
+fn what_is_on_a_rounded_screen_and_on_a_turning_ball_is_used_where_it_shows() {
+    let Some((device, queue)) = headless() else { return };
+    let mut renderer = Renderer::new(device, queue, FORMAT);
+    let mut driven = Driven::on("arcade");
+    let mut frames = |driven: &mut Driven, count: usize| {
+        for _ in 0..count {
+            driven.run(1.0 / 60.0);
+            let commands = driven.ui.display_list();
+            renderer.draw_pictures(&commands, 1.0, 1.0 / 60.0);
+        }
+    };
+    frames(&mut driven, 2);
+    let press = |driven: &mut Driven, key: &str| {
+        let messages = driven.ui.click_key(key).messages;
+        driven.send(messages);
+    };
+    press(&mut driven, "Mint");
+    press(&mut driven, "lamp-4");
+    press(&mut driven, "lamp-5");
+    driven.expect("2 of 8 lit");
+    let round = |driven: &mut Driven, key: &str| {
+        let told = driven.ui.access_tree().into_iter().find(|node| node.key.as_deref() == Some(key)).unwrap();
+        !told.rect.is_empty()
+    };
+    assert!(!round(&mut driven, "lamp-1"), "it's round the back");
+    let along = driven.ui.access_tree().into_iter().find(|node| node.key.as_deref() == Some("speed")).unwrap().rect;
+    let middle = along.center();
+    let messages = driven.ui.drag_mouse(middle, Point::new(along.right() + 60.0, middle.y), 6).messages;
+    driven.send(messages);
+    frames(&mut driven, 120);
+    assert!(round(&mut driven, "lamp-1"), "it has come round");
+    press(&mut driven, "lamp-1");
+    driven.expect("3 of 8 lit");
+    press(&mut driven, "out");
+    driven.expect("0 of 8 lit");
 }

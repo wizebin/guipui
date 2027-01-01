@@ -28,6 +28,7 @@ pub(super) struct Lifted {
     pub id: NodeId,
     pub pointer: PointerId,
     item: Arc<str>,
+    /// Where it was taken hold of, on the panel it's on if there is one.
     start: Point,
     at: Point,
     over: Option<NodeId>,
@@ -80,6 +81,7 @@ impl Carried {
 /// Something that nothing took, on its way back to its place.
 pub(super) struct Returning {
     pub id: NodeId,
+    /// On the panel it's on, too.
     by: Point,
     carried: Carried,
     age: f32,
@@ -103,7 +105,8 @@ impl<M: Clone + 'static> Ui<M> {
         };
         let told = node.handlers.as_ref().and_then(|handlers| handlers.item_lifted.clone());
         let carried = Carried { before: at, ..Carried::default() };
-        self.lifted = Some(Lifted { id: node.id, pointer, item, start, at, over: None, carried });
+        let (id, start) = (node.id, self.beside(index, start));
+        self.lifted = Some(Lifted { id, pointer, item, start, at, over: None, carried });
         self.returning = None;
         let mut messages = Vec::new();
         if let Some(told) = told {
@@ -201,7 +204,10 @@ impl<M: Clone + 'static> Ui<M> {
             self.act(told(&false), &mut messages);
         }
         if !self.preferences.less_motion {
-            let by = lifted.at - lifted.start;
+            let index = self.layout.index.get(&lifted.id).copied();
+            let by = index.map_or(Point::ZERO, |index| {
+                self.short_way_beside(index, self.beside(index, lifted.at) - lifted.start)
+            });
             self.returning = Some(Returning { id: lifted.id, by, carried: lifted.carried, age: 0.0 });
         }
         Response { messages, consumed: true }
@@ -282,14 +288,13 @@ impl<M: Clone + 'static> Ui<M> {
         let around = around.unwrap_or(Projection::IDENTITY);
         let rect = &around.bounds(&self.layout.nodes[index].rect).unwrap_or(self.layout.nodes[index].rect);
         let transform = if let Some(lifted) = &self.lifted {
-            lifted.carried.projection(rect, self.beside(index, lifted.at) - self.beside(index, lifted.start))
+            lifted.carried.projection(rect, self.beside(index, lifted.at) - lifted.start)
         } else if let Some(returning) = &self.returning {
             let left: f32 = (1.0 - returning.age / RETURNS_IN).clamp(0.0, 1.0);
             let left = left * left * (3.0 - 2.0 * left);
             let Carried { height, swing, .. } = returning.carried;
             let carried = Carried { height: height * left, swing: swing * left, ..returning.carried };
-            let by = self.beside(index, returning.by) - self.beside(index, Point::ZERO);
-            carried.projection(rect, by * left)
+            carried.projection(rect, returning.by * left)
         } else {
             return Vec::new();
         };

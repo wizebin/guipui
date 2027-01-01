@@ -46,6 +46,7 @@ use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::id::{IdMap, NodeId};
 use crate::keymap::Keymap;
 use crate::paint::Paint;
+use crate::paint::bent::Way;
 use crate::paint::display::{Hints, Scrollbars, effect_of, pose_of};
 use crate::paint::panel::Mounts;
 use crate::paint::projection::Projection;
@@ -204,6 +205,8 @@ struct Press {
     captured: bool,
     dragging: Option<Track>,
     swiping: Option<Swiping>,
+    /// How far it has been swiped.
+    swiped: f32,
     selecting: bool,
     placing: Option<Placing>,
     thumb: Option<(Track, f32)>,
@@ -358,7 +361,7 @@ pub struct Ui<M> {
     /// Those with something on them, and where each was in the window.
     panels: Mounts,
     /// Each, and whether a pointer gets to it.
-    panel_places: Vec<(usize, Projection, bool)>,
+    panel_places: Vec<(usize, Way, bool)>,
     blink: Blink,
     whole_words: bool,
     edit_step: u64,
@@ -888,7 +891,7 @@ impl<M: Clone + 'static> Ui<M> {
             for told in &mut tree {
                 let Some(index) = self.layout.index.get(&told.id).copied() else { continue };
                 told.rect = self.shown_part(Some(&moved), index);
-                told.whole = moved[index].bounds(&told.whole).unwrap_or(Rect::ZERO);
+                told.whole = moved.shown(index, &told.whole).unwrap_or(Rect::ZERO);
             }
         }
         tree

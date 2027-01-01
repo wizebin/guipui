@@ -1,15 +1,16 @@
 //! The list of things to draw that a renderer is given.
 
 use std::iter::successors;
-use std::ops::{Index, Range};
+use std::ops::Range;
 
 use crate::element::{MotionInput, Part, PartMotion, Shading, TextContent};
-use crate::geometry::{Axis, Insets, Point, Rect};
+use crate::geometry::{Axis, Insets, Point, Rect, Size};
 use crate::id::NodeId;
 use crate::native::Natives;
+use crate::paint::bent::{Step, Way};
 use crate::paint::image::ImageSource;
 use crate::paint::layers::{LETTER_OVERHANG, extent, grown, reaches_corner};
-use crate::paint::picture::{Picture, Sight};
+use crate::paint::picture::{Depth, Picture, Sight};
 use crate::paint::projection::Projection;
 use crate::paint::shader::Effect;
 use crate::paint::stroke::Strokes;
@@ -372,70 +373,107 @@ impl Words<'_> {
     }
 }
 
-/// Where each node is moved to in the window, worked out for only those that move something.
+/// Where each node is moved to, worked out for only those that move something.
 pub struct Moved<'a, M> {
     layout: &'a Layout<M>,
+    /// In the window, or on the panel it's on.
     each: Vec<(usize, Projection)>,
-    panels: Option<Box<Panels>>,
-}
-
-/// Where panels are.
-struct Panels {
-    /// As `each`, in what each is on.
-    inside: Vec<(usize, Projection)>,
-    /// Those on a picture together, from the front to the back.
+    /// The panels on a picture together, from the front to the back.
     seen: Vec<PanelSeen>,
 }
 
 struct PanelSeen {
     panel: usize,
-    /// From it to the window.
-    place: Projection,
+    size: Size,
+    way: Way,
     /// What it's seen in.
     picture: usize,
     sight: Sight,
 }
 
 impl<M> Moved<'_, M> {
-    fn among<'moved>(&self, each: &'moved [(usize, Projection)], index: usize) -> &'moved Projection {
+    /// Where it's moved to in the window or on the panel it's on, wherever that shows.
+    pub fn inside(&self, index: usize) -> &Projection {
         let nodes = &self.layout.nodes;
         successors(Some(index), |at| nodes[*at].drawn_in())
             .filter(|at| nodes[*at].moves())
-            .find_map(|at| each.binary_search_by_key(&at, |(mover, _)| *mover).ok())
-            .map_or(&Projection::IDENTITY, |place| &each[place].1)
+            .find_map(|at| self.each.binary_search_by_key(&at, |(mover, _)| *mover).ok())
+            .map_or(&Projection::IDENTITY, |place| &self.each[place].1)
     }
 
-    /// Where it's moved to in the window or on the panel it's on, wherever that shows.
-    pub fn inside(&self, index: usize) -> &Projection {
-        self.among(self.panels.as_ref().map_or(&self.each, |panels| &panels.inside), index)
+    fn panel(&self, panel: usize) -> Option<&PanelSeen> {
+        self.seen.iter().find(|seen| seen.panel == panel)
     }
 
-    fn seen(&self) -> impl Iterator<Item = &PanelSeen> {
-        self.panels.iter().flat_map(|panels| &panels.seen)
+    /// From a panel, or the window, to the window. None if nothing shows it.
+    pub(crate) fn way(&self, panel: Option<usize>) -> Option<Way> {
+        panel.map_or(Some(Way::default()), |panel| self.panel(panel).map(|seen| seen.way.clone()))
     }
 
-    /// From a panel to the window.
-    pub(crate) fn out_of_panel(&self, panel: Option<usize>) -> Projection {
-        let Some(panel) = panel else { return Projection::IDENTITY };
-        self.seen().find(|seen| seen.panel == panel).map_or(Projection::NOWHERE, |seen| seen.place)
+    /// Where a point of the window is on a panel, if that's there.
+    pub(crate) fn onto(&self, panel: Option<usize>, point: Point) -> Option<Point> {
+        panel.map_or(Some(point), |panel| self.panel(panel)?.way.back(point))
     }
 
-    pub(crate) fn places_of_panels(&self) -> Vec<(usize, Projection)> {
-        self.seen().map(|seen| (seen.panel, seen.place)).collect()
+    /// As `onto`, but past the edge of something bent it goes on.
+    pub(crate) fn toward(&self, panel: Option<usize>, point: Point) -> Option<Point> {
+        panel.map_or(Some(point), |panel| self.panel(panel)?.way.near(point))
+    }
+
+    /// Where a point of the window is in what an element is laid out in, if that's there.
+    pub(crate) fn back(&self, index: usize, point: Point) -> Option<Point> {
+        let on = self.onto(self.layout.panel_of(index), point)?;
+        self.inside(index).inverse()?.apply(on)
+    }
+
+    /// The box in the window round a part of what an element is laid out in.
+    pub(crate) fn shown(&self, index: usize, part: &Rect) -> Option<Rect> {
+        let Some(panel) = self.layout.panel_of(index) else { return self.inside(index).bounds(part) };
+        let way = &self.panel(panel)?.way;
+        match way.flat() {
+            Some(flat) => self.inside(index).then(flat).bounds(part),
+            None => way.out(&self.inside(index).bounds(part)?),
+        }
+    }
+
+    pub(crate) fn middle_of(&self, panel: Option<usize>) -> Point {
+        let size = panel.and_then(|panel| self.panel(panel)).map_or(Size::ZERO, |seen| seen.size);
+        Point::new(size.width * 0.5, size.height * 0.5)
+    }
+
+    /// How far it is round a panel whose sides meet, across and down, and 0 where they don't.
+    pub(crate) fn rounds(&self, panel: Option<usize>) -> Point {
+        let seen = panel.and_then(|panel| self.panel(panel));
+        seen.map_or(Point::ZERO, |PanelSeen { size, sight, .. }| {
+            let [across, down] = sight.closes();
+            Point::new(if across { size.width } else { 0.0 }, if down { size.height } else { 0.0 })
+        })
+    }
+
+    pub(crate) fn ways_of_panels(&self) -> Vec<(usize, Way)> {
+        self.seen.iter().map(|seen| (seen.panel, seen.way.clone())).collect()
     }
 
     /// The picture that a panel is seen in.
     pub(crate) fn seen_in(&self, panel: usize) -> Option<usize> {
-        self.seen().find(|seen| seen.panel == panel).map(|seen| seen.picture)
+        self.panel(panel).map(|seen| seen.picture)
     }
 
-    /// The panels that show at a point of the window in a picture, from the front to the back.
-    pub(crate) fn panels_at(&self, picture: usize, point: Point) -> impl Iterator<Item = usize> {
+    /// The panels that show at a point in a picture, from the front to the back, and where on each that is. The point is of
+    /// what the picture is on.
+    pub(crate) fn panels_at(&self, picture: usize, point: Point) -> Vec<(usize, Point)> {
+        let there = || self.seen.iter().filter(|seen| seen.picture == picture);
         let rect = self.layout.nodes[picture].rect;
-        let inside = self[picture].inverse().and_then(|back| back.apply(point));
-        let at = inside.map(|at| Point::new((at.x - rect.x) / rect.width, (at.y - rect.y) / rect.height));
-        let there = self.seen().filter(move |seen| seen.picture == picture);
-        there.filter(move |seen| at.is_some_and(|at| seen.sight.shows(at))).map(|seen| seen.panel)
+        let at = there().next().and_then(|_| self.inside(picture).inverse()?.apply(point));
+        let Some(at) = at else { return Vec::new() };
+        let at = Point::new((at.x - rect.x) / rect.width, (at.y - rect.y) / rect.height);
+        let mut found: Vec<(Depth, (usize, Point))> = Vec::new();
+        for PanelSeen { panel, size, sight, .. } in there() {
+            let Some((on, depth)) = sight.enter(at) else { continue };
+            let place = found.iter().position(|(other, _)| depth.is_before(other)).unwrap_or(found.len());
+            found.insert(place, (depth, (*panel, Point::new(on.x * size.width, on.y * size.height))));
+        }
+        found.into_iter().map(|(_, found)| found).collect()
     }
 
     fn follow_panels(&mut self) {
@@ -449,11 +487,9 @@ impl<M> Moved<'_, M> {
                 unseen.push(index);
             }
         }
-        let inside = self.each.clone();
-        let mut seen: Vec<PanelSeen> = Vec::new();
-        let mut surfaces = vec![(None, Projection::IDENTITY)];
+        let mut surfaces = vec![(None, Way::default())];
         let mut next = 0;
-        while let Some((surface, out)) = surfaces.get(next).copied() {
+        while let Some((surface, out)) = surfaces.get(next).cloned() {
             next += 1;
             let here = layout.all_on(surface);
             let pictures = layout.marked(Mark::Picture).rev();
@@ -464,39 +500,24 @@ impl<M> Moved<'_, M> {
                     };
                     let panel = unseen.remove(at);
                     let (size, rect) = (size(panel).unwrap_or_default(), node.rect);
-                    let place = Projection::scale(Point::new(1.0 / size.width, 1.0 / size.height))
-                        .then(sight.place)
-                        .then(Projection::scale(Point::new(rect.width, rect.height)))
+                    let whole = Projection::scale(Point::new(1.0 / size.width, 1.0 / size.height));
+                    let around = Projection::scale(Point::new(rect.width, rect.height))
                         .then(Projection::translate(Point::new(rect.x, rect.y)))
-                        .then(*self.among(&inside, picture))
-                        .then(out);
-                    surfaces.push((Some(panel), place));
-                    seen.push(PanelSeen { panel, place, picture, sight });
+                        .then(*self.inside(picture));
+                    let way = sight.steps().fold(Way::default().then(Step::Flat(whole)), Way::then);
+                    let way = way.then(Step::Flat(around)).then_all(&out);
+                    surfaces.push((Some(panel), way.clone()));
+                    self.seen.push(PanelSeen { panel, size, way, picture, sight });
                 }
             }
         }
-        for (index, place) in &mut self.each {
-            if let Some(panel) = layout.panel_of(*index) {
-                let out = seen.iter().find(|seen| seen.panel == panel).map_or(Projection::NOWHERE, |seen| seen.place);
-                *place = place.then(out);
-            }
-        }
-        self.panels = Some(Box::new(Panels { inside, seen }));
-    }
-}
-
-impl<M> Index<usize> for Moved<'_, M> {
-    type Output = Projection;
-
-    fn index(&self, index: usize) -> &Projection {
-        self.among(&self.each, index)
     }
 }
 
 pub fn transforms<'a, M>(layout: &'a Layout<M>, interaction: &Interaction) -> Option<Moved<'a, M>> {
-    let mut moved = Moved { layout, each: Vec::new(), panels: None };
+    let mut moved = Moved { layout, each: Vec::new(), seen: Vec::new() };
     for (index, node) in layout.marked(Mark::Moves) {
-        let outer = node.drawn_in().map_or(Projection::IDENTITY, |parent| moved[parent]);
+        let outer = node.drawn_in().map_or(Projection::IDENTITY, |parent| *moved.inside(parent));
         let own = pose_of(node, interaction).map(|pose| pose.transform.projection(&node.rect));
         moved.each.push((index, own.map_or(outer, |own| own.then(outer))));
     }
@@ -756,7 +777,7 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing, pan
         });
         let affected = effect_of(node, interaction).map(|effect| {
             let pointer = interaction.pointer.and_then(|pointer| match &moved {
-                Some(moved) => moved[index].inverse()?.apply(pointer),
+                Some(moved) => moved.back(index, pointer),
                 None => Some(pointer),
             });
             let effect = Affected::new(node.rect, &effect, interaction.time, pointer);

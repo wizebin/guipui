@@ -19,7 +19,7 @@ use guipui::paint::canvas::Canvas;
 use guipui::paint::display::DrawCommand;
 use guipui::paint::image::{ImageSource, fitted, snap};
 use guipui::paint::panel::Panel;
-use guipui::paint::picture::Picture;
+use guipui::paint::picture::{Picture, Shows};
 use guipui::paint::projection::Projection;
 use guipui::paint::raster::{PixelRect, Placing, at_detail, picture_detail};
 use guipui_gpu::mesh::TextureKey;
@@ -118,7 +118,7 @@ pub struct Gpu<'gpu> {
     /// What was shown with `picture`, and whether any of it moves.
     inside: RefCell<Vec<Key>>,
     moves: Cell<bool>,
-    places: RefCell<Vec<(Picture, Projection, Rect)>>,
+    shows: RefCell<Vec<Shows>>,
 }
 
 /// Something of `Gpu::shared`, to use until this is dropped.
@@ -158,7 +158,7 @@ impl<'gpu> Gpu<'gpu> {
             own: None,
             inside: RefCell::default(),
             moves: Cell::new(false),
-            places: RefCell::default(),
+            shows: RefCell::default(),
         }
     }
 
@@ -166,7 +166,12 @@ impl<'gpu> Gpu<'gpu> {
     /// with both 1 wide and 1 tall and y down, and which part of it shows, or `WHOLE`. So a `Panel` that's shown there can be
     /// pressed. What's here to draw scenes with says so by itself.
     pub fn places(&self, picture: &Picture, place: Projection, part: Rect) {
-        self.places.borrow_mut().push((picture.clone(), place, part));
+        self.shows(Shows::flat(picture, place, part));
+    }
+
+    /// The same for one that's shown in any way, as on something bent.
+    pub fn shows(&self, shows: Shows) {
+        self.shows.borrow_mut().push(shows);
     }
 
     /// One of a kind for all that's drawn with this GPU, such as pipelines. It's made when it's first asked for, and again
@@ -329,7 +334,7 @@ impl Target {
         let moves = draws.draw(&gpu, &place);
         (self.moves, self.revision, self.from) = (moves || gpu.moves.get(), revision, from);
         self.inside = gpu.inside.take();
-        picture.set_shows(gpu.places.take());
+        picture.set_shows(gpu.shows.take());
         true
     }
 }

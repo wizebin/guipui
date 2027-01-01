@@ -255,6 +255,42 @@ impl Mesh {
         mesh
     }
 
+    /// A surface of any shape with one picture over all of it, in this many pieces across and down. `place` says where each
+    /// part of the picture goes, from its top left at 0 to its bottom right at 1, and its front is where that's the right
+    /// way round.
+    pub fn wrapped(self, across: u32, down: u32, surface: impl Into<Surface>, place: impl Fn(Vec2) -> Vec3) -> Mesh {
+        const STEP: f32 = 1e-3;
+        const BESIDE: f32 = 0.01;
+        let (across, down) = (across.max(1), down.max(1));
+        let slope = |spot: Vec2, way: Vec2| {
+            let end = |step: f32| place((spot + way * step).clamp(Vec2::ZERO, Vec2::ONE));
+            end(STEP) - end(-STEP)
+        };
+        let facing = |spot: Vec2| {
+            let (along, beside) = (slope(spot, Vec2::Y), slope(spot, Vec2::X));
+            let (least, out) = (STEP * (along.length_squared() + beside.length_squared()), along.cross(beside));
+            (out.length() > least).then(|| out.normalize())
+        };
+        // Where it comes to a point, it faces as it does just beside that.
+        let normal =
+            |spot: Vec2| facing(spot).or_else(|| facing(spot.lerp(Vec2::splat(0.5), BESIDE))).unwrap_or(Vec3::Y);
+        let spots = (0..=down).flat_map(|row| {
+            (0..=across).map(move |column| Vec2::new(column as f32 / across as f32, row as f32 / down as f32))
+        });
+        let corner = |spot| Corner { place: place(spot), normal: normal(spot), shade: Vec4::ONE, spot };
+        let corners: Vec<Corner> = spots.map(corner).collect();
+        let wide = across + 1;
+        let squares = (0..down).flat_map(|row| (0..across).map(move |column| row * wide + column));
+        let threes = squares.flat_map(|at| [[at, at + wide, at + wide + 1], [at, at + wide + 1, at + 1]]);
+        let there = |three: &[u32; 3]| {
+            let [one, two, last] = three.map(|corner| corners[corner as usize].place);
+            let (side, other) = (two - one, last - one);
+            side.cross(other).length() > f32::EPSILON * (side.length_squared() + other.length_squared())
+        };
+        let indices: Vec<u32> = threes.filter(there).flatten().collect();
+        self.triangles(&corners, &indices, surface)
+    }
+
     pub fn ball(self, middle: Vec3, radius: f32, surface: impl Into<Surface>) -> Mesh {
         const ROUND: u32 = 24;
         const DOWN: u32 = 12;
@@ -324,5 +360,33 @@ impl Mesh {
         }
         self.picture = self.picture.or(other.picture);
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::{PI, TAU};
+
+    use glam::{Vec2, Vec3};
+    use guipui::paint::Color;
+
+    use super::Mesh;
+
+    #[test]
+    fn what_a_picture_is_wrapped_round_faces_out_everywhere() {
+        let ball = Mesh::default().wrapped(24, 12, Color::WHITE, |spot: Vec2| {
+            let (turn, tilt) = (spot.x * TAU, spot.y * PI);
+            Vec3::new(turn.sin() * tilt.sin(), tilt.cos(), turn.cos() * tilt.sin())
+        });
+        for vertex in &ball.vertices {
+            assert!(vertex.normal().dot(Vec3::from(vertex.position)) > 0.999, "{:?}", vertex.position);
+        }
+        let indices: Vec<u32> = ball.looks.values().flatten().copied().collect();
+        // Those at the top and the bottom are one triangle and not two.
+        assert_eq!(indices.len() / 3, 24 * 12 * 2 - 24 * 2);
+        for three in indices.as_chunks::<3>().0 {
+            let [one, two, last] = three.map(|corner| Vec3::from(ball.vertices[corner as usize].position));
+            assert!((two - one).cross(last - one).dot(one + two + last) > 0.0);
+        }
     }
 }

@@ -94,7 +94,9 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn grab_handle(&mut self, position: Point) -> Option<usize> {
-        let away = |handle: &Handle| (handle.knob - self.beside(handle.index, position)).length();
+        let away = |handle: &Handle| {
+            self.surface_at(handle.index, position).map_or(f32::INFINITY, |at| (handle.knob - at).length())
+        };
         let handles = self.handles().into_iter().filter(|handle| away(handle) <= REACH);
         let Handle { index, first, .. } = handles.min_by(|one, other| away(one).total_cmp(&away(other)))?;
         let id = self.layout.nodes[index].id;
@@ -167,7 +169,7 @@ impl<M: Clone + 'static> Ui<M> {
         };
         let Some(place) = self.presses.iter().position(ripe) else { return Vec::new() };
         let (target, start) = (self.presses[place].target, self.presses[place].start);
-        let opened = self.open_context(target, start);
+        let opened = self.open_context(target, Some(start));
         self.presses[place].asking = if opened.consumed { Asking::Opened } else { Asking::Not };
         opened.messages
     }

@@ -29,7 +29,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.with_interaction(|interaction| {
             let moved = transforms(&self.layout, interaction);
             let shown = |index: usize, rect: &Rect| match &moved {
-                Some(moved) if !rect.is_empty() => moved[index].bounds(rect),
+                Some(moved) if !rect.is_empty() => moved.inside(index).bounds(rect),
                 _ => Some(*rect),
             };
             let found = self.layout.marked(Mark::Blurs).filter(|(index, _)| self.layout.panel_of(*index).is_none());

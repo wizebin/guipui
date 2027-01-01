@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.17.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.18.0 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -18,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -1112,6 +1112,30 @@ if bench.draw(1.0 / 60.0).is_some() {
 }
 ```
 
+**On something round or bent**, one picture goes over all of it with `Mesh::wrapped`, where you say where each part of the picture goes. This is the
+glass of an old television, in 16 pieces across and 12 down:
+
+```rust
+let bulge = |spot: Vec2| {
+    let place = (spot - 0.5) * 2.0;
+    Vec3::new(place.x, -place.y, 0.3 * (1.0 - place.length_squared() * 0.5))
+};
+let glass = Mesh::default().wrapped(16, 12, Color::WHITE, bulge).pictured(&Arc::new(Cover::shown(&self.screen, 640, 480)));
+```
+
+It's pressed, dragged and scrolled just where it's seen, if no other model is in front. A drag goes on past the edge, as fast as it does over most of it. What's round the back
+can't be pressed, but the focus and a screen reader still get to it. Some advice:
+
+- Round a ball the picture is twice as wide as it's tall, as in `Panel::new(960, 480)`. Keep to the middle: everything is squeezed toward the
+  top and bottom.
+- What's across the line where the picture's sides meet is cut in two there. Something as wide as the whole picture, as a slider all the way
+  round, jumps from one end to the other, and so does a narrower one that's dragged far past its end. In a scene that's itself on something round,
+  a drag on a panel doesn't go over that line.
+- Nothing in front of the glass stops a press, a frame round it or any other model, so make the glass only as large as what shows of it.
+- `Mesh::ball` has the whole picture on each of its faces, so a panel there can't be pressed.
+
+The kitchen sink's arcade has both.
+
 **With a renderer of your own**, say in `Draws::draw` where it is, from the back to the front if there are several. The `Scene`s of guipui-2d and
 guipui-model do that already, also with a `Stage` that's given what's `worn`:
 
@@ -1121,11 +1145,12 @@ gpu.places(&Picture::from(&self.screen), half.then(Projection::translate(Point::
 ```
 
 A `Projection` takes a place on the panel to one on `place.target`, both 1 wide and 1 tall with `y` going down. Give a
-`Rect` of the panel in place of `picture::WHOLE` if only that part of it shows.
+`Rect` of the panel in place of `picture::WHOLE` if only that part of it shows. For what isn't flat, implement
+`guipui::paint::bent::Bent` and give `gpu.shows(..)` a `Shows::bent(&picture, bent)`.
+With `Shows::flat(..).deep(..)` the nearest at each point is pressed, and not the last that was given.
 
 What it can't do:
 
-- It can be pressed only on a flat face. It shows on a ball or a bent screen, but takes no presses there.
 - One that's shown in several places is pressed in the front one. Of a world shown at two sizes, that's the one drawn last.
 - [Views of the system's own](native.md#views-of-the-systems-own) and `.desktop_blur(..)` don't show on it.
 - It shows one `panel(..)` at a time: the first in the page.
@@ -1178,9 +1203,9 @@ fn main() -> Result<(), RunError> {
 ```
 
 ```toml
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0" }
-guipui-2d = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0", features = ["live"] }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.17.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0" }
+guipui-2d = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0", features = ["live"] }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.18.0" }
 ```
 
 - `step` is the rules. It's a sixtieth of a second on every screen, or as `steps` says.
@@ -2479,7 +2504,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.17.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.18.0 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```

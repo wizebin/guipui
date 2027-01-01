@@ -1,11 +1,14 @@
 //! Drawing with what a window has on its GPU, and with pictures that change on the models.
 
-use glam::{Mat4, Vec3, Vec4};
-use guipui::geometry::Rect;
-use guipui::paint::picture::Picture;
+use std::sync::Arc;
+
+use glam::{Mat3, Mat4, Vec3, Vec4};
+use guipui::paint::bent::Bent;
+use guipui::paint::picture::{Picture, Shows};
 use guipui::paint::projection::Projection;
 use guipui_wgpu::draws::{FORMAT, Gpu, Place, Shown};
 
+use crate::bent::Seen;
 use crate::model::{Flat, Model};
 use crate::pose::Pose;
 use crate::quick::ByNumber;
@@ -43,19 +46,31 @@ impl Scene<'_> {
                 continue;
             }
             worn.0.entry(cover.id).or_insert_with(|| gpu.shown(picture, (cover.width, cover.height), place));
-            placed.model.warn_of_bends(picture);
             let bone = placed.model.bones(placed.pose).first().copied().unwrap_or(Mat4::IDENTITY);
             let whole = seen * whole * bone;
-            places.extend(placed.model.flat().iter().filter_map(|flat| on_screen(flat, &whole, picture)));
+            // Only what can be pressed has to be found.
+            if !picture.has_panel() {
+                continue;
+            }
+            let flat = placed.model.flat();
+            if !flat.is_empty() {
+                places.extend(flat.iter().filter_map(|flat| on_screen(flat, &whole, picture)));
+            } else if let Some(wrap) = placed.model.wrap() {
+                let middle = seen * middle.extend(1.0);
+                let bent: Arc<dyn Bent> = Arc::new(Seen::new(wrap.clone(), whole));
+                places.push((far(middle), Shows::bent(picture, bent)));
+            } else {
+                placed.model.warn_of_copies(picture);
+            }
         }
-        places.sort_by(|(one, ..), (other, ..)| other.total_cmp(one));
-        places.into_iter().for_each(|(_, picture, there, part)| gpu.places(picture, there, part));
+        places.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+        places.into_iter().for_each(|(_, shows)| gpu.shows(shows));
         worn
     }
 }
 
 /// How far its middle is, and where the picture on it is in what's seen, unless it's behind that or turned away.
-fn on_screen<'picture>(flat: &Flat, seen: &Mat4, picture: &'picture Picture) -> Option<OnScreen<'picture>> {
+fn on_screen(flat: &Flat, seen: &Mat4, picture: &Picture) -> Option<(f32, Shows)> {
     let Flat { corner, across, down, part, mirrored, both_sides } = *flat;
     let [across, down, corner] = [across.extend(0.0), down.extend(0.0), corner.extend(1.0)].map(|part| *seen * part);
     let at = |x: f32, y: f32| corner + across * x + down * y;
@@ -72,12 +87,17 @@ fn on_screen<'picture>(flat: &Flat, seen: &Mat4, picture: &'picture Picture) -> 
     let row = |to: fn(Vec4) -> f32| [across, down, corner].map(to);
     let rows = [row(|part| (part.x + part.w) * 0.5), row(|part| (part.w - part.y) * 0.5), row(|part| part.w)];
     let middle = at(part.x + part.width * 0.5, part.y + part.height * 0.5);
-    // One that goes past whoever looks is nearer than any that doesn't.
-    let far = if middle.w > 0.0 { middle.z / middle.w } else { f32::NEG_INFINITY };
-    Some((far, picture, Projection(rows.concat().try_into().ok()?), part))
+    let shows = Shows::flat(picture, Projection(rows.concat().try_into().ok()?), part);
+    // How deep it is goes evenly across what's seen.
+    let back = Mat3::from_cols_array_2d(&rows).transpose().inverse();
+    let deep = back.transpose() * Vec3::from(row(|part| part.z));
+    Some((far(middle), if deep.is_finite() { shows.deep([deep.z, deep.x, deep.y]) } else { shows }))
 }
 
-type OnScreen<'picture> = (f32, &'picture Picture, Projection, Rect);
+/// One that goes past whoever looks is nearer than any that doesn't.
+fn far(middle: Vec4) -> f32 {
+    if middle.w > 0.0 { middle.z / middle.w } else { f32::NEG_INFINITY }
+}
 
 impl View {
     /// Draws one model in a `Draws`, as large as fits, as `Scene::draw` does.

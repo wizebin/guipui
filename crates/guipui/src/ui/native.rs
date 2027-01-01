@@ -41,7 +41,7 @@ impl<M: Clone + 'static> Ui<M> {
             return Vec::new();
         }
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        let moved = |index: usize| moved.as_ref().map(|moved| &moved[index]);
+        let moved = |index: usize| moved.as_ref().map(|moved| moved.inside(index));
         let scope = self.scope();
         let found = self.layout.marked(Mark::Native).filter(|(index, _)| self.layout.panel_of(*index).is_none());
         let found = found.filter_map(|(index, node)| {

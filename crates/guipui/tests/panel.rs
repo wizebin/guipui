@@ -7,7 +7,7 @@ use guipui::event::{Direction, Event, Key, PointerEvent, PointerId, PointerKind}
 use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::display::{DrawCommand, Hints};
 use guipui::paint::panel::Panel;
-use guipui::paint::picture::{Picture, WHOLE};
+use guipui::paint::picture::{Picture, Shows, WHOLE};
 use guipui::paint::projection::Projection;
 use guipui::paint::{Color, Transform};
 use guipui::style::{Float, Length};
@@ -24,7 +24,7 @@ fn world(screen: &Panel) -> Picture {
 
 fn seen(world: &Picture, screen: &Panel, corner: f32) {
     let place = Projection::scale(Point::new(0.5, 0.5)).then(Projection::translate(Point::new(corner, corner)));
-    world.set_shows([(Picture::from(screen), place, WHOLE)]);
+    world.set_shows([Shows::flat(&Picture::from(screen), place, WHOLE)]);
 }
 
 /// The panel is 800 wide, and shows from 100 to 300.
@@ -120,7 +120,7 @@ fn one_in_a_scene_that_another_shows_is_pressed_through_both() {
     let screen = Panel::new(800, 800);
     let (inner, outer) = (world(&screen), Picture::new(()));
     let half = Projection::scale(Point::new(0.5, 0.5));
-    outer.set_shows([(inner.clone(), half, WHOLE)]);
+    outer.set_shows([Shows::flat(&inner, half, WHOLE)]);
     // The page moves it all along too.
     let over = Transform { translate: Point::new(100.0, 0.0), ..Transform::default() };
     let all = column().fill().on_press("pressed");
@@ -263,7 +263,7 @@ fn all(said: &'static str) -> Element<&'static str> {
 fn the_one_in_front_is_pressed_whichever_is_written_first() {
     let (back, front) = (Panel::new(100, 100), Panel::new(100, 100));
     let world = Picture::new(());
-    world.set_shows([&back, &front].map(|shown| (Picture::from(shown), at(0.5, 0.25), WHOLE)));
+    world.set_shows([&back, &front].map(|shown| Shows::flat(&Picture::from(shown), at(0.5, 0.25), WHOLE)));
     let on = |screen: &Panel, said: &'static str| panel(screen).child(all(said));
     let page = stack().fill().child(picture(&world).fill()).child(on(&back, "back")).child(on(&front, "front"));
     assert_eq!(Ui::new(ROOM, page).click(Point::new(200.0, 200.0)).messages, ["front"]);
@@ -273,8 +273,8 @@ fn the_one_in_front_is_pressed_whichever_is_written_first() {
 fn a_scene_that_shows_itself_has_its_panel_pressed_where_it_is() {
     let screen = Panel::new(100, 100);
     let world = Picture::new(());
-    let mirrors = (0..40).map(|_| (world.clone(), at(0.5, 0.5), WHOLE));
-    world.set_shows([(Picture::from(&screen), at(0.4, 0.0), WHOLE)].into_iter().chain(mirrors));
+    let mirrors = (0..40).map(|_| Shows::flat(&world, at(0.5, 0.5), WHOLE));
+    world.set_shows([Shows::flat(&Picture::from(&screen), at(0.4, 0.0), WHOLE)].into_iter().chain(mirrors));
     assert_eq!(page(&screen, &world, all("pressed")).click(Point::new(80.0, 80.0)).messages, ["pressed"]);
 }
 
@@ -283,12 +283,12 @@ fn only_the_part_that_shows_is_pressed_and_a_drag_goes_on_past_it() {
     let screen = Panel::new(100, 100);
     let (inner, outer) = (Picture::new(()), Picture::new(()));
     let left = Rect::new(0.0, 0.0, 0.5, 1.0);
-    inner.set_shows([(Picture::from(&screen), at(1.0, 0.5), left)]);
-    outer.set_shows([(inner.clone(), at(0.5, 0.0), WHOLE)]);
+    inner.set_shows([Shows::flat(&Picture::from(&screen), at(1.0, 0.5), left)]);
+    outer.set_shows([Shows::flat(&inner, at(0.5, 0.0), WHOLE)]);
     let mut ui = page(&screen, &outer, all("pressed"));
     assert_eq!(ui.click(Point::new(150.0, 150.0)).messages, ["pressed"]);
     assert!(ui.click(Point::new(150.0, 250.0)).messages.is_empty(), "past what shows it");
-    inner.set_shows([(Picture::from(&screen), at(0.5, 0.0), left)]);
+    inner.set_shows([Shows::flat(&Picture::from(&screen), at(0.5, 0.0), left)]);
     assert_eq!(ui.click(Point::new(40.0, 40.0)).messages, ["pressed"]);
     assert!(ui.click(Point::new(60.0, 40.0)).messages.is_empty(), "that half of it isn't there");
 }
@@ -299,7 +299,7 @@ fn it_is_pressed_however_large_the_units_of_its_scene_are() {
     for units in [1e-4, 1.0, 1e6] {
         let world = Picture::new(());
         let place = Projection(at(0.5, 0.25).0.map(|entry| entry * units));
-        world.set_shows([(Picture::from(&screen), place, WHOLE)]);
+        world.set_shows([Shows::flat(&Picture::from(&screen), place, WHOLE)]);
         assert_eq!(
             page(&screen, &world, all("pressed")).click(Point::new(200.0, 200.0)).messages,
             ["pressed"],
@@ -478,7 +478,7 @@ fn tab_goes_from_a_dialog_to_a_panel_in_it_and_back() {
 fn one_that_is_off_the_screen_leaves_another_to_be_pressed() {
     let screen = Panel::new(100, 100);
     let world = Picture::new(());
-    let shown = |corner: f32, part: Rect| (Picture::from(&screen), at(0.5, corner), part);
+    let shown = |corner: f32, part: Rect| Shows::flat(&Picture::from(&screen), at(0.5, corner), part);
     for hidden in [shown(2.0, WHOLE), shown(0.25, Rect::ZERO)] {
         world.set_shows([shown(0.25, WHOLE), hidden.clone()]);
         assert_eq!(page(&screen, &world, all("pressed")).click(Point::new(200.0, 200.0)).messages, ["pressed"]);
@@ -566,4 +566,21 @@ fn what_moves_onto_it_is_measured_by_it() {
     assert_eq!(wide_as(true, &screen), 400.0);
     assert_eq!(wide_as(true, &Panel::new(600, 800)), 300.0);
     assert_eq!(wide_as(false, &screen), 200.0);
+}
+
+#[test]
+fn a_scene_that_changed_by_itself_still_knows_its_panels_when_the_page_is_made_again() {
+    let screen = Panel::new(800, 800);
+    let scene = world(&screen);
+    let made =
+        |scene: &Picture| stack().fill().child(picture(scene).fill()).child(panel(&screen).child(all("pressed")));
+    let mut ui = Ui::new(ROOM, made(&scene));
+    ui.display_list();
+    scene.changed();
+    // It's equal to the other, and hasn't been drawn yet.
+    ui.set_root(made(&Picture::new(())));
+    assert_eq!(ui.click(Point::new(200.0, 200.0)).messages, ["pressed"]);
+    scene.changed();
+    ui.set_root(made(&Picture::new(())));
+    assert_eq!(ui.click(Point::new(200.0, 200.0)).messages, ["pressed"]);
 }

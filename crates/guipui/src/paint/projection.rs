@@ -90,7 +90,8 @@ impl Projection {
         ]))
     }
 
-    fn steps(&self, at: Point) -> [Point; 2] {
+    /// How far across and down one unit goes there, across and then down.
+    pub(crate) fn steps(&self, at: Point) -> [Point; 2] {
         let [x, y, far] = self.place(at);
         let far = far.max(NEAREST);
         let step = |column: usize| {

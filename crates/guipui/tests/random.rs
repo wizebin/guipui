@@ -1,9 +1,13 @@
 //! Interfaces made at random, for what nobody thought to test. `GUIPUI_SEEDS=20000` tries more of them, and
 //! `GUIPUI_FIRST_SEED` starts further on.
 
+#[path = "bent/pipe.rs"]
+mod pipe;
+
 use std::env;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 use guipui::component::{Cx, component};
 use guipui::element::{
@@ -14,13 +18,15 @@ use guipui::event::{Direction, Event, Key, Modifiers, PointerButton, PointerId, 
 use guipui::geometry::{Point, Rect, Size};
 use guipui::native::Natives;
 use guipui::paint::panel::Panel;
-use guipui::paint::picture::Picture;
+use guipui::paint::picture::{Picture, Shows};
 use guipui::paint::projection::Projection;
 use guipui::paint::{Color, Outline, Paint, Transform};
 use guipui::style::{Align, Float, Justify, Length};
 use guipui::text::fonts::Fonts;
 use guipui::tracks::Tracks;
 use guipui::ui::Ui;
+
+use pipe::Pipe;
 
 const WORDS: [&str; 8] =
     ["", "one", "one two three four five", "héllo 👨‍👩‍👧 wörld", "שלום עולם abc", "a\nb\n\nc", "\n", "e\u{301}\u{301} x"];
@@ -360,17 +366,23 @@ fn page(dice: &mut Dice, unique: &mut usize, repeats: bool) -> Spec {
     Spec { kind: 3, ..spec(dice, 4, unique, repeats) }
 }
 
-/// Some of it on a panel, which a scene shows at a slant.
+/// Some of it on a panel, which a scene shows at a slant or round a pipe.
 struct Room {
     screen: Panel,
     world: Picture,
 }
 
 impl Room {
+    fn round() -> Room {
+        let (screen, world) = (Panel::new(300, 200), Picture::new(()));
+        world.set_shows([Shows::bent(&Picture::from(&screen), Arc::new(Pipe(0.1)))]);
+        Room { screen, world }
+    }
+
     fn new() -> Room {
         let (screen, world) = (Panel::new(300, 200), Picture::new(()));
         let place = Projection([0.7, 0.1, 0.1, 0.0, 0.8, 0.1, 0.1, 0.0, 1.0]);
-        world.set_shows([(Picture::from(&screen), place, Rect::new(0.0, 0.0, 1.0, 0.9))]);
+        world.set_shows([Shows::flat(&Picture::from(&screen), place, Rect::new(0.0, 0.0, 1.0, 0.9))]);
         Room { screen, world }
     }
 
@@ -455,8 +467,9 @@ fn nothing_that_happens_panics() {
 
 #[test]
 fn nor_does_it_with_a_panel() {
-    let room = Room::new();
-    never_panics(|spec| room.made(spec));
+    for room in [Room::new(), Room::round()] {
+        never_panics(|spec| room.made(spec));
+    }
 }
 
 fn never_panics(made: impl Fn(&Spec) -> Element<()>) {
@@ -494,8 +507,9 @@ fn whatever_happens_it_is_as_though_it_were_new() {
 
 #[test]
 fn so_it_is_with_a_panel() {
-    let room = Room::new();
-    stays_as_new(|spec| room.made(spec));
+    for room in [Room::new(), Room::round()] {
+        stays_as_new(|spec| room.made(spec));
+    }
 }
 
 fn stays_as_new(made: impl Fn(&Spec) -> Element<()>) {

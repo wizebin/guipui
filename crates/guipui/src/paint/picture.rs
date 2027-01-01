@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::geometry::{Point, Rect, Size};
+use crate::paint::bent::{Bent, Step, evened};
 use crate::paint::panel::Panel;
-use crate::paint::projection::{Projection, corners};
+use crate::paint::projection::Projection;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -23,29 +24,112 @@ struct Shared {
     shows: Mutex<Vec<Shows>>,
 }
 
+/// Where a picture is seen in another.
 #[derive(Clone)]
-struct Shows {
+enum Spread {
+    /// Which part of it is, too, and how deep.
+    Flat(Projection, Rect, Option<[f32; 3]>),
+    Bent(Arc<dyn Bent>),
+}
+
+/// A picture that shows in another, for `Picture::set_shows`.
+#[derive(Clone)]
+pub struct Shows {
     what: Unheld,
-    place: Projection,
-    part: Rect,
+    spread: Option<Spread>,
+}
+
+impl Shows {
+    /// On something flat: where each place of the picture is, with both 1 wide and 1 tall, and which part of it that is, or
+    /// `WHOLE`.
+    pub fn flat(other: &Picture, place: Projection, part: Rect) -> Shows {
+        let seen = |place: &Projection| {
+            let past = place.bounds(&part).is_some_and(|there| !there.intersects(&WHOLE));
+            !past && part.width > 0.0 && part.height > 0.0
+        };
+        let spread = evened(place, &part).filter(seen).map(|place| Spread::Flat(place, part, None));
+        Shows { what: other.unheld(), spread }
+    }
+
+    /// How deep something flat is: at the top left corner of what it's seen in, and how much more at the far end of that across
+    /// and down. Of two with a depth the less deep one is pressed, in whatever order they're given.
+    pub fn deep(mut self, [start, across, down]: [f32; 3]) -> Shows {
+        if let Some(Spread::Flat(_, _, deep)) = &mut self.spread {
+            *deep = Some([start, across, down]);
+        }
+        self
+    }
+
+    pub fn bent(other: &Picture, bent: Arc<dyn Bent>) -> Shows {
+        Shows { what: other.unheld(), spread: Some(Spread::Bent(bent)) }
+    }
 }
 
 /// All of a picture, as a part of it.
 pub const WHOLE: Rect = Rect::new(0.0, 0.0, 1.0, 1.0);
 
-/// Where a picture is seen in another, with both 1 wide and 1 tall.
-#[derive(Clone, Debug)]
+/// The way in to a picture that's seen in another, from the outermost.
+#[derive(Clone)]
 pub(crate) struct Sight {
     pub picture: Picture,
-    pub place: Projection,
-    /// For each picture on the way into it, the way back to that from the outermost, and the part that shows.
-    parts: Vec<(Projection, Rect)>,
+    links: Vec<Link>,
+}
+
+#[derive(Clone)]
+struct Link {
+    spread: Spread,
+    /// The way back through it, if it's flat.
+    back: Projection,
+    /// Which it is of all in there, from the front.
+    order: usize,
+}
+
+/// How far in front something is at a point, in each picture on the way in to it.
+pub(crate) struct Depth(Vec<(usize, Option<f32>)>);
+
+impl Depth {
+    pub fn is_before(&self, other: &Depth) -> bool {
+        let differs = self.0.iter().zip(&other.0).find(|((one, _), (other, _))| one != other);
+        match differs {
+            Some(((_, Some(one)), (_, Some(other)))) if one != other => one < other,
+            Some(((one, _), (other, _))) => one < other,
+            None => self.0.len() < other.0.len(),
+        }
+    }
 }
 
 impl Sight {
-    /// Whether it's what shows at a point of the outermost, but for what else is in front.
-    pub(crate) fn shows(&self, point: Point) -> bool {
-        self.parts.iter().all(|(back, part)| back.apply(point).is_some_and(|at| part.contains(at)))
+    /// What of the picture shows at a point of the outermost, but for what else is in front.
+    pub fn enter(&self, point: Point) -> Option<(Point, Depth)> {
+        let mut depths = Vec::with_capacity(self.links.len());
+        let at = self.links.iter().try_fold(point, |point, Link { spread, back, order }| {
+            let (at, depth) = match spread {
+                Spread::Flat(_, part, deep) => {
+                    let depth = deep.map(|[start, across, down]| start + across * point.x + down * point.y);
+                    (back.apply(point).filter(|at| part.contains(*at))?, depth)
+                }
+                Spread::Bent(bent) => bent.at(point).map(|(at, depth)| (at, Some(depth)))?,
+            };
+            depths.push((*order, depth));
+            Some(at)
+        })?;
+        Some((at, Depth(depths)))
+    }
+
+    /// From the picture out to the outermost.
+    pub fn steps(&self) -> impl Iterator<Item = Step> {
+        self.links.iter().rev().map(|link| match &link.spread {
+            Spread::Flat(place, ..) => Step::Flat(*place),
+            Spread::Bent(bent) => Step::Bent(bent.clone()),
+        })
+    }
+
+    /// Whether the picture's own sides meet.
+    pub fn closes(&self) -> [bool; 2] {
+        match self.links.last() {
+            Some(Link { spread: Spread::Bent(bent), .. }) => bent.closes(),
+            _ => [false; 2],
+        }
     }
 }
 
@@ -188,16 +272,10 @@ impl Picture {
         self.shared.what.downcast_ref()
     }
 
-    /// Says where the last of it that was drawn shows others, from the back to the front: where each place on one of those is on
-    /// this, with both 1 wide and 1 tall, and which part of it that is, or `WHOLE`. What draws it says so, as with
+    /// Says where the last of it that was drawn shows others, from the back to the front. What draws it says so, as with
     /// `guipui_wgpu::draws::Gpu::places`, for a `Panel` in there to be pressed.
-    pub fn set_shows(&self, others: impl IntoIterator<Item = (Picture, Projection, Rect)>) {
-        let shows = |(other, place, part): (Picture, Projection, Rect)| {
-            let place = evened(place, &part)?;
-            let past = place.bounds(&part).is_some_and(|there| !there.intersects(&WHOLE));
-            (!past && part.width > 0.0 && part.height > 0.0).then(|| Shows { what: other.unheld(), place, part })
-        };
-        let others = others.into_iter().filter_map(shows).collect();
+    pub fn set_shows(&self, others: impl IntoIterator<Item = Shows>) {
+        let others = others.into_iter().filter(|shows| shows.spread.is_some()).collect();
         *self.shows() = others;
     }
 
@@ -212,7 +290,7 @@ impl Picture {
 
     /// Itself and every picture that's seen in it, each once where it's least deep, from the front to the back.
     pub(crate) fn sights(&self) -> Vec<Sight> {
-        let whole = Sight { picture: self.clone(), place: Projection::IDENTITY, parts: Vec::new() };
+        let whole = Sight { picture: self.clone(), links: Vec::new() };
         let mut known = HashSet::from([self.id()]);
         // Each with the way in to it, which is what puts them in order.
         let mut found: Vec<(Vec<usize>, Sight)> = vec![(Vec::new(), whole)];
@@ -220,14 +298,19 @@ impl Picture {
         while let Some((way, around)) = found.get(next).cloned() {
             next += 1;
             let shows = around.picture.shows().clone();
-            for (at, Shows { what, place, part }) in shows.into_iter().rev().enumerate() {
+            for (at, Shows { what, spread }) in shows.into_iter().rev().enumerate() {
                 let Some(picture) = what.held().filter(|picture| !known.contains(&picture.id())) else { continue };
-                let place = place.then(around.place);
-                let Some(back) = place.inverse() else { continue };
+                let link = spread.and_then(|spread| match &spread {
+                    Spread::Flat(place, ..) => place.inverse().map(|back| Link { spread, back, order: at }),
+                    Spread::Bent(bent) => {
+                        bent.shows().then_some(Link { spread, back: Projection::IDENTITY, order: at })
+                    }
+                });
+                let Some(link) = link else { continue };
                 known.insert(picture.id());
                 let way = way.iter().copied().chain([at]).collect();
-                let parts = around.parts.iter().copied().chain([(back, part)]).collect();
-                found.push((way, Sight { picture, place, parts }));
+                let links = around.links.iter().cloned().chain([link]).collect();
+                found.push((way, Sight { picture, links }));
             }
         }
         found.sort_by(|(one, _), (other, _)| one.cmp(other));
@@ -237,10 +320,4 @@ impl Picture {
     pub(crate) fn is_alike(&self, other: &Picture) -> bool {
         self.size == other.size && (self.shared.alike)(&*self.shared.what, &*other.shared.what)
     }
-}
-
-/// The same place with distances of about 1, whatever units they were in. None if all of it is behind whoever looks.
-fn evened(place: Projection, part: &Rect) -> Option<Projection> {
-    let far = corners(part).map(|corner| place.place(corner)[2]).into_iter().fold(0.0, f32::max);
-    (far > 0.0 && far.is_finite()).then(|| Projection(place.0.map(|entry| entry / far)))
 }

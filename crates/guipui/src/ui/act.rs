@@ -1,3 +1,5 @@
+use std::iter;
+
 use crate::access::{AccessAction, Aim, Refusal};
 use crate::command::{CommandError, CommandInfo, Impact, Pending, Value};
 use crate::component::Action;
@@ -13,6 +15,8 @@ use crate::ui::layout::{Content, Node};
 use crate::ui::{Clipboard, Ui};
 
 const STEP: f32 = 0.05;
+/// How many places across and down something are tried for one that shows.
+const TRIES: usize = 7;
 
 impl<M: Clone + 'static> Ui<M> {
     /// Does something to an element as a person would, and returns the messages it raises.
@@ -269,7 +273,11 @@ impl<M: Clone + 'static> Ui<M> {
         if self.shown_rect(index).is_empty() {
             return Err(Refusal::Hidden);
         }
-        let position = self.drawn_at(index, point);
+        let position = match at {
+            Some(_) => self.drawn_at(index, point),
+            None => self.middle_that_shows(index, seen),
+        };
+        let position = position.ok_or(Refusal::Hidden)?;
         let over = self.hit(position, Node::claims_pointer).ok_or(Refusal::Unsupported)?;
         if !self.layout.is_within(over, index) {
             let under = self.layout.is_within(index, over);
@@ -314,9 +322,9 @@ impl<M: Clone + 'static> Ui<M> {
         if self.layout.panel_of(index).is_some() && self.shown_rect(index).is_empty() {
             return Ok(());
         }
-        let center = node.rect.intersect(&node.own_clip()).center();
-        let drawn = self.drawn_at(index, center);
-        let over = self.hit(drawn, Node::claims_pointer);
+        let seen = node.rect.intersect(&node.own_clip());
+        let drawn = self.middle_that_shows(index, seen);
+        let over = drawn.and_then(|drawn| self.hit(drawn, Node::claims_pointer));
         match over {
             Some(over) if !self.layout.is_within(over, index) && !self.layout.is_within(index, over) => {
                 Err(Refusal::Blocked)
@@ -412,11 +420,10 @@ impl<M: Clone + 'static> Ui<M> {
                 }
                 let before = self.focus;
                 let node = &self.layout.nodes[index];
-                let at = self.shown_rect(index).center();
                 if node.takes_focus() {
                     self.set_focus(Some(id));
                 }
-                let opened = self.open_context(Some(id), at);
+                let opened = self.open_context(Some(id), None);
                 if !opened.consumed {
                     self.set_focus(before);
                     return Err(Refusal::Unsupported);
@@ -554,8 +561,30 @@ impl<M: Clone + 'static> Ui<M> {
         response
     }
 
-    pub(crate) fn drawn_at(&self, index: usize, point: Point) -> Point {
-        let moved = self.moved();
-        moved.map_or(point, |moved| moved[index].apply(point).unwrap_or(point))
+    /// Where a point of what an element is laid out in shows in the window, if it does.
+    pub(crate) fn drawn_at(&self, index: usize, point: Point) -> Option<Point> {
+        let Some(moved) = self.moved() else { return Some(point) };
+        moved.shown(index, &Rect::new(point.x, point.y, 0.0, 0.0)).map(|there| there.center())
+    }
+
+    /// The middle of a part of an element, or the nearest to that which shows: half of it can be round the back of a ball.
+    pub(crate) fn middle_that_shows(&self, index: usize, part: Rect) -> Option<Point> {
+        let middle = part.center();
+        let Some(moved) = self.moved() else { return Some(middle) };
+        let places = (0..TRIES * TRIES).map(|at| {
+            let along = |at: usize| (at as f32 + 0.5) / TRIES as f32;
+            Point::new(part.x + part.width * along(at % TRIES), part.y + part.height * along(at / TRIES))
+        });
+        let mut places: Vec<Point> = places.collect();
+        places.sort_by(|one, other| (*one - middle).length().total_cmp(&(*other - middle).length()));
+        let panel = self.layout.panel_of(index);
+        let bent = moved.way(panel)?.flat().is_none();
+        // Just where it turns away, or behind more of the same, what's pressed is something else.
+        let comes_back = |there: &Point| !bent || moved.back(index, *there).is_some_and(|back| part.contains(back));
+        let shows = |there: &Point| panel.is_none() || comes_back(there) && self.is_seen_at(&moved, index, *there);
+        iter::once(middle).chain(places).find_map(|place| {
+            let there = moved.shown(index, &Rect::new(place.x, place.y, 0.0, 0.0))?.center();
+            shows(&there).then_some(there)
+        })
     }
 }

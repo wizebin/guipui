@@ -1,5 +1,6 @@
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
+use crate::paint::bent::Way;
 use crate::paint::display::{
     Affected, DrawCommand, Interaction, display_list, panel_list, pose_of, redacted_list, settled_paint,
 };
@@ -79,12 +80,12 @@ impl<M: Clone + 'static> Ui<M> {
         self.panels.all()
     }
 
-    pub(super) fn panels_now(&self) -> Vec<(usize, Projection, bool)> {
+    pub(super) fn panels_now(&self) -> Vec<(usize, Way, bool)> {
         if !self.layout.has(Mark::Panel) {
             return Vec::new();
         }
         let reached = |panel: usize| self.layout.nodes[panel].panel.as_ref().is_some_and(|mounted| mounted.reached);
-        let places = self.moved().map(|moved| moved.places_of_panels()).unwrap_or_default();
+        let places = self.moved().map(|moved| moved.ways_of_panels()).unwrap_or_default();
         places.into_iter().map(|(panel, place)| (panel, place, reached(panel))).collect()
     }
 

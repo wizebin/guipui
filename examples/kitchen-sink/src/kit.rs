@@ -1,5 +1,6 @@
 pub mod accordion;
 pub mod arc;
+pub mod arcade;
 pub mod backdrop;
 pub mod cards;
 pub mod chart;

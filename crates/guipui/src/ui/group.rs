@@ -201,15 +201,13 @@ impl<M: Clone + 'static> Ui<M> {
     fn nearest_in(&self, group: usize, column: Option<usize>, position: Point) -> Option<(usize, usize, View)> {
         let apart = |at: f32, start: f32, end: f32| (start - at).max(at - end).max(0.0);
         let moved = self.moved();
-        let own = |index: usize| {
-            let inverse = moved.as_ref().and_then(|moved| moved[index].inverse());
-            inverse.and_then(|inverse| inverse.apply(position)).unwrap_or(position)
-        };
         // By the measure of what they're all in, as each may have its own.
-        let (inverse, at) = (moved.as_ref().and_then(|moved| moved[group].inverse()), own(group));
+        let (inverse, at) =
+            (moved.as_ref().and_then(|moved| moved.inside(group).inverse()), self.own_point(group, position));
         let away = |index: usize| {
             let rect = self.layout.nodes[index].visible_rect();
-            let within = moved.as_ref().zip(inverse).and_then(|(moved, back)| moved[index].then(back).bounds(&rect));
+            let within =
+                moved.as_ref().zip(inverse).and_then(|(moved, back)| moved.inside(index).then(back).bounds(&rect));
             let (rect, position) = (within.unwrap_or(rect), at);
             (apart(position.y, rect.y, rect.bottom()), apart(position.x, rect.x, rect.right()))
         };
@@ -225,7 +223,7 @@ impl<M: Clone + 'static> Ui<M> {
         let (_, index) = nearest?;
         let view = self.text_view(index)?;
         let rect = nodes[index].content_rect();
-        let under = match own(index).y {
+        let under = match self.own_point(index, position).y {
             above if above < rect.y => 0,
             below if below > rect.bottom() => view.shown.text.len(),
             _ => self.mark_under(index, &view, position),
