@@ -83,16 +83,16 @@ fn record(fields: &[Field], depth: usize) -> Map<String, Json> {
     for field in fields {
         let mut schema = described(&field.shape, depth + 1);
         let own = schema.get("description").and_then(Json::as_str).unwrap_or_default();
-        let words = [field.description, own].join(" ").trim().to_owned();
+        let words = [&*field.description, own].join(" ").trim().to_owned();
         if !words.is_empty() {
             schema.insert("description".to_owned(), json!(words));
         }
         if let Some(default) = &field.default {
             schema.insert("default".to_owned(), from_value(default));
         }
-        properties.insert(field.name.to_owned(), Json::Object(schema));
+        properties.insert(field.name.to_string(), Json::Object(schema));
     }
-    let required: Vec<&str> = fields.iter().filter(|field| field.required).map(|field| field.name).collect();
+    let required: Vec<&str> = fields.iter().filter(|field| field.required).map(|field| &*field.name).collect();
     let Json::Object(mut schema) = json!({ "type": "object", "properties": properties, "additionalProperties": false })
     else {
         return Map::new();
@@ -109,7 +109,13 @@ pub(crate) fn schema(shape: &Shape) -> Json {
         Shape::Nothing => record(&[], 0),
         Shape::Anything => Map::from_iter([("type".to_owned(), json!("object"))]),
         other => {
-            let value = Field { name: "value", description: "", shape: other.clone(), required: true, default: None };
+            let value = Field {
+                name: "value".into(),
+                description: "".into(),
+                shape: other.clone(),
+                required: true,
+                default: None,
+            };
             record(&[value], 0)
         }
     })

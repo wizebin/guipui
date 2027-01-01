@@ -1,5 +1,6 @@
 //! Things an application does by name: `Command`, the `Reply` it answers with, and the `Value`s it takes.
 
+use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -158,7 +159,8 @@ pub enum Shape {
     Whole(Limits),
     Number(Limits),
     Text,
-    Choice(Vec<(&'static str, &'static str)>),
+    /// Names, and what each means.
+    Choice(Vec<(Cow<'static, str>, Cow<'static, str>)>),
     List(fn() -> Shape),
     Record(Vec<Field>),
 }
@@ -167,12 +169,58 @@ impl Shape {
     pub fn fields(self) -> Vec<Field> {
         if let Shape::Record(fields) = self { fields } else { Vec::new() }
     }
+
+    /// The same value if it's of this shape, with what was left out filled in where there's a default.
+    pub fn read(&self, value: &Value) -> Result<Value, Fault> {
+        match self {
+            Shape::Anything => Ok(value.clone()),
+            Shape::Nothing => <()>::read(value).map(|()| Value::Nothing),
+            Shape::Bool => bool::read(value).map(Value::Bool),
+            Shape::Whole(limits) => {
+                limits.check(value)?;
+                match value {
+                    Value::Whole(whole) => Ok(Value::Whole(*whole)),
+                    other => i64::read(other).map(|whole| whole.to_value()),
+                }
+            }
+            Shape::Number(limits) => limits.check(value).and_then(|()| f64::read(value)).map(Value::Number),
+            Shape::Text => String::read(value).map(Value::Text),
+            Shape::Choice(names) => {
+                let chosen = String::read(value)?;
+                if names.iter().any(|(name, _)| *name == chosen) {
+                    return Ok(Value::Text(chosen));
+                }
+                let names: Vec<&str> = names.iter().map(|(name, _)| &**name).collect();
+                Err(Fault::new(format!("expected one of {}, got {chosen:?}", names.join(", "))))
+            }
+            Shape::List(inside) => {
+                let Value::List(items) = value else { return Err(Fault::wrong("a list", value)) };
+                let shape = inside();
+                let read = |(index, item)| shape.read(item).map_err(|fault| fault.at(&format!("[{index}]")));
+                items.iter().enumerate().map(read).collect::<Result<_, _>>().map(Value::List)
+            }
+            Shape::Record(fields) => {
+                value.expect_fields(&fields.iter().map(|field| &*field.name).collect::<Vec<_>>())?;
+                let read = |field: &Field| {
+                    let given = value.get(&field.name).filter(|given| **given != Value::Nothing);
+                    let read = match (given, &field.default) {
+                        (Some(given), _) => field.shape.read(given),
+                        (None, Some(default)) => Ok(default.clone()),
+                        (None, None) if field.required => Err(Fault::new("it's needed")),
+                        (None, None) => return None,
+                    };
+                    Some(read.map(|read| (field.name.to_string(), read)).map_err(|fault| fault.at(&field.name)))
+                };
+                fields.iter().filter_map(read).collect::<Result<_, _>>().map(Value::Record)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Field {
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: Cow<'static, str>,
+    pub description: Cow<'static, str>,
     pub shape: Shape,
     pub required: bool,
     pub default: Option<Value>,
@@ -180,8 +228,8 @@ pub struct Field {
 
 impl Field {
     pub fn of<T: Typed>(
-        name: &'static str,
-        description: &'static str,
+        name: impl Into<Cow<'static, str>>,
+        description: impl Into<Cow<'static, str>>,
         limits: Limits,
         default: Option<fn() -> T>,
     ) -> Field {
@@ -192,7 +240,13 @@ impl Field {
             other => other,
         };
         let required = default.is_none() && T::absent().is_none();
-        Field { name, description, shape, required, default: default.map(|default| default().to_value()) }
+        Field {
+            name: name.into(),
+            description: description.into(),
+            shape,
+            required,
+            default: default.map(|default| default().to_value()),
+        }
     }
 }
 
@@ -557,6 +611,7 @@ impl CommandInfo {
     }
 }
 
+type Takes = Arc<dyn Fn() -> Shape + Send + Sync>;
 type Run<M> = Arc<dyn Fn(&Value, Reply<Value>) -> Result<Action<M>, Fault> + Send + Sync>;
 
 #[derive(Clone)]
@@ -564,7 +619,7 @@ pub struct Command<M> {
     pub name: Arc<str>,
     pub title: Arc<str>,
     pub description: Arc<str>,
-    pub arguments: fn() -> Shape,
+    arguments: Takes,
     pub impact: Impact,
     pub confirm: bool,
     pub shortcut: Option<Shortcut>,
@@ -595,7 +650,7 @@ impl<M: 'static> Command<M> {
             title: titled(&name).into(),
             name,
             description,
-            arguments,
+            arguments: Arc::new(arguments),
             impact: Impact::default(),
             confirm: false,
             shortcut: None,
@@ -605,6 +660,16 @@ impl<M: 'static> Command<M> {
             private: false,
             run,
         }
+    }
+
+    /// What it takes, for a command that isn't known until the application runs, as one read from a file. It's for one whose
+    /// `run` is given a `Value`, which has been checked against this by then.
+    pub fn takes(mut self, shape: Shape) -> Self {
+        let (shape, run) = (Arc::new(shape), self.run);
+        let checked = shape.clone();
+        self.arguments = Arc::new(move || (*shape).clone());
+        self.run = Arc::new(move |given, reply| run(&checked.read(given)?, reply));
+        self
     }
 }
 

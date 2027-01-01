@@ -109,7 +109,7 @@ pub fn expand(input: DeriveInput) -> Result<TokenStream> {
             }
             let known = names.join(", ");
             [
-                quote!(::guipui::command::Shape::Choice(::std::vec![#((#names, #meanings)),*])),
+                quote!(::guipui::command::Shape::Choice(::std::vec![#((#names.into(), #meanings.into())),*])),
                 quote! {
                     let chosen = <::std::string::String as ::guipui::command::Typed>::read(value)?;
                     match chosen.as_str() {
@@ -155,7 +155,7 @@ fn record<'a>(fields: impl Iterator<Item = &'a syn::Field>) -> Result<[TokenStre
         let rules = Rules::parse(&field.attrs)?;
         if rules.flatten {
             known.push(quote!(known.extend(
-                <#kind as ::guipui::command::Typed>::shape().fields().iter().map(|field| field.name)
+                <#kind as ::guipui::command::Typed>::shape().fields().into_iter().map(|field| field.name)
             );));
             shapes.push(quote!(fields.extend(<#kind as ::guipui::command::Typed>::shape().fields());));
             reads.push(quote!(#ident: value.part::<#kind>()?));
@@ -163,7 +163,7 @@ fn record<'a>(fields: impl Iterator<Item = &'a syn::Field>) -> Result<[TokenStre
             continue;
         }
         let (limits, fallback) = (rules.limits(), rules.fallback());
-        known.push(quote!(known.push(#name);));
+        known.push(quote!(known.push(#name.into());));
         shapes.push(quote!(fields.push(::guipui::command::Field::of::<#kind>(#name, #words, #limits, #fallback));));
         reads.push(quote!(#ident: value.field::<#kind>(#name, #limits, #fallback)?));
         writes.push(quote!(.and(::guipui::command::Value::record([
@@ -177,9 +177,9 @@ fn record<'a>(fields: impl Iterator<Item = &'a syn::Field>) -> Result<[TokenStre
             ::guipui::command::Shape::Record(fields)
         },
         quote! {
-            let mut known: ::std::vec::Vec<&'static str> = ::std::vec::Vec::new();
+            let mut known: ::std::vec::Vec<::std::borrow::Cow<'static, str>> = ::std::vec::Vec::new();
             #(#known)*
-            value.expect_fields(&known)?;
+            value.expect_fields(&known.iter().map(|name| &**name).collect::<::std::vec::Vec<_>>())?;
             ::core::result::Result::Ok(Self { #(#reads),* })
         },
         quote! {

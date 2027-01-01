@@ -1,4 +1,4 @@
-use guipui::command::{Command, CommandError, Impact, Reply, Shape, Typed, Value};
+use guipui::command::{Command, CommandError, Field, Impact, Limits, Reply, Shape, Typed, Value};
 use guipui::component::{Cx, component};
 use guipui::element::{Element, column, text};
 use guipui::event::{Event, Key, Modifiers, Shortcut};
@@ -60,7 +60,7 @@ fn ui(root: Element<Msg>) -> Ui<Msg> {
 #[test]
 fn a_struct_says_what_it_takes() {
     let Shape::Record(fields) = AddTriangle::shape() else { panic!("not a record") };
-    let told: Vec<_> = fields.iter().map(|field| (field.name, field.description, field.required)).collect();
+    let told: Vec<_> = fields.iter().map(|field| (&*field.name, &*field.description, field.required)).collect();
     let wanted = [
         ("position", "The middle of it.", true),
         ("layer", "", false),
@@ -70,7 +70,7 @@ fn a_struct_says_what_it_takes() {
     ];
     assert_eq!(told, wanted);
     assert!(
-        matches!(&fields[1].shape, Shape::Choice(names) if names[..] == [("background", "Drawn first."), ("in_front", "")])
+        matches!(&fields[1].shape, Shape::Choice(names) if names[..] == [("background".into(), "Drawn first.".into()), ("in_front".into(), "".into())])
     );
     assert_eq!(fields[1].default, Some(Value::Text("in_front".to_owned())));
     assert!(matches!(fields[3].shape, Shape::Whole(limits) if (limits.min, limits.max) == (Some(1.0), Some(500.0))));
@@ -191,7 +191,7 @@ struct AddDot {
 #[test]
 fn shared_fields_sit_among_the_rest() {
     let fields = AddDot::shape().fields();
-    let told: Vec<_> = fields.iter().map(|field| (field.name, field.description, field.required)).collect();
+    let told: Vec<_> = fields.iter().map(|field| (&*field.name, &*field.description, field.required)).collect();
     let wanted = [("position", "", true), ("fill", "A colour.", false), ("name", "", false), ("radius", "", false)];
     assert_eq!(told, wanted);
 
@@ -205,4 +205,38 @@ fn shared_fields_sit_among_the_rest() {
     assert_eq!(refused(("fill", Value::Whole(1))), "fill: expected text, got a whole number");
     let takes = "no such field; it takes position, fill, name, radius";
     assert_eq!(refused(("colour", Value::Nothing)), format!("colour: {takes}"));
+}
+
+#[test]
+fn a_command_read_from_a_file_has_its_arguments_checked_and_filled_in() {
+    let limits = Limits { min: Some(1.0), max: Some(9.0) };
+    let status = Shape::Choice(vec![("open".into(), "".into()), ("done".into(), "".into())]);
+    let field = |name: String, shape, required, default| Field {
+        name: name.into(),
+        description: "".into(),
+        shape,
+        required,
+        default,
+    };
+    let shape = Shape::Record(vec![
+        field("status".to_owned(), status, true, None),
+        field("times".to_owned(), Shape::Whole(limits), false, Some(Value::Whole(2))),
+        field("note".to_owned(), Shape::Text, false, None),
+    ]);
+    let command = Command::new("set_status", "", |given: Value, _: Reply<()>| given).takes(shape);
+    let mut ui = Ui::new(Size::new(100.0, 100.0), column::<Value>().command(command));
+    assert_eq!(ui.commands()[0].arguments.clone().fields()[0].name, "status");
+    let mut run = |given: Value| ui.run_command("set_status", &given).map(|(response, _)| response.messages);
+    let text = |words: &str| Value::Text(words.to_owned());
+    let filled = Value::record([("status", text("done")), ("times", Value::Whole(2))]);
+    assert_eq!(run(Value::record([("status", text("done"))])).unwrap(), [filled]);
+    let wrong = [
+        (Value::empty(), "status: it's needed"),
+        (Value::record([("status", text("lost"))]), "status: expected one of open, done, got \"lost\""),
+        (Value::record([("status", text("open")), ("times", Value::Whole(10))]), "times: must be at most 9, got 10"),
+        (Value::record([("state", text("open"))]), "state: no such field; it takes status, times, note"),
+    ];
+    for (given, why) in wrong {
+        assert_eq!(run(given).unwrap_err().to_string(), why);
+    }
 }

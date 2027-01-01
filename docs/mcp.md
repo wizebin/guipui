@@ -78,6 +78,8 @@ Msg::List(reply) => reply.done(self.shapes.clone()),
   client. `#[typed(min = 0, max = 10, default = 5)]` limits one or lets it be left out, and
   `#[typed(flatten)]` puts a struct's own fields among the rest, for what several commands share. A wrong argument never reaches
   you; the client hears `position.y: expected a number, got text`.
+- **Known only as it runs**: for a command read from a file, take a `Value` and say what should be in it with `.takes(Shape::Record(fields))`. It's
+  checked, and its defaults filled in, before you have it.
 - **Answers**: a `Reply` can be kept or sent to another thread. For slow work, call `reply.progress(0.5, "words")` and stop
   if `reply.cancelled()`. Dropping it unanswered tells the client that it got none. `Reply::unheard()` is for raising the
   same message from the interface.

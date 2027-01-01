@@ -88,6 +88,14 @@ fn a_wrong_argument_comes_back_with_its_name_and_why() {
 }
 
 #[test]
+fn nobody_is_asked_about_what_could_not_be_done() {
+    let mut session = drawing(|mcp| mcp.approve(|_| Verdict::Refuse("it was asked about".to_owned())));
+    let mut why = |given: Json| session.call("add_triangle", given).unwrap_err();
+    assert_eq!(why(json!({})), "position: it's needed");
+    assert!(why(json!({ "position": { "x": 1, "y": 1 } })).contains("it was asked about"));
+}
+
+#[test]
 fn what_is_risky_is_refused_with_nobody_to_ask() {
     let mut session = drawing(|mcp| mcp);
     assert!(session.call("clear", json!({})).unwrap_err().contains("needs a person's yes"));

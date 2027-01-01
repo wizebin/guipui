@@ -689,8 +689,10 @@ impl<M: Clone + 'static> Server<M> {
         if let Some(why) = &info.unavailable {
             return Err(self.untrusted("It isn't available just now.", &quoted(why, 200)));
         }
-        let (name, title) = (info.name.to_string(), info.title.clone());
-        let work = Work::Command { name, title, given: arguments(&info.arguments, given), read };
+        let (name, title, taken) = (info.name.to_string(), info.title.clone(), arguments(&info.arguments, given));
+        // Before a person is asked about what couldn't be done.
+        info.arguments.read(&taken).map_err(|fault| fault.to_string())?;
+        let work = Work::Command { name, title, given: taken, read };
         let plan = Plan { work, target: None };
         if info.impact == Impact::Reads && !info.confirm {
             return self.start(plan, false, ui, messages);

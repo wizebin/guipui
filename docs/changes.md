@@ -2,6 +2,14 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.14.0
+
+To change: the names and descriptions in `Field` and `Shape::Choice` are `Cow<'static, str>`. Put `.into()` after those you write out. `Command`'s
+`arguments` are now read with `info().arguments`.
+
+- **`command.takes(shape)`** says what a command takes when that isn't known until the application runs.
+- **A wrong argument** from a client is refused before a person is asked about it, and not after they agree.
+
 ## 0.13.1
 
 - **`guipui-mcp attach`** closes on a Mac once its client has gone, rather than when the application does.
