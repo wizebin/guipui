@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use block2::RcBlock;
 use guipui::geometry::Rect;
 use guipui::id::NodeId;
-use guipui::paint::{Corners, Material};
+use guipui::paint::{BlurMaterial, Corners};
 use guipui::ui::desktop::DesktopBlur;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
@@ -31,11 +31,11 @@ pub struct DesktopBlurs {
     blurred: HashMap<NodeId, Blurred>,
 }
 
-fn kind(material: Material) -> NSVisualEffectMaterial {
+fn kind(material: BlurMaterial) -> NSVisualEffectMaterial {
     match material {
-        Material::Popover => NSVisualEffectMaterial::Popover,
-        Material::Sidebar => NSVisualEffectMaterial::Sidebar,
-        Material::Dark => NSVisualEffectMaterial::HUDWindow,
+        BlurMaterial::Popover => NSVisualEffectMaterial::Popover,
+        BlurMaterial::Sidebar => NSVisualEffectMaterial::Sidebar,
+        BlurMaterial::Dark => NSVisualEffectMaterial::HUDWindow,
         _ => NSVisualEffectMaterial::Menu,
     }
 }

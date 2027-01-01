@@ -7,8 +7,8 @@ use std::sync::Arc;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use guipui::paint::{Color, srgb_to_linear};
 
+use crate::cover::Cover;
 use crate::model::{Blend, Look};
-use crate::picture::Picture;
 use crate::vertex::{Finish, Vertex};
 
 /// What something is made of. Begin with a colour, as in `Surface { glow: 1.0, ..Color::WHITE.into() }`.
@@ -86,7 +86,7 @@ impl Default for Corner {
 pub struct Mesh {
     pub(crate) vertices: Vec<Vertex>,
     pub(crate) looks: BTreeMap<Look, Vec<u32>>,
-    pub(crate) picture: Option<Arc<Picture>>,
+    pub(crate) picture: Option<Arc<Cover>>,
 }
 
 impl Mesh {
@@ -125,7 +125,7 @@ impl Mesh {
     }
 
     /// Puts a picture on all of it. A `face` with four corners shows all of the picture, from its bottom left.
-    pub fn pictured(self, picture: &Arc<Picture>) -> Mesh {
+    pub fn pictured(self, picture: &Arc<Cover>) -> Mesh {
         Mesh { picture: Some(picture.clone()), ..self }
     }
 

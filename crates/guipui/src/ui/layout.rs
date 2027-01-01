@@ -2,19 +2,21 @@
 
 pub(crate) mod marks;
 
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use std::any::TypeId;
 
 use crate::component::{Cx, Provided, Render, Screen, States};
 use crate::element::handlers::Handlers;
-use crate::element::{Element, InputContent, Motion, PartMotion, Shading, TextContent, TextEntry};
+use crate::element::{Element, InputContent, Motion, Mounted, PartMotion, Shading, TextContent, TextEntry};
 use crate::geometry::{Axis, Insets, Point, Rect, Size};
 use crate::group::Group;
 use crate::id::{IdMap, NodeId, made_by};
 use crate::native::Native;
+use crate::paint::canvas::Canvas;
 use crate::paint::image::ImageSource;
+use crate::paint::picture::Picture;
 use crate::paint::stroke::Strokes;
 use crate::paint::{Color, Paint, StatePaint, Transform};
 use crate::platform::Cursor;
@@ -116,6 +118,7 @@ pub struct Props {
     pub effect: Option<Shading>,
     pub entry: Option<Box<TextEntry>>,
     pub native: Option<Arc<Native>>,
+    pub(crate) panel: Option<Mounted>,
     pub inset: Insets,
 }
 
@@ -134,6 +137,8 @@ pub struct Node<M> {
     pub pinned_x: bool,
     pub pinned_y: bool,
     pub floating: bool,
+    /// The `panel` it floats in, if it's in one.
+    pub(crate) afloat_on: Option<usize>,
     pub disabled: bool,
     /// It's what was disabled, rather than something in that.
     pub dims: bool,
@@ -161,9 +166,22 @@ impl<M> Deref for Node<M> {
 }
 
 impl<M> Node<M> {
-    /// What it moves, fades and is cut with. What floats is only with the window.
+    /// What it moves, fades and is cut with. What floats is only with the window, or the panel it's on.
     pub(crate) fn drawn_in(&self) -> Option<usize> {
-        self.parent.filter(|_| !self.floating)
+        if self.floating { self.afloat_on } else { self.parent }
+    }
+
+    /// What cuts where it's put in what it's drawn in. A panel is shown somewhere else altogether.
+    pub(crate) fn cut_around(&self) -> Rect {
+        if self.gist.has(Mark::Panel) { EVERYWHERE } else { self.within }
+    }
+
+    /// Something else's drawing that it shows, in which a panel may be.
+    pub(crate) fn picture(&self) -> Option<&Picture> {
+        match &self.content {
+            Content::Image(ImageSource::Picture { picture, .. }) => Some(picture),
+            _ => None,
+        }
     }
 
     pub fn child_clip(&self) -> Option<Rect> {
@@ -212,7 +230,7 @@ impl<M> Node<M> {
     }
 
     pub(crate) fn own_clip(&self) -> Rect {
-        if self.moves() { EVERYWHERE } else { self.within }
+        if self.moves() && !self.gist.has(Mark::Panel) { EVERYWHERE } else { self.within }
     }
 
     pub fn contains(&self, point: Point) -> bool {
@@ -234,8 +252,9 @@ impl<M> Node<M> {
         self.acts_on_press() || hears || self.blocks_pointer || self.selection_group || self.scroll.is_some()
     }
 
-    pub fn is_brought(&self) -> bool {
-        matches!(self.props.content, Content::Image(ImageSource::Brought { .. }))
+    /// Whether the host draws it, as with a scene.
+    pub fn is_scene(&self) -> bool {
+        matches!(&self.props.content, Content::Image(ImageSource::Picture { picture, .. }) if Canvas::of(picture).is_none())
     }
 
     /// Whether a press on it, or on anything in it, does something.
@@ -311,11 +330,18 @@ impl<M> Layout<M> {
     pub(crate) fn part(&self, index: usize) -> Layout<M> {
         let outer = self.nodes[index].within;
         let mut kept = vec![index];
-        let mut nodes = vec![Node { parent: None, floating: false, within: EVERYWHERE, ..self.nodes[index].clone() }];
+        let mut nodes = vec![Node {
+            parent: None,
+            floating: false,
+            afloat_on: None,
+            within: EVERYWHERE,
+            ..self.nodes[index].clone()
+        }];
         for (at, node) in self.nodes.iter().enumerate().skip(index + 1) {
             let Some(parent) = node.parent.and_then(|parent| kept.binary_search(&parent).ok()) else { break };
             let within = if node.within == outer { EVERYWHERE } else { node.within };
-            nodes.push(Node { parent: Some(parent), within, ..node.clone() });
+            let afloat_on = node.afloat_on.and_then(|on| kept.binary_search(&on).ok());
+            nodes.push(Node { parent: Some(parent), within, afloat_on, ..node.clone() });
             kept.push(at);
         }
         Layout::of(nodes)
@@ -328,6 +354,23 @@ impl<M> Layout<M> {
     pub fn find(&self, key: &str) -> Option<&Node<M>> {
         let own = self.nodes.iter().find(|node| node.key.as_deref() == Some(key));
         own.or_else(|| self.nodes.iter().find(|node| node.called.iter().any(|called| **called == *key)))
+    }
+
+    /// The first node that comes after where a panel is written.
+    pub(crate) fn written_before(&self, panel: usize) -> usize {
+        self.found.written.iter().find(|(index, _)| *index == panel).map_or(panel, |(_, next)| *next)
+    }
+
+    /// The panel it's on, or None if that's the window.
+    pub(crate) fn panel_of(&self, index: usize) -> Option<usize> {
+        self.marked(Mark::Panel).map(|(panel, _)| panel).rfind(|panel| *panel <= index)
+    }
+
+    /// Everything on a panel, or in the window, which come one after another.
+    pub(crate) fn all_on(&self, panel: Option<usize>) -> Range<usize> {
+        let first = panel.unwrap_or(0);
+        let next = self.marked(Mark::Panel).map(|(next, _)| next).find(|next| panel.is_none_or(|panel| *next > panel));
+        first..next.unwrap_or(self.nodes.len())
     }
 
     pub fn is_within(&self, index: usize, ancestor: usize) -> bool {

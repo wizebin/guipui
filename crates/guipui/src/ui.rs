@@ -23,6 +23,7 @@ mod native;
 mod nav;
 mod pace;
 mod pinch;
+mod places;
 mod pointer;
 mod profile_panel;
 #[cfg(feature = "testing")]
@@ -46,6 +47,7 @@ use crate::id::{IdMap, NodeId};
 use crate::keymap::Keymap;
 use crate::paint::Paint;
 use crate::paint::display::{Hints, Scrollbars, effect_of, pose_of};
+use crate::paint::panel::Mounts;
 use crate::paint::projection::Projection;
 use crate::paint::shader::Overlay;
 use crate::platform::{NoPlatform, Platform, Preferences};
@@ -259,6 +261,15 @@ enum Clipboard {
     Kept { wanted: bool },
 }
 
+/// Something open that keeps the focus.
+struct Scope {
+    id: NodeId,
+    /// What had the focus, to give it back.
+    before: Option<NodeId>,
+    /// The panel it's on, if it isn't the window.
+    panel: Option<NodeId>,
+}
+
 /// An interface as it runs: it lays out the elements it's given, and remembers focus, scrolling and what components keep.
 ///
 /// A window from `guipui-window` keeps one and hands it to `update`. A test makes its own, with no window. With the
@@ -344,11 +355,15 @@ pub struct Ui<M> {
     linked: Vec<NodeId>,
     pointing: bool,
     profile_panel: Option<Panel>,
+    /// Those with something on them, and where each was in the window.
+    panels: Mounts,
+    /// Each, and whether a pointer gets to it.
+    panel_places: Vec<(usize, Projection, bool)>,
     blink: Blink,
     whole_words: bool,
     edit_step: u64,
     fades: HashMap<NodeId, Fade>,
-    scopes: Vec<(NodeId, Option<NodeId>)>,
+    scopes: Vec<Scope>,
     wishes: Vec<Wish>,
     asked: Vec<Wish>,
     autofocused: Vec<NodeId>,
@@ -381,6 +396,8 @@ impl<M: Clone + 'static> Ui<M> {
         Ui {
             root,
             size,
+            panels: Mounts::default(),
+            panel_places: Vec::new(),
             safe_area: Insets::ZERO,
             covered: Vec::new(),
             keyboard: 0.0,
@@ -512,7 +529,7 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn set_root(&mut self, root: Element<M>) {
         self.root = root;
         self.rebuild = true;
-        let open = self.scopes.last().map(|(scope, _)| *scope);
+        let open = self.scope().map(|index| self.layout.nodes[index].id);
         for wish in std::mem::take(&mut self.wishes) {
             let later = matches!(&wish, Wish::Focus(key) if self.waits_for_scope(key, open));
             if !later {
@@ -800,7 +817,8 @@ impl<M: Clone + 'static> Ui<M> {
         let scrolls = &self.scrolls;
         let rooms = [room, self.clear_room()];
         let offsets = |id, axis| offset_of(scrolls, id, axis);
-        self.tree.snapshot(self.size, rooms, &offsets, self.pixel_snap, &mut self.layout);
+        let menu_for = self.menu_target();
+        self.tree.snapshot(self.size, rooms, &offsets, self.pixel_snap, &mut self.layout, menu_for);
         drop(timing);
         self.keep_menu_clear();
         self.follow_values();
@@ -865,7 +883,15 @@ impl<M: Clone + 'static> Ui<M> {
     /// What everything is and says, as a screen reader is told it.
     pub fn access_tree(&mut self) -> Vec<crate::access::AccessNode> {
         self.refresh();
-        crate::access::describe(&self.layout, self.focus, self.scope())
+        let mut tree = crate::access::describe(&self.layout, self.focus, |index| !self.is_in_scope(index));
+        if let Some(moved) = self.moved() {
+            for told in &mut tree {
+                let Some(index) = self.layout.index.get(&told.id).copied() else { continue };
+                told.rect = self.shown_part(Some(&moved), index);
+                told.whole = moved[index].bounds(&told.whole).unwrap_or(Rect::ZERO);
+            }
+        }
+        tree
     }
 
     /// Gives it a clipboard. Without one, copying and pasting do nothing.
@@ -1135,6 +1161,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.pull_held(seconds, &mut messages);
         self.pull_lifted(seconds, &mut messages);
         self.carry(seconds);
+        self.follow_panels();
         self.tell_rested(&mut messages);
         self.report(&mut messages);
         messages
@@ -1230,7 +1257,7 @@ impl<M: Clone + 'static> Ui<M> {
         self.undrawn |= self.tree.components.states.take_moved();
         let focus = self.text_menu.as_ref().and_then(|menu| menu.focus).or(self.focus);
         let untold = self.present(self.hover) != self.told_hover || self.present(focus) != self.told_focus;
-        animating || self.undrawn || untold || (1..RESTLESS).contains(&self.restless)
+        animating || self.undrawn || self.panels_moved() || untold || (1..RESTLESS).contains(&self.restless)
     }
 
     /// Whether anything is moving, and will need another frame.

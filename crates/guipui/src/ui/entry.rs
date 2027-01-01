@@ -23,7 +23,8 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn typing_entry(&self) -> Option<Typing> {
-        let node = &self.layout.nodes[self.focused_entry()?];
+        let index = self.focused_entry()?;
+        let node = &self.layout.nodes[index];
         let entry = node.entry.as_ref()?;
         Some(Typing {
             id: node.id,
@@ -35,7 +36,7 @@ impl<M: Clone + 'static> Ui<M> {
             verbatim: false,
             keyboard: Keyboard::Words,
             several: false,
-            area: node.visible_rect(),
+            area: self.shown_rect(index),
         })
     }
 

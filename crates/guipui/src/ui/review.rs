@@ -237,8 +237,7 @@ impl<M: Clone + 'static> Ui<M> {
         let rests = (0..PASSES).any(|_| !self.settle());
         let tree = access_tree(&self.layout, self.focus);
         let known: HashMap<NodeId, usize> = tree.iter().enumerate().map(|(place, access)| (access.id, place)).collect();
-        let scope = self.scope();
-        let in_scope = |index: usize| scope.is_none_or(|scope| self.layout.is_within(index, scope));
+        let in_scope = |index: usize| self.is_in_scope(index);
         let what = |index: usize| self.said_of(index, &tree, &known);
         let problem = |index: usize, flaw: Flaw| {
             let node = &self.layout.nodes[index];
@@ -301,7 +300,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// What's read or used, where it was laid out.
     fn subjects(&self) -> Vec<usize> {
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        let still = |index: usize| moved.as_ref().is_none_or(|moved| moved[index] == Projection::IDENTITY);
+        let still = |index: usize| moved.as_ref().is_none_or(|moved| *moved.inside(index) == Projection::IDENTITY);
         let hidden = |index: usize| self.layout.nodes[index].semantics.as_ref().is_some_and(|said| said.hidden);
         let counts = |(index, node): &(usize, &Node<M>)| {
             (is_control(node) || has_words(node)) && still(*index) && !self.chain_of(*index).any(hidden)
@@ -344,7 +343,7 @@ impl<M: Clone + 'static> Ui<M> {
             laid_over |= self.tree.is_laid_over(node.id);
             from = around;
         }
-        let window = Rect::new(0.0, 0.0, self.size.width, self.size.height);
+        let window = self.surface(self.layout.panel_of(index));
         for axis in AXES {
             add_along(&mut cut, axis, beyond(&shown, &window, axis));
             shown = kept_along(&shown, &window, axis);

@@ -15,7 +15,7 @@ See it running at [guipui.com](https://guipui.com).
 - **It draws only when something changes**, and an idle window uses almost no CPU.
 - **The hard parts are in it**: text in any script, several cursors, input methods, screen readers, controllers, touch, long
   lists, floating menus, drag and drop, native menus and file dialogs.
-- **The fun parts too**: shaders on any element, blurred glass, controls on the faces of a 3D cube, animated models.
+- **The fun parts too**: shaders on any element, blurred glass, controls on the faces of a 3D cube or on a computer in a 3D world, animated models.
 - **An AI can use the application**, if the person at the screen allows it, through the same names a screen reader uses.
 
 ## Before you use it
@@ -34,7 +34,7 @@ It needs Rust 1.92 or later, and on Linux the headers of `libudev` for controlle
 It isn't on crates.io yet, so cargo gets it from here:
 
 ```sh
-cargo add --git https://github.com/wizebin/guipui --tag v0.16.0 guipui guipui-macros guipui-widgets guipui-window
+cargo add --git https://github.com/wizebin/guipui --tag v0.17.0 guipui guipui-macros guipui-widgets guipui-window
 ```
 
 ```rust
@@ -85,14 +85,14 @@ fn main() -> Result<(), RunError> {
 | --- | --- |
 | `crates/guipui` | Elements, components with local state, layout, retained interaction state, input routing, focus and navigation, scrolling, animation, display list, CPU rasterizer, text (`cosmic-text`), SVG (`resvg`). No Bevy. |
 | `crates/guipui-macros` | `rsx!`, `#[component]`, and `#[derive(Typed)]` for what commands take. |
-| `crates/guipui-widgets` | Themed controls built on `guipui`: button, field, checkbox, switch, slider, tabs, select, combo, menu, popup, dialog, panel, tree, table, line chart, boards and maps that zoom, command palette, menu bar, shortcut settings, panels to dock, a code editor and an editor for styled text. Each works from a pointer, a keyboard or a controller. |
+| `crates/guipui-widgets` | Themed controls built on `guipui`: button, field, checkbox, switch, slider, tabs, select, combo, menu, popup, dialog, card, tree, table, line chart, boards and maps that zoom, command palette, menu bar, shortcut settings, panels to dock, a code editor and an editor for styled text. Each works from a pointer, a keyboard or a controller. |
 | `crates/guipui-host` | What both window hosts do the same way: which keys steer focus, how a held direction repeats, the system clipboard, which of the machine's fonts to use. |
 | `bevy/guipui-bevy-window` | A window with a guipui interface in it and nothing else: `run(window, root, on_message)`. Feeds it mouse, touch, keyboard and controller, the system clipboard and cursor, and draws only on change. |
 | `crates/guipui-gpu` | What every GPU renderer shares: display lists turned into batches of vertices, and the atlas glyphs and small pictures are packed into. No engine, no graphics API. |
 | `crates/guipui-wgpu` | A renderer on wgpu alone: `Renderer::draw(&target, &Drawing { .. })`, or `draw_to_pixmap` for pictures. Uses the same shader file as the Bevy renderer and is held to the CPU reference by its own parity tests. `guipui-window` gives it a window. |
 | `crates/guipui-window` | A window with a guipui interface in it on winit and `guipui-wgpu`, with no engine: the same `run(window, root, on_message)` as `guipui-bevy-window`, the same devices, clipboard, cursors and drawing only on change. With `software` set on the `Window` (or `GUIPUI_SOFTWARE`), or on a machine with no GPU, it draws with the CPU rasterizer and shows the result through softbuffer. The `tray` feature adds an icon in the menu bar, taskbar or panel. It runs in a browser too. `run_app` takes an `App`, with a method for each thing it might want to hear of, and gives it a `Handle` for sending it messages from any thread. `run_hooked` does the same with closures. |
 | `crates/guipui-accesskit` | Hands an interface to screen readers through AccessKit. Both window hosts use it already. |
-| `crates/guipui-model` | 3D scenes in a `viewport`, for games and the like: models from GLB files or made in code, animated, with light, shadows and fog. Only applications that depend on it get it. |
+| `crates/guipui-model` | 3D scenes in an element, for games and the like: models from GLB files or made in code, animated, with light, shadows and fog. Only applications that depend on it get it. |
 | `crates/guipui-2d` | Sprites, shapes and cameras on the GPU, in an element or behind a whole interface, for games, simulations and drawings of your own. Only applications that depend on it get it. |
 | `crates/guipui-hotkeys` | Shortcuts that work whatever application is in front, on macOS, Windows and Linux with X11. Only applications that depend on it get it. |
 | `crates/guipui-sound` | Plays short sounds, and music made as it's heard, on every system and in a browser. It needs nothing else of guipui, so any application can use it. Only applications that depend on it get it, and on Linux they need the headers of ALSA. |

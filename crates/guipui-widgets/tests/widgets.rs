@@ -12,7 +12,7 @@ use guipui::paint::image::Textures;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 use guipui_widgets::combo::{ComboProps, combo};
-use guipui_widgets::controls::{Tone, button, checkbox, field, form_row, icon_button, panel, slider, switch, tabs};
+use guipui_widgets::controls::{Tone, button, card, checkbox, field, form_row, icon_button, slider, switch, tabs};
 use guipui_widgets::dialog::dialog;
 use guipui_widgets::menu::{MenuItem, menu};
 use guipui_widgets::menu_bar::{MenuBarProps, menu_bar};
@@ -43,7 +43,7 @@ fn gallery(cx: &mut Cx, theme: &Theme) -> Element<Msg> {
     let rename = name.setter();
     let pick = species.setter();
     let chosen = Callback::new(move |place: usize| pick.set(Some(place)));
-    let controls = panel(&theme)
+    let controls = card(&theme)
         .width(360)
         .child(tabs(&theme, &["General", "Sound", "About"], *tab.get(), tab.setter()))
         .child(

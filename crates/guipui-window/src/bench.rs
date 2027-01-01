@@ -18,6 +18,7 @@ use guipui::paint::image::{Pixmap, Textures};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 use guipui::ui::review::{Problem, together};
+use guipui_wgpu::draws::FORMAT;
 use guipui_wgpu::{Renderer, headless};
 
 use crate::app::{App, Handle, parts};
@@ -30,11 +31,7 @@ use crate::native::{Answer, Called, Hears};
 use crate::pad::Pad;
 use crate::started::Started;
 use crate::steps::after_rest;
-use crate::viewport::Shown;
-use crate::{
-    Asked, Closing, Parts, RawButton, RawInput, RawKey, RawTouch, Request, Showing, VIEWPORT_FORMAT, Waker, Wakes,
-    Window,
-};
+use crate::{Asked, Closing, Parts, RawButton, RawInput, RawKey, RawTouch, Request, Showing, Waker, Wakes, Window};
 
 const FRAME: f32 = 1.0 / 60.0;
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -82,7 +79,6 @@ pub struct Bench<Own: App> {
     windows: Windows<Own::Message>,
     fonts: Option<Fonts>,
     told_size: Option<Size>,
-    viewports: Vec<Shown>,
     renderer: Option<Renderer>,
     moved: bool,
     unseen: bool,
@@ -109,9 +105,7 @@ impl<Own: App> Bench<Own> {
         let (handle, sent) = Handle::new(Some(Waker(Wakes::Bench(ask))));
         let mut window = Window::default();
         let app = Rc::new(RefCell::new(make(handle, &mut window)));
-        let mut parts = parts(app.clone(), sent);
-        let viewports = std::mem::take(&mut parts.hooks.viewports);
-        let viewports = viewports.into_iter().map(|(id, viewport)| Shown::new(id, viewport)).collect();
+        let parts = parts(app.clone(), sent);
         let mut ui = window.shows(Ui::new(size, parts.root.clone()));
         let fonts = own_fonts.then(|| window.load_fonts());
         if let Some(fonts) = &fonts {
@@ -129,7 +123,6 @@ impl<Own: App> Bench<Own> {
             windows: Windows::apart(fonts.clone()),
             fonts,
             told_size: None,
-            viewports,
             renderer: None,
             moved: false,
             unseen: false,
@@ -147,7 +140,7 @@ impl<Own: App> Bench<Own> {
         self.fonts.as_ref()
     }
 
-    /// What it looks like, with `scale` pixels to each unit. Needs to have been made `with_fonts`. Viewports are empty in it
+    /// What it looks like, with `scale` pixels to each unit. Needs to have been made `with_fonts`. Scenes are empty in it
     /// until `draw` has been called, and there from then on.
     #[track_caller]
     pub fn picture(&mut self, scale: f32) -> Pixmap {
@@ -162,7 +155,7 @@ impl<Own: App> Bench<Own> {
 
     #[track_caller]
     fn picture_at(&mut self, scale: f32) -> Pixmap {
-        self.draw_viewports(scale, 0.0);
+        self.draw_scenes(scale, 0.0);
         let fonts = self.fonts.as_ref().expect("a picture needs a bench made with_fonts");
         let Some(renderer) = &mut self.renderer else { return self.ui.render(scale, fonts, &Textures::new()) };
         let (commands, size) = (self.ui.display_list(), self.ui.size());
@@ -172,7 +165,7 @@ impl<Own: App> Bench<Own> {
         picture
     }
 
-    /// Calls `App::frame` if anything moves, has the main window's scenes and viewports draw one frame, this many seconds after
+    /// Calls `App::frame` if anything moves, has the main window's scenes draw one frame, this many seconds after
     /// the last, and the application hear what they send. A window never has more than a tenth of a second in one frame. As
     /// there, one that isn't shown isn't drawn. Returns whether any goes on moving, or none where there's no GPU, as on many
     /// servers that run tests.
@@ -180,9 +173,9 @@ impl<Own: App> Bench<Own> {
         let moves = self.frame(seconds);
         if self.renderer.is_none() {
             let (device, queue) = headless()?;
-            self.renderer = Some(Renderer::new(device, queue, VIEWPORT_FORMAT));
+            self.renderer = Some(Renderer::new(device, queue, FORMAT));
         }
-        let moving = self.draw_viewports(self.ui.scale(), seconds);
+        let moving = self.draw_scenes(self.ui.scale(), seconds);
         self.settle();
         Some(moving || moves)
     }
@@ -212,11 +205,10 @@ impl<Own: App> Bench<Own> {
         self.input.goes_on(moves)
     }
 
-    fn draw_viewports(&mut self, scale: f32, seconds: f32) -> bool {
+    fn draw_scenes(&mut self, scale: f32, seconds: f32) -> bool {
         let Some(renderer) = &mut self.renderer else { return false };
         let commands = self.ui.display_list();
-        let moves = renderer.draw_brought(&commands, scale, seconds);
-        self.viewports.iter_mut().fold(moves, |moving, shown| shown.draw(renderer, &commands, scale, seconds) | moving)
+        renderer.draw_pictures(&commands, scale, seconds)
     }
 
     /// The windows it has opened beside its main one, each with a `ui` of its own.
@@ -537,16 +529,17 @@ fn events(input: &RawInput) -> Vec<Event> {
 
 #[cfg(test)]
 mod tests {
+    use guipui_wgpu::draws::{Draws, Gpu, Place, drawn_by};
     use std::cell::Cell;
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use guipui::element::{Element, column, text, viewport};
+    use guipui::element::{Element, column, text};
     use guipui::event::Key;
     #[cfg(feature = "dialogs")]
     use guipui::file::File;
     use guipui::geometry::Size;
-    use guipui::paint::image::ImageId;
     use guipui::ui::Ui;
 
     use super::Bench;
@@ -558,7 +551,7 @@ mod tests {
     use crate::multi_window::Windows;
     use crate::pad::{Pad, PadButton};
     use crate::started::Started;
-    use crate::{Buzz, Closing, RawButton, RawInput, RawKey, Request, Showing, Viewport, ViewportFrame, Window};
+    use crate::{Buzz, Closing, RawButton, RawInput, RawKey, Request, Showing, Window};
 
     #[derive(Clone)]
     enum Msg {
@@ -816,37 +809,43 @@ mod tests {
         assert!(bench.fonts().is_some());
     }
 
-    const FIELD: ImageId = ImageId(7);
-
-    /// Fills its viewport with red, for half a second.
+    /// Fills its element with red, for half a second.
+    #[derive(Clone)]
     struct Red {
         handle: Handle<&'static str>,
-        left: f32,
+        left: Arc<Mutex<f32>>,
     }
 
-    impl Viewport for Red {
-        fn draw(&mut self, frame: &ViewportFrame) -> bool {
-            self.left -= frame.seconds;
-            if self.left <= 0.0 && frame.seconds > 0.0 {
+    impl PartialEq for Red {
+        fn eq(&self, other: &Red) -> bool {
+            Arc::ptr_eq(&self.left, &other.left)
+        }
+    }
+
+    impl Draws for Red {
+        fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
+            let mut left = self.left.lock().unwrap();
+            *left -= place.seconds;
+            if *left <= 0.0 && place.seconds > 0.0 {
                 self.handle.send("over");
             }
-            let mut encoder = frame.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: frame.target,
+                    view: place.target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::RED), store: wgpu::StoreOp::Store },
                 })],
                 ..Default::default()
             });
-            frame.queue.submit([encoder.finish()]);
-            self.left > 0.0
+            gpu.queue.submit([encoder.finish()]);
+            *left > 0.0
         }
     }
 
     struct Scene {
-        handle: Handle<&'static str>,
+        red: Red,
         heard: Vec<&'static str>,
     }
 
@@ -854,21 +853,20 @@ mod tests {
         type Message = &'static str;
 
         fn view(&self) -> Element<&'static str> {
-            column().fill().child(viewport(FIELD).size(100, 50))
+            column().fill().child(drawn_by(self.red.clone()).size(100, 50))
         }
 
         fn update(&mut self, message: &'static str, _ui: &mut Ui<&'static str>) {
             self.heard.push(message);
         }
-
-        fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
-            vec![(FIELD, Box::new(Red { handle: self.handle.clone(), left: 0.5 }))]
-        }
     }
 
     #[test]
-    fn its_viewports_are_drawn_where_there_is_a_gpu() {
-        let mut bench = Bench::with_fonts(Size::new(100.0, 100.0), |handle, _| Scene { handle, heard: Vec::new() });
+    fn its_scenes_are_drawn_where_there_is_a_gpu() {
+        let mut bench = Bench::with_fonts(Size::new(100.0, 100.0), |handle, _| Scene {
+            red: Red { handle, left: Arc::new(Mutex::new(0.5)) },
+            heard: Vec::new(),
+        });
         assert_eq!(bench.picture(1.0).pixel(50, 25)[3], 0, "it's empty before anything has drawn");
         let Some(moving) = bench.draw(0.3) else { return };
         assert!(moving && bench.app().heard.is_empty());

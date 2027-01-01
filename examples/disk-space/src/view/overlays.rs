@@ -5,7 +5,7 @@ use guipui::access::Role;
 use guipui::component::copy;
 use guipui::element::{Element, column, list, row, text};
 use guipui::style::{Align, Float, Justify, Length};
-use guipui_widgets::controls::{Tone, button, panel};
+use guipui_widgets::controls::{Tone, button, card};
 use guipui_widgets::dialog::dialog;
 use guipui_widgets::menu::{MenuItem, menu, popup};
 
@@ -35,7 +35,7 @@ pub fn start(app: &App) -> Element<Msg> {
         button(&theme, label, Tone::Plain).key(key).expand(1).width(0).on_press(message)
     };
     middle(
-        panel(&theme)
+        card(&theme)
             .width(460)
             .pad(28)
             .gap(16)
@@ -64,7 +64,7 @@ pub fn reading_card(app: &App, underway: &Underway) -> Element<Msg> {
     let found = format!("{} in {}", words::files(files), words::counted(folders, "folder", "folders"));
     let seconds = underway.started.elapsed().as_secs();
     middle(
-        panel(&theme)
+        card(&theme)
             .width(460)
             .pad(28)
             .gap(12)

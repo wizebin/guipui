@@ -25,7 +25,7 @@ use crate::id::{IdMap, NodeId};
 use crate::profile::{self, Phase, component_name};
 use crate::style::{Align, Justify, Style};
 use crate::text::TextMeasure;
-use crate::ui::layout::marks::Gist;
+use crate::ui::layout::marks::{Gist, Mark};
 use crate::ui::layout::{Components, Content, Layout, Props};
 use crate::ui::tree::scopes::Scopes;
 use crate::ui::tree::sizing::{pitch, tiles_across};
@@ -147,6 +147,11 @@ struct Retained<M> {
 }
 
 impl<M> Retained<M> {
+    /// It's put over everything or on a panel, and not among what it's in.
+    fn is_apart(&self) -> bool {
+        self.style.float.is_some() || self.gist.has(Mark::Panel)
+    }
+
     /// The end is however far that turns out to be.
     fn offset_on(&self, axis: Axis, offsets: Offsets) -> f64 {
         offsets(self.id, axis).unwrap_or(if self.props.sticks { f64::INFINITY } else { 0.0 })
@@ -251,6 +256,8 @@ struct Taken<'a, M> {
     snap: Option<f32>,
     layout: &'a mut Layout<M>,
     floats: Vec<Floating>,
+    /// Each with how many nodes come before where it's written.
+    panels: Vec<(Floating, usize)>,
 }
 
 struct WrapLine {
@@ -659,8 +666,14 @@ impl<M: Clone + 'static> Tree<M> {
     fn update(&mut self, index: usize, element: &Element<M>) {
         let border = border_of(element);
         let epoch = self.epoch;
+        if self.at(index).props.panel != element.panel {
+            self.forget_sizes(index);
+        }
         let node = self.at_mut(index);
-        let reshaped = !same_shape(&node.kind, &element.kind) || node.style != element.style || node.border != border;
+        let reshaped = !same_shape(&node.kind, &element.kind)
+            || node.style != element.style
+            || node.border != border
+            || node.props.panel != element.panel;
         let lists = builds_children(&element.kind);
         let rows_kept = same_rows(&node.kind, &element.kind);
         if !rows_kept {
@@ -756,8 +769,35 @@ impl<M: Clone + 'static> Tree<M> {
             node.children.retain(|child| *child != index);
             self.mark(old, true);
         }
+        let was_on = self.surface(old);
         self.at_mut(index).parent = parent;
+        if was_on.is_none() || was_on != self.surface(parent) {
+            self.forget_sizes(index);
+        }
         self.moved_under(index);
+    }
+
+    /// The panel that's around something, or None in there for the window. None if what was around it is gone.
+    fn surface(&self, mut around: Option<usize>) -> Option<Option<usize>> {
+        while let Some(at) = around {
+            let node = self.slots[at].as_ref()?;
+            if node.gist.has(Mark::Panel) {
+                return Some(Some(at));
+            }
+            around = node.parent;
+        }
+        Some(None)
+    }
+
+    /// Panels and the window each have a size that `Length::Screen` is of, and pixels to keep to.
+    fn forget_sizes(&mut self, index: usize) {
+        let mut waiting = vec![index];
+        while let Some(at) = waiting.pop() {
+            let Some(node) = &mut self.slots[at] else { continue };
+            node.measured.clear();
+            node.dirty = true;
+            waiting.extend(&node.children);
+        }
     }
 
     /// What's provided where it is now may differ, and only what asked for some of it cares.

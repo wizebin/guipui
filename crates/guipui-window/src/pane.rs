@@ -24,7 +24,7 @@ use guipui::ui::Ui;
 use guipui::ui::edit::Typing;
 use guipui_accesskit::window::bridge::Bridge;
 use guipui_gpu::atlas::PACKED_LIMIT;
-use guipui_gpu::mesh::Picture;
+use guipui_gpu::mesh::TextureKey;
 #[cfg(not(target_arch = "wasm32"))]
 use guipui_host::clipboard::SystemClipboard;
 use guipui_wgpu::Drawing;
@@ -72,7 +72,6 @@ use crate::store::check;
 use crate::system::macos::desktop_blur::DesktopBlurs;
 #[cfg(target_os = "macos")]
 use crate::system::macos::{self, floating};
-use crate::viewport::Shown;
 #[cfg(target_arch = "wasm32")]
 use crate::web::reader::Adapter;
 #[cfg(target_arch = "wasm32")]
@@ -124,7 +123,6 @@ pub struct Pane<M: Clone + 'static> {
     pub ui: Ui<M>,
     pub on_close: Option<M>,
     pub asked: Vec<Request>,
-    pub viewports: Vec<Shown>,
     #[cfg(any(target_os = "ios", target_os = "android"))]
     pub views: Views,
     pub open: Option<Open>,
@@ -287,7 +285,6 @@ impl<M: Clone + 'static> Pane<M> {
             ui,
             on_close: None,
             asked: Vec::new(),
-            viewports: Vec::new(),
             #[cfg(any(target_os = "ios", target_os = "android"))]
             views: Views::default(),
             open: None,
@@ -491,7 +488,6 @@ impl<M: Clone + 'static> Pane<M> {
         }
         self.misses = 0;
         self.sought.clear();
-        self.viewports.iter_mut().for_each(Shown::forget);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -609,11 +605,11 @@ impl<M: Clone + 'static> Pane<M> {
         match &mut open.screen {
             Screen::Gpu { renderer, .. } => {
                 if tiled {
-                    renderer.set_picture(Picture::Tiled(path), &picture);
+                    renderer.set_picture(TextureKey::Tiled(path), &picture);
                 } else if picture.width <= PACKED_LIMIT && picture.height <= PACKED_LIMIT {
                     renderer.pack(path, picture);
                 } else {
-                    renderer.set_picture(Picture::Asset(path), &picture);
+                    renderer.set_picture(TextureKey::Asset(path), &picture);
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -731,6 +727,9 @@ impl<M: Clone + 'static> Pane<M> {
             self.views.arrange(&views, focused, if cfg!(target_os = "ios") { larger } else { scale });
         }
         self.supply_pictures(&commands);
+        for panel in self.ui.panels().to_vec() {
+            self.supply_pictures(&panel.shown().commands);
+        }
         let wanted = self.ui.cursor();
         #[cfg(target_arch = "wasm32")]
         {
@@ -829,10 +828,7 @@ impl<M: Clone + 'static> Pane<M> {
                     format: Some(view_format(config)),
                     ..Default::default()
                 });
-                for shown in &mut self.viewports {
-                    moving |= shown.draw(renderer, &commands, scale, seconds);
-                }
-                moving |= renderer.draw_brought(&commands, scale, seconds);
+                moving |= renderer.draw_pictures(&commands, scale, seconds);
                 let clear = Some(self.settings.background);
                 renderer.draw(&view, &Drawing { commands: &commands, fonts, width, height, scale, clear });
                 drop(drawing);

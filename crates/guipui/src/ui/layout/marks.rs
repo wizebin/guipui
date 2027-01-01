@@ -8,6 +8,7 @@ use crate::element::handlers::Handlers;
 use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::paint::display::{may_show, reach_of};
+use crate::paint::image::ImageSource;
 use crate::paint::{Color, Paint};
 use crate::ui::layout::{Content, Layout, Node, Props, ScrollInfo};
 
@@ -33,9 +34,12 @@ pub(crate) enum Mark {
     Focusable,
     Native,
     Blurs,
+    Panel,
+    /// It shows what something else draws.
+    Picture,
 }
 
-const LISTS: usize = Mark::Blurs as usize + 1;
+const LISTS: usize = Mark::Picture as usize + 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Marks(u32);
@@ -49,7 +53,7 @@ impl Marks {
         let motion = props.motion.is_some() || props.part_motion.is_some();
         let shades_by = matches!(props.effect, Some(Shading::By(_)));
         Marks::each([
-            (Mark::Moves, motion || props.transform.is_some()),
+            (Mark::Moves, motion || props.transform.is_some() || props.panel.is_some()),
             (Mark::Shades, props.effect.is_some()),
             (Mark::Eases, props.transition.is_some()),
             (Mark::Timed, motion || shades_by),
@@ -58,6 +62,8 @@ impl Marks {
             (Mark::Focusable, props.focusable),
             (Mark::Native, props.native.is_some()),
             (Mark::Blurs, props.paint.desktop_blur.is_some()),
+            (Mark::Panel, props.panel.is_some()),
+            (Mark::Picture, matches!(props.content, Content::Image(ImageSource::Picture { .. }))),
         ])
     }
 
@@ -173,6 +179,7 @@ impl<M> Node<M> {
             pinned_x,
             pinned_y,
             floating,
+            afloat_on: None,
             disabled,
             dims,
             extent,
@@ -192,7 +199,7 @@ impl<M> Node<M> {
         let Spot { disabled, dims, extent, cell, place_among, ink, .. } = spot;
         (self.id, self.parent, self.rect, self.clip, self.within) = (id, parent, rect, clip, within);
         (self.scroll, self.across, (self.pinned_x, self.pinned_y)) = (scroll, across, pinned);
-        (self.disabled, self.dims, self.floating) = (disabled, dims, false);
+        (self.disabled, self.dims, self.floating, self.afloat_on) = (disabled, dims, false, None);
         (self.extent, self.cell, self.place_among, self.ink) = (extent, cell, place_among, ink);
     }
 }
@@ -214,6 +221,8 @@ pub(crate) struct Found {
     lists: [Vec<u32>; LISTS],
     parts: Vec<Part>,
     ids: Vec<NodeId>,
+    /// Each panel, and the first node that comes after where it's written.
+    pub(crate) written: Vec<(usize, usize)>,
     /// Some of `ids` aren't what `index` was made from.
     moved: bool,
 }
@@ -229,6 +238,7 @@ impl<M> Layout<M> {
 
     /// Those there stay until they're put again or it's finished, as most turn out the same.
     pub(crate) fn begin(&mut self) {
+        self.found.written.clear();
         self.found.parts.clear();
         self.found.lists.iter_mut().for_each(Vec::clear);
     }
@@ -287,9 +297,10 @@ impl<M> Layout<M> {
         self.found.parts.push(part);
     }
 
-    pub(crate) fn float(&mut self, at: usize) {
-        self.nodes[at].floating = true;
-        self.found.parts[at].outer = NOTHING;
+    /// Has it drawn over all of a panel, or of the window.
+    pub(crate) fn float(&mut self, at: usize, on: Option<usize>) {
+        (self.nodes[at].floating, self.nodes[at].afloat_on) = (true, on);
+        self.found.parts[at].outer = on.map_or(NOTHING, |on| on as u32);
     }
 
     pub(crate) fn finish(&mut self) {

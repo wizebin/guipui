@@ -3,8 +3,8 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use guipui::geometry::Size;
-use guipui::paint::brought::Brought;
-use guipui_wgpu::draws::{Draws, Gpu, Place, brought};
+use guipui::paint::picture::Picture;
+use guipui_wgpu::draws::{Draws, Gpu, Place, picture};
 
 use crate::frame::{Frame, Recording};
 use crate::painter::paint;
@@ -48,14 +48,14 @@ impl Draws for Waiting {
 }
 
 /// For trails, what's left behind and drawing programs: each thing is drawn in it once, however much there is by then. Draw
-/// its `sheet` in a scene to show it.
+/// its `sheet` in a scene to show it, or give it to `guipui::element::picture`.
 ///
 /// It's only on the GPU, and only in the first window that shows it, so use one for each. It's empty again if the GPU is
 /// reset. Keep what was drawn in it if it can't be lost. What's drawn while nothing shows it waits in memory.
 #[derive(Clone)]
 pub struct Paper {
     waiting: Waiting,
-    brought: Brought,
+    picture: Picture,
     sheet: Sheet,
     size: Size,
 }
@@ -64,9 +64,11 @@ impl Paper {
     /// In pixels, with nothing in it.
     pub fn new(wide: u32, tall: u32) -> Paper {
         let waiting = Waiting::default();
-        let brought = brought(waiting.clone());
-        let sheet = Sheet::shown(brought.clone(), wide, tall);
-        Paper { waiting, brought, sheet, size: Size::new(wide as f32, tall as f32) }
+        let (wide, tall) = (wide.max(1), tall.max(1));
+        let size = Size::new(wide as f32, tall as f32);
+        let picture = picture(waiting.clone()).sized(size);
+        let sheet = Sheet::shown(picture.clone(), wide, tall);
+        Paper { waiting, picture, sheet, size }
     }
 
     /// Over what's in it. A `background` covers all of that, and a transparent one leaves nothing.
@@ -82,11 +84,18 @@ impl Paper {
             None => waiting.push(frame.recording),
         }
         drop(waiting);
-        self.brought.changed();
+        self.picture.changed();
     }
 
     /// As it is whenever it's shown.
     pub fn sheet(&self) -> &Sheet {
         &self.sheet
+    }
+}
+
+/// To show it anywhere else than in a scene.
+impl From<&Paper> for Picture {
+    fn from(paper: &Paper) -> Picture {
+        paper.picture.clone()
     }
 }

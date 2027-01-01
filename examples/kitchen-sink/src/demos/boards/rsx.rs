@@ -9,7 +9,7 @@ use guipui::platform::Cursor;
 use guipui::style::Length;
 use guipui_macros::{component, rsx};
 use guipui_widgets::badge::badge;
-use guipui_widgets::controls::panel;
+use guipui_widgets::controls::card;
 use guipui_widgets::theme::{Theme, Tint, theme};
 
 use crate::app::Msg;
@@ -39,7 +39,7 @@ fn beside(over: &ItemOver, (column, place): Place) -> Place {
     (column, if over.along(Axis::Vertical) < 0.5 { place } else { place + 1 })
 }
 
-fn card(
+fn note(
     theme: &Theme,
     words: &Arc<str>,
     place: Place,
@@ -82,7 +82,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         let shown = cards
             .iter()
             .enumerate()
-            .flat_map(|(place, words)| [gap(&theme, over, (at, place)), card(&theme, words, (at, place), set, land)]);
+            .flat_map(|(place, words)| [gap(&theme, over, (at, place)), note(&theme, words, (at, place), set, land)]);
         let inside = rsx! {
             <>
                 <row gap=8>
@@ -93,7 +93,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
                 {gap(&theme, over, (at, end))}
             </>
         };
-        panel(&theme)
+        card(&theme)
             .key(title)
             .pad(10)
             .gap(4)

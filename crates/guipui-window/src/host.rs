@@ -108,7 +108,6 @@ use crate::tray::system::{self, Shown as ShownTray};
 use crate::tray::{OnTray, Tray, TrayEvent};
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 use crate::typed::Typed;
-use crate::viewport::Shown;
 use crate::visit::{show_file, visit};
 #[cfg(target_arch = "wasm32")]
 use crate::web::typing::{follow, typed};
@@ -243,10 +242,13 @@ impl<M: Clone + 'static> Host<M> {
         // They're behind what's drawn, which has to let them through.
         #[cfg(any(target_os = "ios", target_os = "android"))]
         let settings = Window { transparent: settings.transparent || natives, ..settings };
-        let mut main = Pane::new("", settings, root, &fonts);
+        let main = Pane::new("", settings, root, &fonts);
         #[cfg(any(target_os = "ios", target_os = "android"))]
-        main.ui.set_natives(natives);
-        main.viewports = hooks.viewports.into_iter().map(|(id, viewport)| Shown::new(id, viewport)).collect();
+        let main = {
+            let mut main = main;
+            main.ui.set_natives(natives);
+            main
+        };
         Host {
             main,
             windows: Windows::new(fonts.clone()),
@@ -1496,7 +1498,6 @@ impl<M: Clone + 'static> Drop for Host<M> {
         #[cfg(target_os = "linux")]
         self.wayland.take();
         self.windows.panes.clear();
-        self.main.viewports.clear();
         self.main.open = None;
         self.graphics = None;
     }

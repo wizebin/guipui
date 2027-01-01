@@ -1,21 +1,20 @@
 //! Pictures with many smaller ones in them, and drawing one of those.
 
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glam::Vec2;
 use guipui::geometry::Point;
 use guipui::paint::Color;
-use guipui::paint::brought::Brought;
+use guipui::paint::canvas::Canvas;
 use guipui::paint::image::Pixmap;
+use guipui::paint::picture::Picture;
 
 use crate::frame::{Draw, Frame};
 use crate::vertex::{ADDS, EDGED, PICTURE, SMOOTH, UPRIGHT, Vertex, bytes};
 
 const RATE: f32 = 10.0;
-/// More than these and all of a sheet is sent again.
-const MOST_PARTS: usize = 256;
 /// What's shown for a picture that couldn't be read.
 const MISSING: [[u8; 4]; 2] = [[255, 0, 255, 255], [0, 0, 0, 255]];
 
@@ -26,42 +25,9 @@ pub(crate) struct Pixels {
     pub id: u64,
     pub wide: u32,
     pub tall: u32,
-    pub texels: Texels,
-    /// Changes whenever a part of it is written.
-    pub wrote: Brought,
-}
-
-#[derive(Debug)]
-pub(crate) enum Texels {
-    Read(Mutex<Written>),
-    /// Drawn on the GPU by something else.
-    Shown(Brought),
-}
-
-/// A picture and the parts of it that were written since it was read.
-#[derive(Debug)]
-pub(crate) struct Written {
-    pub pixmap: Pixmap,
-    /// Left, top, width and height.
-    pub parts: Vec<[u32; 4]>,
-    /// How many before those are no longer known.
-    pub forgotten: usize,
-}
-
-impl Pixels {
-    pub fn written(&self) -> Option<MutexGuard<'_, Written>> {
-        match &self.texels {
-            Texels::Read(written) => Some(written.lock().unwrap_or_else(PoisonError::into_inner)),
-            Texels::Shown(_) => None,
-        }
-    }
-
-    pub fn shown(&self) -> Option<&Brought> {
-        match &self.texels {
-            Texels::Shown(brought) => Some(brought),
-            Texels::Read(_) => None,
-        }
-    }
+    pub picture: Picture,
+    /// What `picture` is, unless something else draws it.
+    pub canvas: Option<Canvas>,
 }
 
 /// A picture, usually with many smaller ones in rows and columns. Keep it: one that's read again is sent to the GPU again.
@@ -92,22 +58,22 @@ impl Sheet {
 
     pub fn new(pixmap: Pixmap, cell: u32) -> Sheet {
         let size = (pixmap.width, pixmap.height);
-        let pixmap = if pixmap.premultiplied { pixmap.to_straight() } else { pixmap };
-        let written = Written { pixmap, parts: Vec::new(), forgotten: 0 };
-        Sheet::of(size, (cell.max(1), cell.max(1)), Texels::Read(Mutex::new(written)))
+        Sheet::of(size, (cell.max(1), cell.max(1)), Picture::from(&Canvas::from(pixmap)))
     }
 
-    /// What something else draws, as a picture this many pixels wide and tall: a `Scene`, a model, or anything of
-    /// `guipui_wgpu::draws`. So a screen in a scene can show another one, and be turned, tinted and lit like any sprite. It's
+    /// What something else draws, as a picture this many pixels wide and tall: a `Scene`, a model, a `Canvas`, or anything
+    /// of `guipui_wgpu::draws`. One with a size of its own, as a `Canvas` has, is that large whatever is asked. So a screen in a scene can show another one, and be turned, tinted and lit like any sprite. It's
     /// kept up with what it shows. It's smooth, and one cell.
-    pub fn shown(what: impl Into<Brought>, wide: u32, tall: u32) -> Sheet {
-        let size = (wide.max(1), tall.max(1));
-        Sheet::of(size, size, Texels::Shown(what.into())).smooth()
+    pub fn shown(what: impl Into<Picture>, wide: u32, tall: u32) -> Sheet {
+        let picture = what.into();
+        let size = picture.pixels().unwrap_or((wide.max(1), tall.max(1)));
+        Sheet::of(size, size, picture).smooth()
     }
 
-    fn of((wide, tall): (u32, u32), cell: (u32, u32), texels: Texels) -> Sheet {
-        let pixels =
-            Arc::new(Pixels { id: NEXT.fetch_add(1, Ordering::Relaxed), wide, tall, texels, wrote: Brought::new(()) });
+    fn of((wide, tall): (u32, u32), cell: (u32, u32), picture: Picture) -> Sheet {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let canvas = Canvas::of(&picture);
+        let pixels = Arc::new(Pixels { id, wide, tall, picture, canvas });
         Sheet { pixels, cell, per_unit: 1.0, smooth: false }
     }
 
@@ -116,28 +82,11 @@ impl Sheet {
     }
 
     /// Puts another picture in place of a part of it, from this corner, in every copy of the sheet, and has
-    /// whatever shows it drawn again. What would be outside of it is left out, and nothing comes of it for one that's `shown`.
+    /// whatever shows it drawn again. What would be outside of it is left out, and nothing comes of it where that isn't made of pixels.
     pub fn write(&self, x: u32, y: u32, picture: &Pixmap) {
-        let Some(mut written) = self.pixels.written() else { return };
-        let (wide, tall) = (self.pixels.wide, self.pixels.tall);
-        let width = picture.width.min(wide.saturating_sub(x));
-        let height = picture.height.min(tall.saturating_sub(y));
-        if width == 0 || height == 0 {
-            return;
+        if let Some(canvas) = &self.pixels.canvas {
+            canvas.write(x, y, picture);
         }
-        let straight = picture.to_straight();
-        for row in 0..height {
-            let (from, to) = ((row * picture.width * 4) as usize, (((y + row) * wide + x) * 4) as usize);
-            let long = (width * 4) as usize;
-            written.pixmap.data[to..to + long].copy_from_slice(&straight.data[from..from + long]);
-        }
-        written.parts.push([x, y, width, height]);
-        if written.parts.len() > MOST_PARTS {
-            written.forgotten += written.parts.len();
-            written.parts.clear();
-        }
-        drop(written);
-        self.pixels.wrote.changed();
     }
 
     /// For cells that aren't square.
@@ -178,8 +127,8 @@ impl Sheet {
     }
 
     fn is_empty(&self, column: u32, row: u32) -> bool {
-        let Some(written) = self.pixels.written() else { return false };
-        let ((wide, tall), pixmap) = (self.cell, &written.pixmap);
+        let Some(canvas) = &self.pixels.canvas else { return false };
+        let ((wide, tall), pixmap) = (self.cell, canvas.pixmap());
         let (left, top) = (column * wide, row * tall);
         (top..(top + tall).min(pixmap.height)).all(|y| (left..left + wide).all(|x| pixmap.pixel(x, y)[3] == 0))
     }

@@ -10,7 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::access::{Live, Range, Role, Semantics};
 use crate::command::Command;
-use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render};
+use crate::component::{Action, IntoAction, Mapped, Mapping, Provided, Render, Screen};
 use crate::element::handlers::{Handler, Handlers, NamedAction, Swiper};
 use crate::event::{
     CellEvent, Direction, FilesOver, ItemEnd, ItemOver, Key, KeyChange, Pinch, PointerButton, PointerEvent,
@@ -21,13 +21,15 @@ use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::group::Group;
 use crate::id::{NodeId, maker};
 use crate::native::{Data, Native};
-use crate::paint::brought::Brought;
 use crate::paint::canvas::{Canvas, Painter};
 use crate::paint::image::{ImageId, ImageSource, Svg};
+use crate::paint::panel::Panel;
+use crate::paint::picture::Picture;
 use crate::paint::shader::Effect;
 use crate::paint::stroke::{Stroke, Strokes};
 use crate::paint::{
-    Blend, Border, Color, Corners, Gradient, Look, Material, Outline, Paint, Pose, Shadow, Sides, StatePaint, Transform,
+    Blend, BlurMaterial, Border, Color, Corners, Gradient, Look, Outline, Paint, Pose, Shadow, Sides, StatePaint,
+    Transform,
 };
 use crate::platform::{Cursor, Keyboard};
 use crate::style::{Align, Float, Justify, Length, Number, Style, TextAlign};
@@ -327,6 +329,13 @@ pub enum Kind<M> {
     Hole,
 }
 
+/// A `Panel`, and what's asked of it where its page is made.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Mounted {
+    pub on: Panel,
+    pub reached: bool,
+}
+
 /// A part of an interface, as plain data. `M` is the application's message, which its handlers give back.
 ///
 /// Make one with [`column()`], [`row`], [`text`], [`input`], [`list`] and the rest here, or a ready-made control from
@@ -368,6 +377,7 @@ pub struct Element<M> {
     pub(crate) effect: Option<Shading>,
     pub(crate) entry: Option<Box<TextEntry>>,
     pub(crate) native: Option<Arc<Native>>,
+    pub(crate) panel: Option<Mounted>,
     pub(crate) provides: Vec<Provided>,
 }
 
@@ -516,14 +526,23 @@ pub fn image<M>(id: ImageId, size: Size) -> Element<M> {
     Element::from_kind(Kind::Image(ImageSource::Texture { id, size }))
 }
 
-/// Room for what the host draws there, as `guipui_wgpu::draws` has it do. It has no size of its own.
-pub fn brought<M>(what: &Brought) -> Element<M> {
-    Element::from_kind(Kind::Image(ImageSource::Brought { brought: what.clone(), revision: what.revision() }))
+/// A `Picture`, or what makes one: a canvas, a scene, a paper, a model, or wgpu of your own.
+pub fn picture<M>(what: impl Into<Picture>) -> Element<M> {
+    let picture = what.into();
+    let revision = picture.revision();
+    Element::from_kind(Kind::Image(ImageSource::Picture { picture, revision }))
 }
 
-/// Room for something the application draws there itself on the GPU.
-pub fn viewport<M: Clone>(id: ImageId) -> Element<M> {
-    image(id, Size::ZERO).size(Length::Fill(1.0), Length::Fill(1.0))
+/// What's on a `Panel`, such as the screen of a computer in a scene. Its children are as much a part of the page as any, with
+/// its state, themes and focus, but are laid out in the panel's own size, take no room here, and are drawn only where the
+/// panel is shown. There they can be pressed, dragged and scrolled, however it's turned. Use a panel for one of these at a
+/// time.
+pub fn panel<M: Clone>(on: &Panel) -> Element<M> {
+    let mut element =
+        column().size(Length::Fill(1.0), Length::Fill(1.0)).provide(Screen { size: on.size(), ..Screen::default() });
+    element.clips = true;
+    element.panel = Some(Mounted { on: on.clone(), reached: true });
+    element
 }
 
 /// Room for a view of the system's own, such as a web page, a map or what a camera sees. The application's Swift and Kotlin
@@ -539,7 +558,7 @@ pub fn native<M: Clone>(name: impl Into<Arc<str>>, given: impl Into<Data>) -> El
 
 /// A picture the application draws into itself.
 pub fn canvas<M>(canvas: &Canvas) -> Element<M> {
-    Element::from_kind(Kind::Image(ImageSource::Canvas { canvas: canvas.clone(), revision: canvas.revision() }))
+    picture(canvas)
 }
 
 /// `paint` can't capture anything, so whatever the picture shows must come through `deps`.
@@ -606,6 +625,7 @@ impl<M> Element<M> {
             effect: None,
             entry: None,
             native: None,
+            panel: None,
             provides: Vec::new(),
         }
     }
@@ -711,6 +731,7 @@ impl<M: Clone> Element<M> {
             && self.effect.is_none()
             && self.entry.is_none()
             && self.native.is_none()
+            && self.panel.is_none()
     }
 
     /// What was asked of a component from outside, for what it renders to have. None when that's only a name.
@@ -774,6 +795,7 @@ impl<M: Clone> Element<M> {
             effect: outer.effect.or(self.effect),
             entry: outer.entry.or(self.entry),
             native: outer.native.or(self.native),
+            panel: outer.panel.or(self.panel),
             provides: outer.provides.into_iter().chain(self.provides).collect(),
         }
     }
@@ -1695,6 +1717,15 @@ impl<M: Clone> Element<M> {
         self
     }
 
+    /// Whether a pointer gets to what's on a `Panel`, as when whoever is in the scene is near enough to it and nothing is in
+    /// front. Keys, commands and screen readers still do.
+    pub fn reached(mut self, reached: bool) -> Self {
+        if let Some(mounted) = &mut self.panel {
+            mounted.reached = reached;
+        }
+        self
+    }
+
     /// Moves, sizes or turns it by the time, on every frame until it returns a `.settled()` pose. Nothing else is laid out
     /// again for it.
     pub fn motion<Moved: Into<Pose>>(mut self, motion: impl Fn(&MotionInput) -> Moved + Send + Sync + 'static) -> Self {
@@ -1738,7 +1769,7 @@ impl<M: Clone> Element<M> {
     /// Blurs the desktop and the windows behind this one, in the element's own shape and wherever it moves. It shows
     /// through a `transparent` window that's drawn on the GPU, on a Mac. Elsewhere there's only the element's background,
     /// so give it one that does alone.
-    pub fn desktop_blur(mut self, material: Material) -> Self {
+    pub fn desktop_blur(mut self, material: BlurMaterial) -> Self {
         self.paint.desktop_blur = Some(material);
         self
     }
@@ -2096,6 +2127,7 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             effect: self.effect,
             entry: self.entry,
             native: self.native,
+            panel: self.panel,
             provides: self.provides,
         }
     }

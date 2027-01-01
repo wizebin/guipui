@@ -70,7 +70,7 @@ impl<M: Clone + 'static> Tree<M> {
 
     fn gather_from(&mut self, index: usize, way: &mut Way, gathered: &mut Gathered) {
         let node = self.at(index);
-        let apart = !way.is_empty() && (node.props.selection_group || node.style.float.is_some());
+        let apart = !way.is_empty() && (node.props.selection_group || node.is_apart());
         if apart || !gathered.passes(way) {
             return;
         }

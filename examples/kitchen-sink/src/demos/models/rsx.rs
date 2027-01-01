@@ -1,14 +1,15 @@
 use guipui::access::Role;
 use guipui::component::Cx;
-use guipui::element::{Element, viewport};
+use guipui::element::Element;
 use guipui::event::{PointerEvent, PointerPhase};
 use guipui::style::Align;
 use guipui_macros::{component, rsx};
+use guipui_wgpu::draws::drawn_by;
 use guipui_widgets::controls::{Tone, button, switch};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::creature::{Creature, KINDS, PICTURE};
+use crate::kit::creature::{Creature, KINDS};
 use guipui_widgets::choice::segmented;
 
 #[component]
@@ -41,7 +42,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         <column gap=14>
             <stack key="stage" role={Role::Image} label={format!("{name} in 3D")} height=340
                 background={theme.raised} on_pointer={follow}>
-                {viewport(PICTURE)}
+                {drawn_by(creature.clone())}
                 <column pad=14 gap=2>
                     <text font_size=18 weight=600 color={theme.text}>{name}</text>
                     <text font_size=12 color={theme.muted}>{creature.about()}</text>

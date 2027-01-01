@@ -8,7 +8,7 @@ use guipui::platform::Preferences;
 use guipui::style::Align;
 use guipui::ui::Ui;
 use guipui_widgets::bars::{BarsProps, bars};
-use guipui_widgets::controls::{Tone, button, panel};
+use guipui_widgets::controls::{Tone, button, card};
 use guipui_widgets::theme::Theme;
 use guipui_window::app::{App, Handle, run_app};
 use guipui_window::native::Answer;
@@ -106,7 +106,7 @@ impl NativeCalls {
             canvas(photo).size(size.width * smaller, size.height * smaller).radius(theme.radius).label("The photo")
         });
         let press = button(theme, title, Tone::Primary).key(ask.name()).on_press(Message::Ask(ask));
-        panel(theme)
+        card(theme)
             .child(text(about).color(theme.text))
             .child(row().gap(12).align(Align::Center).child(press).child(said).child(spacer()))
             .child(photo)

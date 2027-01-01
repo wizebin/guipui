@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use guipui::animation::Animated;
 use guipui::element::{self, Element};
 use guipui::geometry::Size;
-use guipui::paint::brought::Brought;
+use guipui::paint::picture::Picture;
 use guipui_wgpu::draws::{self, Draws, Gpu, Place};
 
 use crate::frame::{Frame, Recording};
@@ -59,20 +59,20 @@ pub(crate) fn size_of_place(place: &Place) -> Size {
 #[derive(Clone)]
 pub struct Scene {
     shared: Shared,
-    brought: Brought,
+    picture: Picture,
 }
 
 impl Default for Scene {
     fn default() -> Scene {
         let shared = Shared::default();
-        Scene { brought: draws::brought(shared.clone()), shared }
+        Scene { picture: draws::picture(shared.clone()), shared }
     }
 }
 
 /// The same one, and not one that looks the same.
 impl PartialEq for Scene {
     fn eq(&self, other: &Scene) -> bool {
-        self.brought == other.brought
+        self.picture == other.picture
     }
 }
 
@@ -90,21 +90,21 @@ impl Scene {
     pub(crate) fn take(&self, mut frame: Frame, draw: impl FnOnce(&mut Frame)) {
         draw(&mut frame);
         self.shared.held().recording = Arc::new(frame.recording);
-        self.brought.changed();
+        self.picture.changed();
     }
 }
 
-/// For `Sheet::shown`, and `guipui::element::brought`.
-impl From<&Scene> for Brought {
-    fn from(scene: &Scene) -> Brought {
-        scene.brought.clone()
+/// For `Sheet::shown`, and `guipui::element::picture`.
+impl From<&Scene> for Picture {
+    fn from(scene: &Scene) -> Picture {
+        scene.picture.clone()
     }
 }
 
 /// As large as it can be. It can be shown in many places at once. A finger that begins on it is for it, and scrolls no page
 /// it's in, unless it has `.keeps_drags(false)`.
 pub fn scene<M: Clone>(scene: &Scene) -> Element<M> {
-    element::brought(&scene.brought).fill().keeps_drags(true)
+    element::picture(&scene.picture).fill().keeps_drags(true)
 }
 
 struct Once<Deps> {
@@ -142,14 +142,14 @@ impl<Deps: Send + Sync + 'static> Draws for Once<Deps> {
 }
 
 /// As `drawn`, to show somewhere else than in an element, as with `Sheet::shown`.
-pub fn brought<Deps: PartialEq + Send + Sync + 'static>(deps: Deps, draw: fn(&mut Frame, &Deps)) -> Brought {
-    draws::brought(Once { deps, draw, followed: Mutex::default() })
+pub fn picture<Deps: PartialEq + Send + Sync + 'static>(deps: Deps, draw: fn(&mut Frame, &Deps)) -> Picture {
+    draws::picture(Once { deps, draw, followed: Mutex::default() })
 }
 
 /// An element that `draw` draws, as large as it can be, again whenever `deps` or its size aren't what they were. `draw`
 /// can't capture anything, so whatever it shows must come through them.
 pub fn drawn<M: Clone, Deps: PartialEq + Send + Sync + 'static>(deps: Deps, draw: fn(&mut Frame, &Deps)) -> Element<M> {
-    element::brought(&brought(deps, draw)).fill()
+    element::picture(picture(deps, draw)).fill()
 }
 
 fn draw_icon(frame: &mut Frame, cell: &Cell) {

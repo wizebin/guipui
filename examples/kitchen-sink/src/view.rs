@@ -13,7 +13,7 @@ use guipui::text::commands::SeenKey;
 use guipui::ui::Ui;
 use guipui_macros::component;
 use guipui_widgets::bars::{BarItem, BarsProps, bars};
-use guipui_widgets::controls::{field, panel};
+use guipui_widgets::controls::{card, field};
 use guipui_widgets::drawer::{DrawerProps, drawer};
 use guipui_widgets::theme::{Theme, theme};
 
@@ -119,7 +119,7 @@ fn stage(cx: &mut Cx, id: &'static str, #[prop(default = Style::Rsx)] style: Sty
     let theme = theme(cx);
     let Some(entry) = find(id) else { return column() };
     let Written { show, .. } = written(entry, style);
-    panel(&theme).pad(22).child(show())
+    card(&theme).pad(22).child(show())
 }
 
 fn written(entry: &Entry, style: Style) -> &Written {
@@ -184,7 +184,7 @@ fn entry_page(app: &App, entry: &Entry) -> Element<Msg> {
 
 fn entry_card(theme: &Theme, entry: &Entry) -> Element<Msg> {
     let theme = *theme;
-    panel(&theme)
+    card(&theme)
         .key(format!("card-{}", entry.id))
         .pad(14)
         .gap(5)

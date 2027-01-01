@@ -14,12 +14,12 @@ guipui-model.workspace = true
 glam = "0.30"
 guipui-sound.workspace = true
 guipui-widgets = { workspace = true, features = ["markdown"] }
+guipui-wgpu.workspace = true
 guipui-window = { workspace = true, features = ["dialogs", "tray"] }
 web-time = "1.1"
 
 [dev-dependencies]
 guipui = { workspace = true, features = ["testing"] }
-guipui-wgpu.workspace = true
 
 [lints]
 workspace = true

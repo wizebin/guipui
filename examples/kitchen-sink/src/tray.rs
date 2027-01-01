@@ -15,5 +15,5 @@ pub fn tray() -> Tray {
             painter.rect(Rect::new(x, y, TILE, TILE), radius, Color::hex(0x5b_9dff));
         }
     });
-    Tray::new("Kitchen sink", canvas.picture().into()).template().menu(tray_menu())
+    Tray::new("Kitchen sink", canvas.pixmap().into()).template().menu(tray_menu())
 }

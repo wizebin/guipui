@@ -42,6 +42,7 @@ impl<M: Clone + 'static> Ui<M> {
                 return None;
             }
             let (bar, thumb) = scrollbar(&info, &Scrollbars { thickness: style.wide, ..style })?;
+            let position = self.own_point(region, position);
             // A pointer pushed to the side of a window that fills the screen is past the bar.
             let axis = info.axis;
             let pushed = Point::new(position.x.min(bar.right() - 0.5), position.y.min(bar.bottom() - 0.5));
@@ -112,7 +113,9 @@ impl<M: Clone + 'static> Ui<M> {
     pub(super) fn drag_thumb(&mut self, track: Track, held: f32, position: Point) {
         let (id, axis) = track;
         let Some(style) = self.scrollbars else { return };
-        let Some(info) = self.layout.get(id).and_then(|node| node.track(axis)) else { return };
+        let Some(index) = self.layout.index.get(&id).copied() else { return };
+        let Some(info) = self.layout.nodes[index].track(axis) else { return };
+        let position = self.own_point(index, position);
         let Some((bar, thumb)) = scrollbar(&info, &style) else { return };
         let room = axis.main(bar.size()) - axis.main(thumb.size());
         if room <= 0.0 {
@@ -123,13 +126,8 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn scroll_chain(&self, index: usize) -> Vec<(usize, ScrollInfo)> {
-        let mut chain = Vec::new();
-        let mut current = Some(index);
-        while let Some(at) = current {
-            chain.extend(self.layout.nodes[at].tracks().map(|info| (at, info)));
-            current = self.layout.nodes[at].parent;
-        }
-        chain
+        let tracks = |index: usize| self.layout.nodes[index].tracks().map(move |info| (index, info));
+        self.outward(index).into_iter().flat_map(tracks).collect()
     }
 
     pub(super) fn track(&self, index: usize, info: &ScrollInfo) -> Track {
@@ -186,7 +184,7 @@ impl<M: Clone + 'static> Ui<M> {
         // A Mac has turned it already.
         let turned = self.modifiers.shift && !self.modifiers.control && !self.modifiers.meta && delta.x == 0.0;
         let delta = if turned { Point::new(delta.y, 0.0) } else { delta };
-        let around = self.chain(Some(self.layout.nodes[index].id));
+        let around: Vec<NodeId> = self.outward(index).into_iter().map(|index| self.layout.nodes[index].id).collect();
         let mut messages = Vec::new();
         let (mut left, mut heard, mut scrolls) = (delta, delta, false);
         for id in around {
@@ -200,7 +198,10 @@ impl<M: Clone + 'static> Ui<M> {
             let tracks: Vec<ScrollInfo> = self.layout.get(id).map(|node| node.tracks().collect()).unwrap_or_default();
             for info in tracks {
                 scrolls = true;
-                let along = self.scroll_region((id, info.axis), f64::from(info.axis.of(left))) as f32;
+                // A notch is so many lines of it, and the rest follows a hand.
+                let index = self.layout.index.get(&id).filter(|_| !notched);
+                let length = index.map_or(1.0, |index| self.own_length(*index, position, info.axis));
+                let along = self.scroll_region((id, info.axis), f64::from(info.axis.of(left) * length)) as f32 / length;
                 // At its end it still has the wheel, or what's around it would jump as the end is reached.
                 let has = info.max_offset() > 0.5;
                 match info.axis {
@@ -217,8 +218,7 @@ impl<M: Clone + 'static> Ui<M> {
         let index = self.layout.index.get(&id).copied()?;
         let node = &self.layout.nodes[index];
         let scroll = node.handlers.as_ref().filter(|_| !node.disabled)?.scroll.as_ref()?;
-        let within = self.local_point(index, position).unwrap_or(position);
-        let local = Point::new(within.x - node.rect.x, within.y - node.rect.y);
+        let local = self.place_on(index, position);
         Some(scroll(&ScrollEvent { delta, local, size: node.rect.size(), modifiers: self.modifiers, notched }))
     }
 
@@ -227,7 +227,8 @@ impl<M: Clone + 'static> Ui<M> {
         let chain = self.scroll_chain(index);
         let along = chain.iter().find(|(_, info)| info.axis.of(velocity) != 0.0);
         if let Some((region, info)) = along {
-            self.scrolls.entry(self.track(*region, info)).or_default().velocity = info.axis.of(velocity);
+            let speed = info.axis.of(velocity) * self.own_length(*region, position, info.axis);
+            self.scrolls.entry(self.track(*region, info)).or_default().velocity = speed;
         }
         Response { messages: Vec::new(), consumed: !chain.is_empty() }
     }
@@ -420,7 +421,7 @@ impl<M: Clone + 'static> Ui<M> {
             let mut shifts = Vec::new();
             let mut rect = rect;
             let mut inside = &self.layout.nodes[index];
-            while let Some(at) = inside.parent {
+            while let Some(at) = inside.parent.filter(|_| !inside.gist.has(Mark::Panel)) {
                 // One on its way somewhere is as good as at its laid out place, where most come to rest.
                 let rested =
                     self.with_interaction(|interaction| pose_of(inside, interaction)).filter(|pose| pose.settled);

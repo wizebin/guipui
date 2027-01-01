@@ -2,7 +2,7 @@ use guipui::component::Cx;
 use guipui::element::Element;
 use guipui::style::Align;
 use guipui_macros::{component, rsx};
-use guipui_widgets::controls::{checkbox, panel};
+use guipui_widgets::controls::{card, checkbox};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
@@ -19,7 +19,7 @@ fn message(cx: &mut Cx, place: usize) -> Element<Msg> {
     let read = cx.state("read", || false);
     rsx! {
         <column>
-            {panel(&theme)
+            {card(&theme)
                 .pad(10)
                 .child(rsx! { <text font_size=14 color={theme.text}>{LINES[place % 3]}</text> })
                 .child(rsx! {

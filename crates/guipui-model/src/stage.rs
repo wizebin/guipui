@@ -18,6 +18,7 @@ use crate::quick::ByNumber;
 use crate::scene::{Camera, Lens, Placed, Scene};
 use crate::sent::{Kept, Sent};
 use crate::sunlight::beams;
+use crate::worn::Worn;
 
 pub const SAMPLES: u32 = 4;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
@@ -29,6 +30,9 @@ const FAR_PIXELS: f32 = 60.0;
 const SHADOW_PIXELS: f32 = 300.0;
 /// How many pixels of the sun's a simpler model may be off by, or what casts it would be in its own shadow.
 const SHADOW_SLACK: f32 = 2.0;
+/// How many sizes it can be drawn at by turns with nothing made again, and for how many scenes one is kept.
+const MOST_LAYERS: usize = 3;
+const LAYERS_KEPT: u64 = 30;
 const FIELD: f32 = 0.5;
 const ROOM: f32 = 1.12;
 const LIGHT: Vec3 = Vec3::new(-0.45, 1.0, 0.55);
@@ -77,6 +81,7 @@ struct Seen {
 }
 
 struct Layers {
+    used: u64,
     size: (u32, u32),
     /// None when there's a sample to a pixel, which can go straight to the target.
     color: Option<wgpu::TextureView>,
@@ -232,7 +237,8 @@ pub struct Stage {
     sun_map: SunMap,
     instances: wgpu::Buffer,
     kept: Kept,
-    layers: Option<Layers>,
+    /// For the sizes it was last drawn at, the newest at the end.
+    layers: Vec<Layers>,
     ready: Ready,
     /// Everyone's bones as they're sent, kept so as not to ask for the room again.
     rows: Vec<[Vec4; 3]>,
@@ -308,7 +314,7 @@ impl Stage {
             seen,
             instances: instance_buffer(device, 64),
             kept,
-            layers: None,
+            layers: Vec::new(),
             ready: Ready::default(),
             rows: Vec::new(),
         };
@@ -363,14 +369,23 @@ impl Stage {
         self.prepare((width, height), scene);
         let device = &self.device;
         let format = self.maker.format;
-        if self.layers.as_ref().is_none_or(|layers| layers.size != (width, height)) {
-            self.layers = Some(Layers {
+        let now = self.kept.scenes;
+        self.layers.retain(|layers| now - layers.used < LAYERS_KEPT);
+        if let Some(at) = self.layers.iter().position(|layers| layers.size == (width, height)) {
+            let layers = self.layers.remove(at);
+            self.layers.push(Layers { used: now, ..layers });
+        } else {
+            if self.layers.len() == MOST_LAYERS {
+                self.layers.remove(0);
+            }
+            self.layers.push(Layers {
                 size: (width, height),
+                used: now,
                 color: (self.samples() > 1).then(|| layer(device, format, self.samples(), width, height)),
                 depth: layer(device, DEPTH, self.samples(), width, height),
             });
         }
-        let Some(layers) = &self.layers else { return };
+        let Some(layers) = self.layers.last() else { return };
         let Color { red, green, blue, alpha } = scene.background;
         let [red, green, blue] = [red, green, blue].map(|channel| f64::from(srgb_to_linear(channel) * alpha));
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -397,6 +412,11 @@ impl Stage {
         own(&mut pass, Among::Over);
         drop(pass);
         self.queue.submit([encoder.finish()]);
+    }
+
+    /// Has covers that are `shown` be as they are now, until this is called again. `Scene::draw` does this.
+    pub fn wear(&mut self, worn: Worn) {
+        self.kept.worn = worn.0;
     }
 
     /// Sends what a scene needs, for `paint` to draw among things of your own.
@@ -746,7 +766,7 @@ fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
 }
 
 /// What's in view is on the inner side of each of these.
-fn sides(project: &Mat4) -> [Vec4; 5] {
+pub(crate) fn sides(project: &Mat4) -> [Vec4; 5] {
     let rows = project.transpose();
     [
         rows.w_axis + rows.x_axis,
@@ -758,7 +778,12 @@ fn sides(project: &Mat4) -> [Vec4; 5] {
     .map(|side| side / side.truncate().length().max(f32::MIN_POSITIVE))
 }
 
-fn alone<'scene>(model: &Model, view: &View, models: &'scene [Placed<'scene>], aspect: f32) -> Scene<'scene> {
+pub(crate) fn alone<'scene>(
+    model: &Model,
+    view: &View,
+    models: &'scene [Placed<'scene>],
+    aspect: f32,
+) -> Scene<'scene> {
     let (low, high) = model.bounds();
     let (middle, radius) = ((low + high) * 0.5, ((high - low).length() * 0.5).max(1e-3) * ROOM);
     let narrow = (FIELD * 0.5).tan() * aspect.min(1.0);

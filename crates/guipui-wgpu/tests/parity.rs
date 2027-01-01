@@ -1,6 +1,6 @@
 use std::f32::consts::FRAC_PI_2;
 
-use guipui::element::{Element, canvas, column, painted, row, scroll, stack, strokes, text, tiled, viewport, wrap};
+use guipui::element::{Element, canvas, column, image, painted, row, scroll, stack, strokes, text, tiled, wrap};
 use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::canvas::{Canvas, Painter, Path};
 use guipui::paint::image::{ImageId, Pixmap, Textures};
@@ -10,7 +10,7 @@ use guipui::paint::stroke::Stroke;
 use guipui::paint::{Blend, Color, Corners, Transform};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
-use guipui_gpu::mesh::Picture;
+use guipui_gpu::mesh::TextureKey;
 use guipui_wgpu::{Renderer, headless};
 
 const PLUM: Color = Color::srgb(0.165, 0.043, 0.125);
@@ -245,7 +245,7 @@ fn canvases_match() {
 #[test]
 fn a_texture_drawn_on_the_gpu_shows_in_the_interface() {
     let Some((device, queue)) = headless() else {
-        eprintln!("no GPU here; the viewport wasn't drawn");
+        eprintln!("no GPU here; nothing was drawn");
         return;
     };
     let id = ImageId(7);
@@ -262,7 +262,7 @@ fn a_texture_drawn_on_the_gpu_shows_in_the_interface() {
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     renderer.set_texture(id, view.clone());
-    let root: Element<()> = column().size(60, 60).pad(10).background(PLUM).child(viewport(id));
+    let root: Element<()> = column().size(60, 60).pad(10).background(PLUM).child(image(id, Size::ZERO).fill());
     let commands = Ui::new(Size::new(60.0, 60.0), root).display_list();
     let mut fill = |color: Color| {
         let [red, green, blue, alpha] = color.linear_premultiplied().map(f64::from);
@@ -489,7 +489,7 @@ fn a_renderer_that_is_kept_draws_as_a_new_one_does() {
     let fonts = Fonts::new();
     let id = ImageId(3);
     let tiles = || tiled("tile", Size::new(6.0, 6.0)).size(60, 30);
-    let pictures = || row().child(viewport(id).size(30, 30)).child(tiles()).child(canvases());
+    let pictures = || row().child(image(id, Size::new(30.0, 30.0))).child(tiles()).child(canvases());
     let letters = |sizes: usize| {
         wrap().children((0..sizes).map(|size| text("Mixed, WAGQ & 0123456789").font_size(40 + size * 2).color(PINK)))
     };
@@ -510,14 +510,14 @@ fn a_renderer_that_is_kept_draws_as_a_new_one_does() {
         }
         let commands = Ui::new(size, page).with_measure(fonts.clone()).display_list();
         let draw = |renderer: &mut Renderer| {
-            renderer.set_picture(Picture::Texture(id), &plain(color, 4));
-            renderer.set_picture(Picture::Tiled("tile".into()), &plain(color.map(|channel| channel / 2 + 100), 2));
+            renderer.set_picture(TextureKey::Texture(id), &plain(color, 4));
+            renderer.set_picture(TextureKey::Tiled("tile".into()), &plain(color.map(|channel| channel / 2 + 100), 2));
             renderer.draw_to_pixmap(&commands, &fonts, size.width as u32, size.height as u32, 1.0)
         };
         let difference = draw(&mut kept).difference(&draw(&mut made()), 1);
         assert_eq!(difference.differing, 0, "{name}: {difference:?}");
     }
-    let commands = Ui::new(Size::new(30.0, 30.0), viewport::<()>(id)).display_list();
+    let commands = Ui::new(Size::new(30.0, 30.0), image::<()>(id, Size::new(30.0, 30.0))).display_list();
     kept.forget_texture(id);
     let gone = kept.draw_to_pixmap(&commands, &fonts, 30, 30, 1.0);
     assert!(gone.data.iter().all(|channel| *channel == 0), "a picture that's gone isn't drawn");

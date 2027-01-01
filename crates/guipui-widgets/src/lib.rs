@@ -2,7 +2,7 @@
 //!
 //! | Look in | For |
 //! | --- | --- |
-//! | [`controls`] | `button`, `icon_button`, `field`, `form_row`, `checkbox`, `switch`, `slider`, `tabs`, `panel`, `divider`, `caption` |
+//! | [`controls`] | `button`, `icon_button`, `field`, `form_row`, `checkbox`, `switch`, `slider`, `tabs`, `card`, `divider`, `caption` |
 //! | [`dialog`], [`drawer`], [`menu`], [`menu_button`], [`menu_bar`] | What opens over the rest |
 //! | [`select`], [`combo`], [`palette`], [`date_picker`] | Picking one of many |
 //! | [`tree`], [`table`], [`reorder`], [`dock`] | Branches, columns, and rows and panels that can be rearranged |

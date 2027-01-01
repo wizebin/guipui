@@ -13,7 +13,6 @@ use std::io;
 use guipui::element::Element;
 use guipui::file::File;
 use guipui::paint::display::Hints;
-use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
 use guipui_sound::{Clip, Manner, Sounds};
@@ -24,13 +23,11 @@ use guipui_window::app::{Handle, run_app};
 use guipui_window::dialog::Dialog;
 use guipui_window::link::Link;
 use guipui_window::pad::Pad;
-use guipui_window::{Request, RunError, Showing, Viewport, Window};
+use guipui_window::{Request, RunError, Showing, Window};
 
 use crate::app::{App, Msg, SEARCH, Tube};
-use crate::kit::creature;
 use crate::kit::notes::plucked;
 use crate::kit::shaders::tube;
-use crate::kit::world;
 use crate::view::{show_in_sidebar, view};
 
 fn hints(theme: &Theme) -> Hints {
@@ -158,10 +155,6 @@ impl guipui_window::app::App for Kitchen {
 
     fn preferences(&mut self, preferences: &Preferences) -> Option<Msg> {
         Some(Msg::Preferences(*preferences))
-    }
-
-    fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
-        vec![(creature::PICTURE, self.app.creature.viewport()), (world::PICTURE, self.app.world.viewport())]
     }
 }
 

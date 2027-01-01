@@ -1,9 +1,14 @@
 //! What's drawn, looked at pixel by pixel.
 
 use glam::Vec3;
-use guipui::geometry::{Point, Rect, Size};
+use guipui::element::{self, column, row, stack};
+use guipui::geometry::{Insets, Point, Rect, Size};
 use guipui::paint::Color;
+use guipui::paint::canvas::Canvas;
 use guipui::paint::image::Pixmap;
+use guipui::paint::panel::Panel;
+use guipui::text::fonts::Fonts;
+use guipui::ui::Ui;
 use guipui_2d::camera::Camera;
 use guipui_2d::frame::Frame;
 use guipui_2d::kept::Kept;
@@ -17,7 +22,7 @@ use guipui_model::mesh::{Mesh, Surface};
 use guipui_model::model::Model;
 use guipui_model::stage::Stage;
 use guipui_wgpu::draws::{FORMAT, Gpu, Place, Shared};
-use guipui_wgpu::headless;
+use guipui_wgpu::{Renderer, headless};
 
 const RED: Color = Color::srgb(1.0, 0.0, 0.0);
 const GREEN: Color = Color::srgb(0.0, 1.0, 0.0);
@@ -290,7 +295,7 @@ fn a_scene_in_3d_fits_between_two_things_drawn() {
     let shown = screen.show(1.0, |frame| {
         frame.draw(rect(Rect::new(0.0, 0.0, 64.0, 64.0), RED));
         frame.raw(move |gpu, pass, around| {
-            let mut stage = gpu.shared(|device, queue| Stage::with_samples(device, queue, raw::FORMAT, raw::SAMPLES));
+            let mut stage = gpu.shared(|device, queue| Stage::with_samples(device, queue, FORMAT, raw::SAMPLES));
             let models = [guipui_model::scene::Placed::new(&model, model.rest())];
             let camera = guipui_model::scene::Camera::new(Vec3::new(0.0, 0.0, 6.0), Vec3::ZERO);
             let scene = guipui_model::scene::Scene::new(camera, &models);
@@ -324,7 +329,7 @@ fn green_triangle(device: &wgpu::Device) -> wgpu::RenderPipeline {
             module: &module,
             entry_point: None,
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(raw::FORMAT.into())],
+            targets: &[Some(FORMAT.into())],
         }),
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -668,5 +673,157 @@ fn what_a_material_has_is_found_however_it_is_written() {
         look.replace("fn material", "fn /* the look */ material"),
     ] {
         assert_eq!(Material::new(source.as_str()).problem(), None, "{source}");
+    }
+}
+
+#[test]
+fn a_paper_shown_as_an_element_and_in_a_scene_is_one_picture() {
+    let Some((device, queue)) = headless() else { return };
+    let paper = Paper::new(20, 20);
+    let scene = Scene::default();
+    scene.draw(|frame| frame.draw(sprite(&paper.sheet().whole(), (10.0, 10.0))));
+    let shown = |paper: &Paper| {
+        let small = element::picture::<()>(paper).size(10, 10);
+        row().child(element::picture(paper)).child(small).child(element::picture(&scene).size(20, 20))
+    };
+    let mut ui = Ui::new(Size::new(60.0, 20.0), shown(&paper));
+    let mut renderer = Renderer::new(device, queue, FORMAT);
+    let mut look = |paper: &Paper| {
+        ui.set_root(shown(paper));
+        let commands = ui.display_list();
+        renderer.draw_pictures(&commands, 1.0, 1.0 / 60.0);
+        let picture = renderer.draw_to_pixmap(&commands, &Fonts::default(), 60, 20, 1.0);
+        [(4, 4), (16, 4), (22, 2), (28, 2), (34, 4), (46, 4)].map(|(x, y)| picture.pixel(x, y)[0])
+    };
+    let half = |x: f32| paper.draw(|frame| frame.draw(rect(Rect::new(x, 0.0, 10.0, 20.0), RED)));
+    half(0.0);
+    assert_eq!(look(&paper), [255, 0, 255, 0, 255, 0]);
+    half(10.0);
+    assert_eq!(look(&paper), [255; 6]);
+    assert_eq!(look(&paper), [255; 6]);
+}
+
+/// Each stroke sends only its own part, and what's there is as if all of it had been sent.
+#[test]
+fn a_canvas_in_a_scene_and_in_the_interface_keeps_up_with_what_is_drawn_on_it() {
+    let Some((device, queue)) = headless() else { return };
+    let canvas = Canvas::new(32, 32);
+    let scene = Scene::default();
+    let screen = Sheet::shown(&canvas, 32, 32);
+    scene.draw(|frame| frame.draw(sprite(&screen.whole(), (16.0, 16.0))));
+    let shown = || row().child(element::canvas(&canvas)).child(element::picture::<()>(&scene).size(32, 32));
+    let mut ui = Ui::new(Size::new(64.0, 32.0), shown());
+    let made = || Renderer::new(device.clone(), queue.clone(), FORMAT);
+    let look = |renderer: &mut Renderer, ui: &mut Ui<()>| {
+        let commands = ui.display_list();
+        renderer.draw_pictures(&commands, 1.0, 1.0 / 60.0);
+        renderer.draw_to_pixmap(&commands, &Fonts::default(), 64, 32, 1.0)
+    };
+    let mut kept = made();
+    for step in 0..12 {
+        let along = step as f32 * 3.0;
+        canvas.draw(|painter| {
+            painter.line(Point::new(along, 2.0), Point::new(along + 4.0, 29.0), 3.0, RED.with_alpha(0.6));
+        });
+        canvas.draw(|painter| painter.circle(Point::new(30.0 - along, 20.0), 3.0, Color::WHITE));
+        ui.set_root(shown());
+        let picture = look(&mut kept, &mut ui);
+        let difference = picture.difference(&look(&mut made(), &mut ui), 0);
+        assert_eq!(difference.differing, 0, "after {step}: {difference:?}");
+        let both = (0..32 * 32).map(|at| (at % 32, at / 32));
+        let apart = both.map(|(x, y)| (picture.pixel(x, y), picture.pixel(x + 32, y)));
+        assert!(apart.into_iter().all(|(one, two)| one.iter().zip(two).all(|(one, two)| one.abs_diff(two) < 4)));
+    }
+}
+
+#[test]
+fn a_canvas_is_shown_whole_whatever_size_is_asked_for() {
+    let canvas = Canvas::new(64, 64);
+    canvas.draw(|painter| {
+        painter.clear(RED);
+        painter.rect(Rect::new(32.0, 0.0, 32.0, 64.0), 0.0, Color::WHITE);
+    });
+    let Some(screen) = Screen::new() else { return };
+    for side in [32, 128] {
+        let whole = Sheet::shown(&canvas, side, side).whole();
+        let shown = screen.show(1.0, |frame| frame.draw(sprite(&whole, (32.0, 32.0)).sized(64.0, 64.0)));
+        assert!(shown.pixel(8, 32)[1] < 20 && shown.pixel(56, 32)[1] > 235);
+    }
+}
+
+/// What shows on the sprite is what's pressed there, however it's turned.
+#[test]
+fn what_is_on_a_panel_is_pressed_where_its_sprite_is() {
+    let Some((device, queue)) = headless() else { return };
+    let screen = Panel::new(40, 20);
+    let (scene, sheet) = (Scene::default(), Sheet::shown(&screen, 1, 1).per_unit(2.0));
+    let button = || {
+        column()
+            .absolute()
+            .margin(Insets { left: 20.0, ..Insets::ZERO })
+            .size(20, 20)
+            .background(RED)
+            .on_press("pressed")
+    };
+    let on = column().fill().background(BLUE).on_press("beside").child(button());
+    let page = stack().fill().child(element::picture(&scene).fill()).child(element::panel(&screen).child(on));
+    let mut ui = Ui::new(Size::new(64.0, 64.0), page);
+    let mut renderer = Renderer::new(device, queue, FORMAT);
+    let shown = || sprite(&sheet.whole(), (0.0, 0.0));
+    let camera = Camera::seeing(64.0).toward((0.0, 0.0));
+    let kept = Kept::new(|frame| frame.draw(shown().turned(2.5)));
+    let scenes: [&dyn Fn(&mut Frame); 7] = [
+        &|frame| {
+            frame.draw(circle((-20.0, -20.0), 3.0, GREEN));
+            frame.draw(shown());
+        },
+        &|frame| frame.draw(shown().turned(0.7).flipped(true)),
+        &|frame| {
+            frame.camera(camera.y_up().turned(0.4));
+            frame.draw(shown().standing().turned(0.3));
+        },
+        &|frame| {
+            frame.camera(Camera::seeing(40.0).toward((5.0, 3.0)));
+            frame.draw(kept.at((4.0, 6.0)));
+        },
+        &|frame| frame.draw(sprite(&sheet.part(20, 0, 40, 40), (0.0, 0.0)).turned(0.4)),
+        &|frame| frame.clipped(Rect::new(-12.0, -6.0, 24.0, 9.0), |frame| frame.draw(shown())),
+        &|frame| {
+            frame.layer(1);
+            frame.draw(shown());
+            frame.layer(0);
+            frame.draw(shown().scaled(3.0));
+        },
+    ];
+    for (at, draw) in scenes.iter().enumerate() {
+        scene.draw(|frame| {
+            frame.camera(camera);
+            draw(frame);
+        });
+        let commands = ui.display_list();
+        renderer.draw_pictures(&commands, 1.0, 1.0 / 60.0);
+        let picture = renderer.draw_to_pixmap(&commands, &Fonts::default(), 64, 64, 1.0);
+        let (mut found, mut pressed) = ([0; 2], 0);
+        for (x, y) in (0..64).step_by(3).flat_map(|y| (0..64).step_by(3).map(move |x| (x, y))) {
+            let wanted = match picture.pixel(x, y) {
+                [255, 0, 0, 255] => "pressed",
+                [0, 0, 255, 255] => "beside",
+                [_, _, _, 0] => {
+                    let place = Point::new(x as f32 + 0.5, y as f32 + 0.5);
+                    assert!(ui.click(place).messages.is_empty(), "scene {at} has nothing at {x}, {y}");
+                    continue;
+                }
+                _ => continue,
+            };
+            found[usize::from(wanted == "beside")] += 1;
+            let place = Point::new(x as f32 + 0.5, y as f32 + 0.5);
+            let over = ui.click(place).messages;
+            // Of one that's seen twice, the one in front is what's pressed.
+            if at < 6 || !over.is_empty() {
+                assert_eq!(over, [wanted], "scene {at} at {x}, {y}");
+                pressed += 1;
+            }
+        }
+        assert!(found.iter().all(|count| *count > 5) && pressed > 10, "scene {at} shows {found:?}, {pressed} pressed");
     }
 }

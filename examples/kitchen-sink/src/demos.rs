@@ -122,6 +122,10 @@ pub mod models {
     pub mod builders;
     pub mod rsx;
 }
+pub mod studio {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod layers {
     pub mod builders;
     pub mod rsx;

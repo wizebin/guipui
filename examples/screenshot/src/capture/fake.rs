@@ -145,7 +145,7 @@ impl Fake {
                 shown_window(&mut pen, window);
             }
         });
-        let picture = canvas.picture();
+        let picture = canvas.pixmap();
         drawn.insert(id, picture.clone());
         Ok(picture)
     }
@@ -175,7 +175,7 @@ impl Capture for Fake {
         let canvas = Canvas::new((known.bounds.width * density) as u32, (known.bounds.height * density) as u32);
         let origin = Point::new(known.bounds.x, known.bounds.y);
         canvas.draw(|painter| shown_window(&mut Pen { painter, origin, density }, known));
-        Ok((*canvas.picture()).clone())
+        Ok((*canvas.pixmap()).clone())
     }
 
     fn area(&self, id: u32, area: &PixelRect) -> Result<Pixmap, Fault> {
@@ -192,7 +192,7 @@ impl Capture for Fake {
             let at = Point::new(middle.x + turn.cos() * reach, middle.y + turn.sin() * reach);
             painter.circle(at, reach * 0.2, Color::hex(0xff_7a59));
         });
-        Ok((*canvas.picture()).clone())
+        Ok((*canvas.pixmap()).clone())
     }
 }
 

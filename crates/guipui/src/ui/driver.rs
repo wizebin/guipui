@@ -27,6 +27,7 @@ impl<M: Clone + 'static> Ui<M> {
         let node = layout.find(key).unwrap_or_else(|| panic!("no node keyed {key:?}"));
         let (index, center) = (layout.index[&node.id], node.rect.intersect(&node.own_clip()).center());
         assert!(self.is_shown(index), "{key:?} is scrolled or clipped out of view");
+        assert!(!self.shown_rect(index).is_empty(), "{key:?} is on a panel that nothing shows");
         self.drawn_at(index, center)
     }
 

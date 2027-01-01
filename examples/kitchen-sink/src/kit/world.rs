@@ -2,23 +2,21 @@ use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use glam::{Vec2, Vec3};
+use guipui::element::{Element, stack};
 use guipui::event::{PointerEvent, PointerPhase};
 use guipui::geometry::Point;
 use guipui::paint::Color;
-use guipui::paint::image::ImageId;
+use guipui_model::cover::Cover;
+use guipui_model::element;
 use guipui_model::light::{Fog, Lamp, Shadows, Sky, Sun};
 use guipui_model::mesh::{Corner, Mesh, Surface};
 use guipui_model::model::Model;
-use guipui_model::picture::Picture;
 use guipui_model::scene::{Camera, Lens, Placed, Scene};
-use guipui_model::stage::{Stage, View};
-use guipui_window::{VIEWPORT_FORMAT, Viewport, ViewportFrame};
+use guipui_model::stage::View;
+use guipui_wgpu::draws::{Draws, Gpu, Place};
 
-use crate::kit::creature::KINDS;
+use crate::kit::creature::{KINDS, model};
 
-pub const PICTURE: ImageId = ImageId(2);
-const FIRST_PORTRAIT: u64 = 10;
-const PORTRAIT: u32 = 128;
 const EACH: usize = 8;
 const HALF: i32 = 13;
 const GROUND: i32 = 1;
@@ -45,17 +43,22 @@ struct Keeping {
     turn: f32,
     tilt: f32,
     held: Option<Point>,
-    changed: bool,
+    /// How long it has played.
+    passed: f32,
+    /// Of the window, when it last moved on.
+    frame: u64,
+    changes: u64,
 }
 
-/// A small world of blocks, shared between the page and the viewport that draws it.
+/// A small world of blocks, shared between the page and what draws it.
 #[derive(Clone)]
 pub struct World(Arc<Mutex<Keeping>>);
 
 impl Default for World {
     fn default() -> World {
         let weather = Weather { day: 0.4, foggy: false, shadows: true, open: false, playing: true };
-        World(Arc::new(Mutex::new(Keeping { weather, turn: 0.6, tilt: 0.55, held: None, changed: true })))
+        let (turn, tilt) = (0.6, 0.55);
+        World(Arc::new(Mutex::new(Keeping { weather, turn, tilt, held: None, passed: 0.0, frame: 0, changes: 0 })))
     }
 }
 
@@ -72,8 +75,10 @@ impl World {
 
     pub fn show(&self, weather: Weather) {
         let mut keeping = self.keeping();
-        keeping.changed |= keeping.weather != weather;
-        keeping.weather = weather;
+        if keeping.weather != weather {
+            keeping.weather = weather;
+            keeping.changes += 1;
+        }
     }
 
     pub fn follow(&self, event: &PointerEvent) {
@@ -85,19 +90,17 @@ impl World {
                 let by = event.position - from;
                 keeping.turn -= by.x * PACE;
                 keeping.tilt = (keeping.tilt + by.y * PACE).clamp(0.1, 1.5);
-                keeping.changed = true;
+                keeping.changes += 1;
             }
             PointerPhase::Up => keeping.held = None,
         }
     }
-
-    pub fn viewport(&self) -> Box<dyn Viewport> {
-        Box::new(Pen { world: self.clone(), drawn: None, passed: 0.0 })
-    }
 }
 
-pub fn portrait(kind: usize) -> ImageId {
-    ImageId(FIRST_PORTRAIT + kind as u64)
+/// A creature by itself, for beside its name.
+pub fn portrait<M: Clone>(kind: usize) -> Element<M> {
+    let view = View { turn: PI - 0.5, background: Color::TRANSPARENT, ..View::default() };
+    model(kind).map_or_else(stack, |model| element::model(&model, None, view))
 }
 
 #[derive(Clone, Copy)]
@@ -145,7 +148,7 @@ fn block(x: i32, y: i32, z: i32) -> Option<Block> {
 }
 
 /// Speckles, bricks and planks, with how they lean.
-fn blocks_picture() -> Picture {
+fn blocks_picture() -> Cover {
     let level = |cell: u32, x: u32, y: u32| {
         let speck = ((x * 7 + y * 13 + x * y * 5) % 11) as f32 / 11.0;
         let seam = match cell {
@@ -166,7 +169,7 @@ fn blocks_picture() -> Picture {
             bumps.extend([lean(level(cell, (x + 1) % CELL, y)), lean(level(cell, x, (y + 1) % CELL)), 230, 255]);
         }
     }
-    Picture::new(CELL, CELLS * CELL, colors).cells(CELL).sharp().bumps(bumps)
+    Cover::new(CELL, CELLS * CELL, colors).cells(CELL).sharp().bumps(bumps)
 }
 
 fn blocks() -> Model {
@@ -197,42 +200,23 @@ fn blocks() -> Model {
 }
 
 struct Drawn {
-    stage: Stage,
     blocks: Model,
     lantern: Model,
     beam: Model,
-    creatures: Vec<Model>,
+    creatures: Vec<Arc<Model>>,
 }
 
 impl Drawn {
-    fn new(frame: &ViewportFrame) -> Drawn {
+    fn new() -> Drawn {
         let light = Surface { unlit: true, ..Color::srgb(1.0, 0.82, 0.45).into() };
         let beam = Surface { adds: true, unlit: true, both_sides: true, ..Color::srgb(0.1, 0.22, 0.4).into() };
-        let mut drawn = Drawn {
-            stage: Stage::new(frame.device, frame.queue, VIEWPORT_FORMAT),
+        Drawn {
             blocks: blocks(),
             lantern: Mesh::default().ball(Vec3::ZERO, 0.2, light).into(),
             beam: Mesh::default().pillar(Vec3::ZERO, 7.0, (0.8, 0.8), 24, beam).into(),
-            creatures: KINDS.iter().filter_map(|kind| Model::read(kind.file).ok()).collect(),
-        };
-        drawn.draw_portraits(frame);
-        drawn
-    }
-
-    fn draw_portraits(&mut self, frame: &ViewportFrame) {
-        for (kind, model) in self.creatures.iter().enumerate() {
-            let target = frame.picture(portrait(kind), PORTRAIT, PORTRAIT);
-            let view = View { turn: PI - 0.5, background: Color::TRANSPARENT, ..View::default() };
-            let size = (PORTRAIT, PORTRAIT);
-            self.stage.draw(&target, size, model, model.rest(), &view);
+            creatures: (0..KINDS.len()).filter_map(model).collect(),
         }
     }
-}
-
-struct Pen {
-    world: World,
-    drawn: Option<Drawn>,
-    passed: f32,
 }
 
 fn mixed(one: Color, two: Color, part: f32) -> Color {
@@ -240,20 +224,19 @@ fn mixed(one: Color, two: Color, part: f32) -> Color {
     Color::srgb(mix(one.red, two.red), mix(one.green, two.green), mix(one.blue, two.blue))
 }
 
-impl Viewport for Pen {
-    fn draw(&mut self, frame: &ViewportFrame) -> bool {
-        if frame.new_device {
-            self.drawn = None;
-        }
-        let Drawn { stage, blocks, lantern, beam, creatures } = self.drawn.get_or_insert_with(|| Drawn::new(frame));
-        let mut keeping = self.world.keeping();
+impl Draws for World {
+    fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
+        let drawn = gpu.shared(|_, _| Drawn::new());
+        let Drawn { blocks, lantern, beam, creatures } = &*drawn;
+        let mut keeping = self.keeping();
         let Weather { day, foggy, shadows, open, playing } = keeping.weather;
-        if !(std::mem::take(&mut keeping.changed) || playing || frame.fresh) {
-            return false;
+        // Shown in two sizes it's drawn twice in a frame.
+        if playing && keeping.frame != place.frame {
+            keeping.passed += place.seconds;
         }
-        if playing {
-            self.passed += frame.seconds;
-        }
+        keeping.frame = place.frame;
+        let (passed, turn, tilt) = (keeping.passed, keeping.turn, keeping.tilt);
+        drop(keeping);
 
         let hour = (day - 0.25) * TAU;
         let high = hour.sin().max(0.0).sqrt();
@@ -278,7 +261,6 @@ impl Viewport for Pen {
         let inside = near(Vec3::new(0.0, GROUND as f32 + 1.8, 0.0));
         let lit = [lamps.as_slice(), &[inside]].concat();
 
-        let passed = self.passed;
         let doing = |kind: usize, clip: &str, late: f32| {
             let model = &creatures[kind];
             let clip = model.find(clip).unwrap_or(0);
@@ -317,7 +299,6 @@ impl Viewport for Pen {
         let shaft = Vec3::new(-8.0, GROUND as f32, -6.0);
         models.push(Placed::new(beam, beam.rest()).at(shaft).shadowless());
 
-        let (turn, tilt) = (keeping.turn, keeping.tilt);
         let from = Vec3::new(turn.sin() * tilt.cos(), tilt.sin(), turn.cos() * tilt.cos());
         let toward = Vec3::Y * 1.5;
         let camera = Camera::new(toward + from * 25.0, toward).lens(Lens::Deep(0.75));
@@ -331,7 +312,11 @@ impl Viewport for Pen {
             background,
             ..usual
         };
-        stage.draw_scene(frame.target, (frame.width, frame.height), &scene);
+        scene.draw(gpu, place);
         playing
+    }
+
+    fn drawn_from(&self) -> u64 {
+        self.keeping().changes
     }
 }

@@ -200,23 +200,32 @@ impl<M: Clone + 'static> Ui<M> {
     /// The text of a group nearest to somewhere, and where in it that is. On the same line comes before nearer by.
     fn nearest_in(&self, group: usize, column: Option<usize>, position: Point) -> Option<(usize, usize, View)> {
         let apart = |at: f32, start: f32, end: f32| (start - at).max(at - end).max(0.0);
+        let moved = self.moved();
+        let own = |index: usize| {
+            let inverse = moved.as_ref().and_then(|moved| moved[index].inverse());
+            inverse.and_then(|inverse| inverse.apply(position)).unwrap_or(position)
+        };
+        // By the measure of what they're all in, as each may have its own.
+        let (inverse, at) = (moved.as_ref().and_then(|moved| moved[group].inverse()), own(group));
         let away = |index: usize| {
             let rect = self.layout.nodes[index].visible_rect();
+            let within = moved.as_ref().zip(inverse).and_then(|(moved, back)| moved[index].then(back).bounds(&rect));
+            let (rect, position) = (within.unwrap_or(rect), at);
             (apart(position.y, rect.y, rect.bottom()), apart(position.x, rect.x, rect.right()))
         };
         let nodes = &self.layout.nodes;
         let shown = (group..nodes.len()).filter(|index| nodes[*index].selectable && nodes[*index].is_visible());
-        let own = shown.filter(|index| {
+        let ours = shown.filter(|index| {
             self.selection_around(*index) == Some(group)
                 && (column.is_none() || self.column_in(group, *index) == column)
         });
-        let nearest = own
+        let nearest = ours
             .map(|index| (away(index), index))
             .min_by(|(first, _), (second, _)| first.0.total_cmp(&second.0).then(first.1.total_cmp(&second.1)));
         let (_, index) = nearest?;
         let view = self.text_view(index)?;
         let rect = nodes[index].content_rect();
-        let under = match position.y {
+        let under = match own(index).y {
             above if above < rect.y => 0,
             below if below > rect.bottom() => view.shown.text.len(),
             _ => self.mark_under(index, &view, position),
@@ -326,7 +335,7 @@ impl<M: Clone + 'static> Ui<M> {
             if press.celled.is_some_and(|celled| region == index && celled.stays_put(info.axis)) {
                 return None;
             }
-            let at = info.axis.of(press.last);
+            let at = info.axis.of(self.own_point(region, press.last));
             let (start, end) = (info.axis.start(&info.viewport) + edge, info.axis.end(&info.viewport) - edge);
             let past = (at - end).max(0.0) - (start - at).max(0.0);
             let room = if past > 0.0 { info.max_offset() - info.offset } else { info.offset };

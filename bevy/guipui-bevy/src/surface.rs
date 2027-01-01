@@ -40,7 +40,7 @@ use crate::material::{
 };
 use guipui_gpu::SHADER;
 use guipui_gpu::atlas::{ATLAS_LIMIT, ATLAS_SIZE, Atlas, AtlasUpload, PACKED_LIMIT};
-use guipui_gpu::mesh::{AtlasFull, Batch, Overflow, Packed, Picture, build};
+use guipui_gpu::mesh::{AtlasFull, Batch, Overflow, Packed, TextureKey, build};
 
 pub const LARGEST_TEXTURE: u32 = 8192;
 
@@ -68,11 +68,11 @@ struct Blank(Handle<Image>);
 
 /// A batch switches between materials instead of changing one, which would draw a frame late.
 #[derive(Resource, Default)]
-struct PictureMaterials(HashMap<Option<Picture>, (Handle<Image>, Handle<GuipuiMaterial>)>);
+struct PictureMaterials(HashMap<Option<TextureKey>, (Handle<Image>, Handle<GuipuiMaterial>)>);
 
 #[derive(Resource, Default)]
 struct Pictures {
-    loaded: HashMap<Picture, Handle<Image>>,
+    loaded: HashMap<TextureKey, Handle<Image>>,
     packed: Packed,
 }
 
@@ -116,7 +116,7 @@ struct DrawnBatch {
     entity: Entity,
     mesh: Handle<Mesh>,
     material: Handle<GuipuiMaterial>,
-    picture: Option<Picture>,
+    picture: Option<TextureKey>,
     fingerprint: u64,
 }
 
@@ -297,7 +297,7 @@ fn draw_surfaces(
     let Pictures { loaded, packed } = &mut *pictures;
     let mut newly_packed = false;
     for (picture, handle) in loaded.iter() {
-        let Picture::Asset(path) = picture else { continue };
+        let TextureKey::Asset(path) = picture else { continue };
         if packed.contains_key(path) {
             continue;
         }
@@ -318,9 +318,9 @@ fn draw_surfaces(
     if built.is_empty() {
         return;
     }
-    let mut picture_handle = |picture: &Option<Picture>, pixels: Option<&Pixmap>| match picture {
+    let mut picture_handle = |picture: &Option<TextureKey>, pixels: Option<&Pixmap>| match picture {
         None => blank.0.clone(),
-        Some(canvas @ (Picture::Canvas(..) | Picture::Svg(..))) => {
+        Some(canvas @ (TextureKey::Canvas(..) | TextureKey::Svg(..))) => {
             match pixels.filter(|pixels| pixels.width > 0 && pixels.height > 0) {
                 Some(pixels) => loaded
                     .entry(canvas.clone())
@@ -339,18 +339,16 @@ fn draw_surfaces(
                 None => blank.0.clone(),
             }
         }
-        Some(Picture::Brought(..)) => {
-            warn_once!(
-                "An element that brings its own drawing isn't shown in Bevy. Draw it to an image, and show that."
-            );
+        Some(TextureKey::Picture(..)) => {
+            warn_once!("A `Picture` isn't shown in Bevy. Draw it to an image, and show that.");
             blank.0.clone()
         }
-        Some(Picture::Texture(id)) => textures.0.get(id).cloned().unwrap_or_else(|| blank.0.clone()),
-        Some(picture @ Picture::Asset(path)) => {
+        Some(TextureKey::Texture(id)) => textures.0.get(id).cloned().unwrap_or_else(|| blank.0.clone()),
+        Some(picture @ TextureKey::Asset(path)) => {
             loaded.entry(picture.clone()).or_insert_with(|| assets.load(path.to_string())).clone()
         }
-        Some(Picture::Tiled(path)) if let Some(supplied) = textures.0.get(&ImageId::asset(path)) => supplied.clone(),
-        Some(picture @ Picture::Tiled(path)) => loaded
+        Some(TextureKey::Tiled(path)) if let Some(supplied) = textures.0.get(&ImageId::asset(path)) => supplied.clone(),
+        Some(picture @ TextureKey::Tiled(path)) => loaded
             .entry(picture.clone())
             .or_insert_with(|| {
                 assets.load_with_settings(path.to_string(), |settings: &mut ImageLoaderSettings| {
@@ -363,7 +361,7 @@ fn draw_surfaces(
             })
             .clone(),
     };
-    let mut material_for = |picture: &Option<Picture>, pixels: Option<&Pixmap>| {
+    let mut material_for = |picture: &Option<TextureKey>, pixels: Option<&Pixmap>| {
         let image = picture_handle(picture, pixels);
         if let Some((made_for, material)) = picture_materials.0.get(picture)
             && *made_for == image
@@ -437,7 +435,7 @@ fn draw_surfaces(
             }
         }
     }
-    let used: HashSet<Option<Picture>> = surfaces
+    let used: HashSet<Option<TextureKey>> = surfaces
         .iter()
         .filter_map(|(_, _, drawn)| drawn)
         .flat_map(|drawn| drawn.batches.iter().map(|batch| batch.picture.clone()))

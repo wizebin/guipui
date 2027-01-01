@@ -101,7 +101,7 @@ impl Recording {
     }
 
     fn shows(&mut self, pixels: &Arc<Pixels>) {
-        if pixels.shown().is_some() && !self.shown.iter().any(|shown| shown.id == pixels.id) {
+        if pixels.canvas.is_none() && !self.shown.iter().any(|shown| shown.id == pixels.id) {
             self.shown.push(pixels.clone());
         }
     }

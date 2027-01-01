@@ -45,12 +45,10 @@ mod system;
 pub mod tray;
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android", test))]
 mod typed;
-mod viewport;
 mod visit;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(feature = "testing")]
@@ -66,7 +64,7 @@ use guipui::geometry::{Point, Size};
 use guipui::menu::Menu;
 use guipui::paint::Color;
 use guipui::paint::display::Hints;
-use guipui::paint::image::{ImageId, Pixmap};
+use guipui::paint::image::Pixmap;
 use guipui::platform::Preferences;
 use guipui::text::TextMeasure;
 use guipui::text::fonts::Fonts;
@@ -567,7 +565,7 @@ pub enum Request {
     Visit(String),
     /// Opens the file manager with this file picked out. Nothing happens in a browser.
     ShowFile(PathBuf),
-    /// Saves what the window shows in its next frame as a PNG, viewports and all. Nothing happens in a browser.
+    /// Saves what the window shows in its next frame as a PNG, scenes and all. Nothing happens in a browser.
     SavePicture(PathBuf),
     Menus(Vec<Menu>),
     #[cfg(feature = "tray")]
@@ -576,61 +574,6 @@ pub enum Request {
     #[cfg(feature = "tray")]
     PressTray,
     Close,
-}
-
-pub const VIEWPORT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
-/// Draws what's shown in a `viewport(id)` element with wgpu.
-pub trait Viewport {
-    /// The target keeps its picture, so draw only when something changed or `frame.fresh`. Returns true to draw
-    /// again straight away.
-    fn draw(&mut self, frame: &ViewportFrame) -> bool;
-
-    /// How many of the screen's pixels it's drawn with along each side, where 1 is all of them. A phone has more than a
-    /// scene needs, and a GPU with fewer to fill is quicker and cooler: at 0.67 there's less than half as much to do.
-    fn sharpness(&self) -> f32 {
-        1.0
-    }
-}
-
-pub struct ViewportFrame<'a> {
-    pub device: &'a wgpu::Device,
-    pub queue: &'a wgpu::Queue,
-    pub target: &'a wgpu::TextureView,
-    pub width: u32,
-    pub height: u32,
-    /// How many pixels there are to each of the interface's. `Viewport::sharpness` changes it along with the size.
-    pub scale: f32,
-    /// Since the window's last frame, and never more than a tenth.
-    pub seconds: f32,
-    pub fresh: bool,
-    /// Whatever was made with an earlier device has to be made again. That's so in the first frame, and after the GPU
-    /// has been reset.
-    pub new_device: bool,
-    pub(crate) pictures: &'a RefCell<Vec<(ImageId, wgpu::TextureView)>>,
-}
-
-impl ViewportFrame<'_> {
-    /// Another picture to draw into, for a `viewport` of this id to show wherever the interface likes, as with the icons of a
-    /// hundred models. It keeps what's drawn, so draw it once and then only as it changes. Each has to be made again when
-    /// there's a `new_device`. It's of `VIEWPORT_FORMAT`, and pixels can be written to its `texture()` too.
-    pub fn picture(&self, id: ImageId, width: u32, height: u32) -> wgpu::TextureView {
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("guipui picture"),
-            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: VIEWPORT_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.pictures.borrow_mut().push((id, view.clone()));
-        view
-    }
 }
 
 /// What `App` is made with, as closures.
@@ -660,7 +603,6 @@ pub struct Hooks<M: Clone + 'static> {
     pub started_again: Option<OnStarted<M>>,
     pub showing: Option<OnShowing<M>>,
     pub resized: Option<OnResized<M>>,
-    pub viewports: Vec<(ImageId, Box<dyn Viewport>)>,
 }
 
 impl<M: Clone + 'static> Default for Hooks<M> {
@@ -685,7 +627,6 @@ impl<M: Clone + 'static> Default for Hooks<M> {
             started_again: None,
             showing: None,
             resized: None,
-            viewports: Vec::new(),
         }
     }
 }

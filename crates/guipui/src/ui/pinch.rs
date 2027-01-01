@@ -52,21 +52,20 @@ impl<M: Clone + 'static> Ui<M> {
         }
         let (now, id) = (pinching.fingers, pinching.id);
         let Some(index) = self.layout.index.get(&id).copied() else { return Response::consumed() };
-        self.tell_pinch(index, spread(now) / spread(before), middle(now), middle(now) - middle(before))
+        self.tell_pinch(index, spread(now) / spread(before), middle(now), middle(before))
     }
 
     pub(super) fn pinch_at(&mut self, position: Point, by: f32) -> Response<M> {
         let under = self.hit(position, Node::claims_pointer);
         match under.and_then(|index| self.pinched(index)) {
-            Some(index) => self.tell_pinch(index, by, position, Point::ZERO),
+            Some(index) => self.tell_pinch(index, by, position, position),
             None => Response::ignored(),
         }
     }
 
-    fn tell_pinch(&mut self, index: usize, by: f32, position: Point, moved: Point) -> Response<M> {
+    fn tell_pinch(&mut self, index: usize, by: f32, position: Point, before: Point) -> Response<M> {
         let node = &self.layout.nodes[index];
-        let within = self.local_point(index, position).unwrap_or(position);
-        let position = Point::new(within.x - node.rect.x, within.y - node.rect.y);
+        let (position, moved) = (self.place_on(index, position), self.own_way(Some(index), before, position));
         let pinch = Pinch { by, position, moved, size: node.rect.size() };
         match node.handlers.as_ref().and_then(|handlers| handlers.pinch.clone()) {
             Some(told) => self.answer(told(&pinch)),

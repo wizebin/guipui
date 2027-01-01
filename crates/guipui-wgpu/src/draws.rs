@@ -1,8 +1,12 @@
-//! Elements that are drawn with wgpu by what they're given, with nothing to register.
+//! Elements that are drawn with wgpu by what they're given.
 
 mod inside;
+mod panels;
+
+pub use inside::Shown;
 
 use std::any::{Any, TypeId, type_name};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -10,20 +14,25 @@ use std::ptr::fn_addr_eq;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use guipui::element::{self, Element};
-use guipui::paint::brought::Brought;
+use guipui::geometry::Rect;
+use guipui::paint::canvas::Canvas;
 use guipui::paint::display::DrawCommand;
-use guipui::paint::image::{ImageSource, snap};
+use guipui::paint::image::{ImageSource, fitted, snap};
+use guipui::paint::panel::Panel;
+use guipui::paint::picture::Picture;
+use guipui::paint::projection::Projection;
 use guipui::paint::raster::{PixelRect, Placing, at_detail, picture_detail};
-use guipui_gpu::mesh::Picture;
+use guipui_gpu::mesh::TextureKey;
 
-use crate::draws::inside::with_pictures;
+use crate::draws::inside::{At, with_pictures};
+use crate::write_part;
 
 /// What `Place::target` has for its format. Its colours have their alpha multiplied in, as light.
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// Draws an element with wgpu. It's shared with the window, so what it needs of the GPU goes in `Gpu::shared`.
 pub trait Draws: Any + Send + Sync {
-    /// The target keeps its picture, and this is called only for a new one, after `Brought::changed`, once `drawn_from` is
+    /// The target keeps its picture, and this is called only for a new one, after `Picture::changed`, once `drawn_from` is
     /// something else, and for as long as it returns true.
     fn draw(&self, gpu: &Gpu, place: &Place) -> bool;
 
@@ -36,6 +45,13 @@ pub trait Draws: Any + Send + Sync {
     fn keeps(&self) -> bool {
         false
     }
+
+    /// How many of the screen's pixels an element is drawn with along each side, where 1 is all of them. A phone has more
+    /// than a scene needs, and a GPU with fewer to fill is quicker and cooler: at 0.67 there's less than half as much to do.
+    /// A `Picture` with a size of its own has all of that.
+    fn sharpness(&self) -> f32 {
+        1.0
+    }
 }
 
 /// Where to draw.
@@ -46,14 +62,16 @@ pub struct Place<'place> {
     pub height: u32,
     /// How many pixels there are to each of the interface's. There are more where it's zoomed into, so that it's sharp.
     pub scale: f32,
-    /// How much of `scale` is for where it's zoomed into. Without that, `scale` is the window's.
+    /// How much of `scale` is for where it's zoomed into, and for its `sharpness`. Without that, `scale` is the window's.
     pub zoom: f32,
-    /// It's for `Gpu::picture`, and not for an element.
+    /// It has a size of its own, or that `Gpu::picture` was asked for, and not that of an element.
     pub inside: bool,
-    /// Since the window's last frame.
+    /// Since the window's last frame, and up to a tenth after a rest. `App::frame` is better for moving things on.
     pub seconds: f32,
     /// How long something in this window has been moving, for what goes round and round.
     pub time: f32,
+    /// Which of the window's frames this is: the same each time something is drawn in one.
+    pub frame: u64,
     /// There's nothing of it in the target yet, which may have something else's picture.
     pub fresh: bool,
 }
@@ -61,7 +79,7 @@ pub struct Place<'place> {
 impl<'place> Place<'place> {
     /// For drawing without a window. `time` and `seconds` are 0 until you say.
     pub fn new(target: &'place wgpu::TextureView, width: u32, height: u32, scale: f32) -> Place<'place> {
-        Place { target, width, height, scale, zoom: 1.0, inside: false, seconds: 0.0, time: 0.0, fresh: true }
+        Place { target, width, height, scale, zoom: 1.0, inside: false, seconds: 0.0, time: 0.0, frame: 0, fresh: true }
     }
 }
 
@@ -96,10 +114,11 @@ pub struct Gpu<'gpu> {
     pub queue: &'gpu wgpu::Queue,
     shared: &'gpu Shared,
     /// What's being drawn.
-    own: Option<&'gpu Brought>,
+    own: Option<&'gpu Picture>,
     /// What was shown with `picture`, and whether any of it moves.
     inside: RefCell<Vec<Key>>,
     moves: Cell<bool>,
+    places: RefCell<Vec<(Picture, Projection, Rect)>>,
 }
 
 /// Something of `Gpu::shared`, to use until this is dropped.
@@ -132,7 +151,22 @@ impl<Kind: Shareable> Drop for Borrowed<'_, Kind> {
 
 impl<'gpu> Gpu<'gpu> {
     pub fn new(device: &'gpu wgpu::Device, queue: &'gpu wgpu::Queue, shared: &'gpu Shared) -> Gpu<'gpu> {
-        Gpu { device, queue, shared, own: None, inside: RefCell::default(), moves: Cell::new(false) }
+        Gpu {
+            device,
+            queue,
+            shared,
+            own: None,
+            inside: RefCell::default(),
+            moves: Cell::new(false),
+            places: RefCell::default(),
+        }
+    }
+
+    /// Says where what's being drawn shows another picture, from the back to the front: where each place of that is on this,
+    /// with both 1 wide and 1 tall and y down, and which part of it shows, or `WHOLE`. So a `Panel` that's shown there can be
+    /// pressed. What's here to draw scenes with says so by itself.
+    pub fn places(&self, picture: &Picture, place: Projection, part: Rect) {
+        self.places.borrow_mut().push((picture.clone(), place, part));
     }
 
     /// One of a kind for all that's drawn with this GPU, such as pipelines. It's made when it's first asked for, and again
@@ -176,20 +210,20 @@ impl PartialEq for Held {
     }
 }
 
-/// To show with `guipui::element::brought`, as large as that is. Keep it, and call its `changed` to have it drawn again.
+/// To show with `guipui::element::picture`, as large as that is. Keep it, and call its `changed` to have it drawn again.
 /// Without a GPU nothing is drawn, so what's behind it in a `stack` shows instead.
 /// Another that's equal to it is taken to draw the same. For one with state of its own, only a copy of it should be equal.
-pub fn brought<Kind: Draws + PartialEq>(draws: Kind) -> Brought {
+pub fn picture<Kind: Draws + PartialEq>(draws: Kind) -> Picture {
     let alike: Alike = |mine, theirs| {
         mine.downcast_ref::<Kind>().zip(theirs.downcast_ref()).is_some_and(|(mine, theirs)| mine == theirs)
     };
-    Brought::new(Held { draws: Box::new(draws), alike })
+    Picture::new(Held { draws: Box::new(draws), alike })
 }
 
 /// An element that this draws, as large as it can be. There's nothing to keep: while one that's equal to it is rendered in
 /// its place, the first stays and isn't drawn again.
 pub fn drawn_by<M: Clone, Kind: Draws + PartialEq>(draws: Kind) -> Element<M> {
-    element::brought(&brought(draws)).fill()
+    element::picture(picture(draws)).fill()
 }
 
 type Draw<Deps> = fn(&Deps, &Gpu, &Place) -> bool;
@@ -238,6 +272,7 @@ struct Moment {
     zoom: f32,
     seconds: f32,
     time: f32,
+    frame: u64,
     fresh: bool,
     inside: bool,
 }
@@ -245,10 +280,11 @@ struct Moment {
 /// What's been drawn for the elements that show.
 #[derive(Default)]
 pub(crate) struct Targets {
-    shared: Shared,
+    pub(crate) shared: Shared,
     targets: Vec<Target>,
     /// In an `f32` a frame is too little to add after a few days.
     time: f64,
+    frame: u64,
 }
 
 impl Target {
@@ -263,35 +299,73 @@ impl Target {
     /// Draws it if it has to be, and returns whether it did.
     fn refresh(
         &mut self,
-        brought: &Brought,
+        picture: &Picture,
         (device, queue, shared): (&wgpu::Device, &wgpu::Queue, &Shared),
-        Moment { scale, zoom, seconds, time, fresh, inside }: Moment,
+        Moment { scale, zoom, seconds, time, frame, fresh, inside }: Moment,
     ) -> bool {
-        let Some(Held { draws, .. }) = brought.what() else { return false };
+        if let Some(canvas) = Canvas::of(picture) {
+            return self.send(&canvas, queue, scale, fresh);
+        }
+        if let Some(panel) = Panel::of(picture) {
+            let gpu = Gpu { own: Some(picture), ..Gpu::new(device, queue, shared) };
+            let revision = picture.revision();
+            if !(fresh || self.moves || self.revision != revision) {
+                return false;
+            }
+            gpu.panel(&panel, &self.view, self.pixels, &At { scale, zoom, inside, seconds, time, frame });
+            (self.moves, self.revision) = (gpu.moves.get(), revision);
+            self.inside = gpu.inside.take();
+            return true;
+        }
+        let Some(Held { draws, .. }) = picture.what() else { return false };
         // One that changes while it's drawn is drawn again.
-        let revision = brought.revision();
-        if !(fresh || self.moves || self.revision != revision || self.from != draws.drawn_from()) {
+        let (revision, from) = (picture.revision(), draws.drawn_from());
+        if !(fresh || self.moves || self.revision != revision || self.from != from) {
             return false;
         }
         let (width, height) = self.pixels;
-        let gpu = Gpu { own: Some(brought), ..Gpu::new(device, queue, shared) };
-        let place = Place { target: &self.view, width, height, scale, zoom, inside, seconds, time, fresh };
+        let gpu = Gpu { own: Some(picture), ..Gpu::new(device, queue, shared) };
+        let place = Place { target: &self.view, width, height, scale, zoom, inside, seconds, time, frame, fresh };
         let moves = draws.draw(&gpu, &place);
-        (self.moves, self.revision, self.from) = (moves || gpu.moves.get(), revision, draws.drawn_from());
+        (self.moves, self.revision, self.from) = (moves || gpu.moves.get(), revision, from);
         self.inside = gpu.inside.take();
+        picture.set_shows(gpu.places.take());
+        true
+    }
+}
+
+impl Target {
+    /// What a canvas has, or what was drawn on it since the last time.
+    fn send(&mut self, canvas: &Canvas, queue: &wgpu::Queue, scale: f32, fresh: bool) -> bool {
+        let before = std::mem::replace(&mut self.revision, canvas.revision());
+        if !fresh && self.revision == before {
+            return false;
+        }
+        let (width, height) = self.pixels;
+        let pixels = canvas.shown(width, height, scale);
+        let pixels = pixels.fitted(width.max(height));
+        if (pixels.width, pixels.height) != self.pixels {
+            return false;
+        }
+        let whole = PixelRect { left: 0, top: 0, right: width as i32, bottom: height as i32 };
+        let scaled = matches!(pixels, Cow::Owned(_));
+        let parts = canvas.written_since(before).filter(|_| !fresh && !scaled).unwrap_or_else(|| vec![whole]);
+        for part in parts {
+            write_part(queue, self.view.texture(), part, &pixels.part(part).to_premultiplied().data);
+        }
         true
     }
 }
 
 struct Seen<'seen> {
-    brought: &'seen Brought,
+    picture: &'seen Picture,
     size: (u32, u32),
     pixels: (u32, u32),
 }
 
 impl Seen<'_> {
     fn key(&self) -> Key {
-        (self.brought.id(), self.size)
+        (self.picture.id(), self.size)
     }
 }
 
@@ -309,16 +383,25 @@ fn seen(commands: &[DrawCommand], scale: f32, most: u32) -> Vec<Seen<'_>> {
             // What's in an effect is drawn flat, and then put where it shows.
             DrawCommand::PushEffect(_) => placings.push(flat),
             DrawCommand::PopTransform | DrawCommand::PopEffect => drop(placings.pop()),
-            DrawCommand::Image { rect, source: ImageSource::Brought { brought, .. }, .. } => {
+            DrawCommand::Image { rect, source: ImageSource::Picture { picture, .. }, .. } => {
                 let (_, _, width, height) = snap(rect, scale);
-                if width == 0 || height == 0 {
+                let held = picture.what::<Held>();
+                if width == 0 || height == 0 || held.is_none() && Panel::of(picture).is_none() {
                     continue;
                 }
-                let (size, detail) = ((width, height), picture_detail(&placing, rect, (width, height), scale));
+                if let Some(size) = picture.pixels() {
+                    if all.iter().all(|other| other.key() != (picture.id(), size)) {
+                        all.push(Seen { picture, size, pixels: fitted(size, most) });
+                    }
+                    continue;
+                }
+                let Some(held) = held else { continue };
+                let size = (width, height);
+                let detail = picture_detail(&placing, rect, size, scale) * held.draws.sharpness().clamp(0.1, 1.0);
                 let pixels = fitted((at_detail(width, detail), at_detail(height, detail)), most);
-                match all.iter_mut().find(|other| other.key() == (brought.id(), size)) {
+                match all.iter_mut().find(|other| other.key() == (picture.id(), size)) {
                     Some(other) => other.pixels = other.pixels.max(pixels),
-                    None => all.push(Seen { brought, size, pixels }),
+                    None => all.push(Seen { picture, size, pixels }),
                 }
             }
             _ => {}
@@ -327,22 +410,14 @@ fn seen(commands: &[DrawCommand], scale: f32, most: u32) -> Vec<Seen<'_>> {
     all
 }
 
-/// One that's too large for the GPU has as many pixels as it can.
-fn fitted((width, height): (u32, u32), most: u32) -> (u32, u32) {
-    let part = (most as f32 / width.max(height) as f32).min(1.0);
-    let side = |side: u32| ((side as f32 * part).round() as u32).clamp(1, most);
-    (side(width), side(height))
-}
-
 pub(crate) struct Refreshed {
-    /// Those with another texture than before, by what shows them.
-    pub shows: Vec<(Picture, wgpu::TextureView)>,
-    pub gone: Vec<Picture>,
+    /// The texture of each that shows.
+    pub shows: HashMap<TextureKey, wgpu::TextureView>,
     pub moves: bool,
 }
 
-fn named((id, (width, height)): Key) -> Picture {
-    Picture::Brought(id, width, height)
+fn named((id, (width, height)): Key) -> TextureKey {
+    TextureKey::Picture(id, width, height)
 }
 
 impl Targets {
@@ -354,17 +429,26 @@ impl Targets {
         seconds: f32,
     ) -> Refreshed {
         self.time += f64::from(seconds);
+        self.frame += 1;
+        let (time, frame) = (self.time as f32, self.frame);
         let seen = seen(commands, scale, device.limits().max_texture_dimension_2d);
         let gpu = (device, queue, &self.shared);
-        with_pictures(gpu, |pictures| pictures.stir());
+        let given = Gpu::new(device, queue, &self.shared).newly_given();
+        with_pictures(gpu, |pictures| pictures.stir(&given));
         let wanted = |target: &Target| seen.iter().any(|seen| (seen.key(), seen.pixels) == (target.key, target.pixels));
         let (kept, mut spare): (Vec<Target>, Vec<Target>) = self.targets.drain(..).partition(wanted);
         self.targets = kept;
-        let gone = spare.iter().map(|target| named(target.key)).collect();
-        let (mut shows, mut moves) = (Vec::new(), false);
+        let (mut shows, mut moves) = (HashMap::new(), false);
+        let mut shown = Vec::new();
         for seen in seen {
-            let Seen { brought, size, pixels } = seen;
-            if brought.what::<Held>().is_none() {
+            let Seen { picture, size, pixels } = seen;
+            if picture.pixels().is_some() {
+                let gpu = Gpu::new(device, queue, &self.shared);
+                let view =
+                    gpu.shown_at(picture, size, At { scale: 1.0, zoom: 1.0, inside: true, seconds, time, frame }).view;
+                shows.insert(named(seen.key()), view);
+                moves |= gpu.moves.get();
+                shown.extend(gpu.inside.take());
                 continue;
             }
             let had = self.targets.iter().position(|target| target.key == seen.key());
@@ -372,19 +456,19 @@ impl Targets {
                 // One that's made again for each frame would otherwise have a new texture each time.
                 let old = spare.iter().position(|target| target.pixels == pixels).map(|at| spare.swap_remove(at));
                 let view = old.map_or_else(|| texture(device, pixels), |target| target.view);
-                shows.push((named(seen.key()), view.clone()));
                 self.targets.push(Target::of(seen.key(), pixels, view));
                 self.targets.len() - 1
             });
             let zoom = pixels.0.max(pixels.1) as f32 / size.0.max(size.1) as f32;
-            let (time, fresh) = (self.time as f32, had.is_none());
-            let moment = Moment { scale: scale * zoom, zoom, seconds, time, fresh, inside: false };
-            self.targets[at].refresh(brought, gpu, moment);
+            let fresh = had.is_none();
+            let moment = Moment { scale: scale * zoom, zoom, seconds, time, frame, fresh, inside: false };
+            self.targets[at].refresh(picture, gpu, moment);
+            shows.insert(named(seen.key()), self.targets[at].view.clone());
             moves |= self.targets[at].moves;
         }
-        let shown = self.targets.iter().flat_map(|target| target.inside.iter().copied());
+        shown.extend(self.targets.iter().flat_map(|target| target.inside.iter().copied()));
         with_pictures(gpu, |pictures| pictures.tidy(shown));
-        Refreshed { shows, gone, moves }
+        Refreshed { shows, moves }
     }
 }
 

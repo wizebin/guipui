@@ -1,11 +1,12 @@
 //! `Color`, `Paint` and `Transform`: how an element looks.
 
-pub mod brought;
 pub mod canvas;
 pub mod display;
 pub mod frost;
 pub mod image;
 pub mod layers;
+pub mod panel;
+pub mod picture;
 pub mod projection;
 pub mod raster;
 pub mod shader;
@@ -203,13 +204,13 @@ pub struct Paint {
     pub blend: Blend,
     /// How far what's behind it is blurred, in logical pixels, as `blur()` in CSS counts them.
     pub backdrop_blur: f32,
-    pub desktop_blur: Option<Material>,
+    pub desktop_blur: Option<BlurMaterial>,
 }
 
 /// What the system blurs the desktop with, which it makes light or dark as the user prefers but for `Dark`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Material {
+pub enum BlurMaterial {
     /// As its menus have it.
     #[default]
     Menu,

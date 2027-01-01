@@ -1,14 +1,13 @@
-use std::iter::successors;
+use std::iter::{self, successors};
 
 use crate::event::{Event, Key, Response};
 use crate::geometry::Rect;
 use crate::id::NodeId;
-use crate::paint::display::transforms;
 use crate::paint::projection::Projection;
 use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, Node};
 use crate::ui::wishes::Wish;
-use crate::ui::{Blink, Ui};
+use crate::ui::{Blink, Scope, Ui};
 
 impl<M: Clone + 'static> Ui<M> {
     pub fn focused(&self) -> Option<NodeId> {
@@ -92,8 +91,9 @@ impl<M: Clone + 'static> Ui<M> {
         if self.layout.index.get(&asked).is_some_and(|index| self.layout.is_within(*index, scope)) {
             return false;
         }
-        if let Some((_, before)) = self.scopes.last_mut() {
-            *before = Some(asked);
+        let scope = self.layout.nodes[scope].id;
+        if let Some(open) = self.scopes.iter_mut().find(|open| open.id == scope) {
+            open.before = Some(asked);
         }
         true
     }
@@ -104,13 +104,33 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
+    /// The panel the focus is on, or the window.
+    fn home(&self) -> Option<usize> {
+        self.focused_index().and_then(|index| self.layout.panel_of(index))
+    }
+
+    /// What's open and keeps the focus, where that is.
     pub(super) fn scope(&self) -> Option<usize> {
-        self.scopes.last().and_then(|(id, _)| self.layout.index.get(id).copied())
+        self.scope_on(self.home())
+    }
+
+    /// What's open on a panel keeps nothing of the page from being used, or the other way round.
+    fn scope_on(&self, panel: Option<usize>) -> Option<usize> {
+        let open = self.scopes.iter().rev().filter_map(|open| self.layout.index.get(&open.id).copied());
+        open.into_iter().find(|index| self.layout.panel_of(*index) == panel)
+    }
+
+    pub(super) fn is_in_scope(&self, index: usize) -> bool {
+        self.scope_on(self.layout.panel_of(index)).is_none_or(|scope| self.layout.is_within(index, scope))
     }
 
     /// What's open and has to be answered, with what floats around it, such as the dimmed page behind a dialog.
     pub(super) fn answering(&self) -> Option<usize> {
-        let scope = self.scope()?;
+        self.answering_on(self.home())
+    }
+
+    pub(super) fn answering_on(&self, panel: Option<usize>) -> Option<usize> {
+        let scope = self.scope_on(panel)?;
         let nodes = &self.layout.nodes;
         let alone = |index: usize| {
             nodes[index].parent.filter(|parent| {
@@ -122,12 +142,20 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn focus_order(&self) -> Vec<usize> {
-        let scope = self.scope();
+        self.order_on(self.home())
+    }
+
+    fn order_on(&self, panel: Option<usize>) -> Vec<usize> {
+        let scope = self.scope_on(panel);
+        let here = self.layout.all_on(panel);
         let nodes = &self.layout.nodes;
-        let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        let away = |index: usize| moved.as_ref().is_some_and(|moved| moved[index] == Projection::NOWHERE);
+        let moved = self.moved();
+        let away = |index: usize| moved.as_ref().is_some_and(|moved| *moved.inside(index) == Projection::NOWHERE);
         let reachable = |index: &usize| {
-            !nodes[*index].disabled && !away(*index) && scope.is_none_or(|scope| self.layout.is_within(*index, scope))
+            here.contains(index)
+                && !nodes[*index].disabled
+                && !away(*index)
+                && scope.is_none_or(|scope| self.layout.is_within(*index, scope))
         };
         let entered = |(_, node): &(usize, &Node<M>)| !node.focusable && self.tree.natives.enters(&node.native);
         let natives = self.layout.marked(Mark::Native).filter(entered);
@@ -137,8 +165,34 @@ impl<M: Clone + 'static> Ui<M> {
         order
     }
 
+    /// What Tab goes through: the page, or what's open and keeps the focus, with each panel that shows where it's written.
+    fn tab_order(&self) -> Vec<usize> {
+        let home = self.home();
+        if !self.layout.has(Mark::Panel) {
+            return self.order_on(home);
+        }
+        let moved = self.moved();
+        let shows = |panel: usize| moved.as_ref().is_some_and(|moved| moved.seen_in(panel).is_some());
+        self.order_through(home.filter(|_| self.scope().is_some()), &|panel| shows(panel) || Some(panel) == home)
+    }
+
+    fn order_through(&self, surface: Option<usize>, shows: &dyn Fn(usize) -> bool) -> Vec<usize> {
+        let mut order = self.order_on(surface);
+        let scope = self.scope_on(surface);
+        let here = |parent: usize| {
+            self.layout.panel_of(parent) == surface && scope.is_none_or(|scope| self.layout.is_within(parent, scope))
+        };
+        for (panel, node) in self.layout.marked(Mark::Panel).rev() {
+            if shows(panel) && node.parent.is_some_and(here) {
+                let at = order.partition_point(|index| *index < self.layout.written_before(panel));
+                order.splice(at..at, self.order_through(Some(panel), shows));
+            }
+        }
+        order
+    }
+
     pub(super) fn tab(&mut self, forward: bool) -> bool {
-        let order = self.focus_order();
+        let order = self.tab_order();
         let Some(last) = order.len().checked_sub(1) else { return false };
         let place = self.focused_index().and_then(|focused| order.iter().position(|index| *index == focused));
         let next = match (place, forward) {
@@ -154,19 +208,25 @@ impl<M: Clone + 'static> Ui<M> {
 
     pub(super) fn sync_scopes(&mut self) {
         let present: Vec<NodeId> = self.layout.marked(Mark::Scope).map(|(_, node)| node.id).collect();
-        while let Some((id, before)) = self.scopes.last().copied() {
-            if present.contains(&id) {
-                break;
+        for at in (0..self.scopes.len()).rev() {
+            // One that's under another is still known, or two in the rows of a list could open each other for ever.
+            let Scope { id, panel, .. } = self.scopes[at];
+            if !present.contains(&id) && self.scopes[at + 1..].iter().all(|later| later.panel != panel) {
+                self.close_scope(at);
             }
-            self.scopes.pop();
-            self.focus = before.filter(|before| self.layout.index.contains_key(before));
         }
         for id in present {
-            if self.scopes.iter().any(|(known, _)| *known == id) {
+            if self.scopes.iter().any(|open| open.id == id) {
                 continue;
             }
-            self.scopes.push((id, self.focus));
-            let order = self.focus_order();
+            let panel = self.layout.index.get(&id).and_then(|index| self.layout.panel_of(*index));
+            let on = panel.map(|panel| self.layout.nodes[panel].id);
+            self.scopes.push(Scope { id, before: self.focus, panel: on });
+            // What opens on a panel leaves someone on the page be.
+            if panel.is_some() && self.focused_index().is_some_and(|index| self.layout.panel_of(index) != panel) {
+                continue;
+            }
+            let order = self.order_on(panel);
             let asking = order.iter().find(|index| self.layout.nodes[**index].autofocus);
             self.unseen = asking.map(|index| self.layout.nodes[*index].id);
             let first = asking.or(order.first());
@@ -175,14 +235,34 @@ impl<M: Clone + 'static> Ui<M> {
         self.focus_arrivals();
     }
 
+    /// Gives back the focus, unless someone has gone on with the page while it was on a panel, or the other way round.
+    fn close_scope(&mut self, at: usize) {
+        let closed = self.scopes.remove(at);
+        let there = |ui: &Self, id: &NodeId| ui.layout.index.contains_key(id);
+        for later in at..self.scopes.len() {
+            if self.scopes[later].before.is_none_or(|before| !there(self, &before)) {
+                self.scopes[later].before = closed.before;
+            }
+        }
+        let home = self.home().map(|panel| self.layout.nodes[panel].id);
+        if self.focused_index().is_none() || home == closed.panel {
+            self.focus = closed.before.filter(|before| there(self, before));
+        }
+    }
+
     fn focus_arrivals(&mut self) {
         let asking: Vec<NodeId> = self.layout.marked(Mark::Autofocus).map(|(_, node)| node.id).collect();
         let known = std::mem::replace(&mut self.autofocused, asking);
         // Rows of a list in a dialog come and go as it's scrolled or searched, and mustn't take the focus from it.
-        if !self.scopes.is_empty() || self.autofocused.iter().all(|id| known.contains(id)) {
+        if self.autofocused.iter().all(|id| known.contains(id))
+            || self.scope().is_some()
+            || self.scope_on(None).is_some()
+        {
             return;
         }
-        let order = self.focus_order();
+        let panels = self.layout.marked(Mark::Panel).map(|(panel, _)| Some(panel));
+        let free = iter::once(None).chain(panels).filter(|surface| self.scope_on(*surface).is_none());
+        let order: Vec<usize> = free.flat_map(|surface| self.order_on(surface)).collect();
         let arrived = order.into_iter().map(|index| &self.layout.nodes[index]);
         let arrived = arrived.filter(|node| node.autofocus && !known.contains(&node.id)).map(|node| node.id).next();
         self.focus = arrived.or(self.focus);
@@ -248,7 +328,13 @@ impl<M: Clone + 'static> Ui<M> {
             native(node) || handlers.is_some_and(|handlers| handlers.back.is_some() || handlers.dismiss.is_some())
         };
         let mut around = successors(self.focused_index(), |index| self.layout.nodes[*index].parent);
-        around.find(takes).or_else(|| (0..self.layout.nodes.len()).rev().find(takes))
+        let last = |surface: Option<usize>| self.layout.all_on(surface).rev().find(takes);
+        let seen = || {
+            let moved = self.moved()?;
+            let panels = self.layout.marked(Mark::Panel).map(|(panel, _)| panel).rev();
+            panels.filter(|panel| moved.seen_in(*panel).is_some()).find_map(|panel| last(Some(panel)))
+        };
+        around.find(takes).or_else(|| last(self.home())).or_else(|| last(None)).or_else(seen)
     }
 
     pub(super) fn back(&mut self) -> Response<M> {

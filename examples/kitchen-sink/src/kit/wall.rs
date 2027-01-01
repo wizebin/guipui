@@ -38,7 +38,7 @@ pub struct Hung([Cell; 3]);
 impl Wall {
     pub fn new() -> Wall {
         let view = View { background: Color::srgb(0.12, 0.1, 0.16), ..View::default() };
-        let (pond, blocks) = (scene::brought(Pond { fish: 8 }, draw_pond), element::brought(&BLOCKS, None, view));
+        let (pond, blocks) = (scene::picture(Pond { fish: 8 }, draw_pond), element::picture(&BLOCKS, None, view));
         let paper = Paper::new(WIDE, TALL);
         let hung = [Sheet::shown(pond, WIDE, TALL), Sheet::shown(blocks, WIDE, TALL), paper.sheet().clone()];
         let mut wall = Wall { paper, splashes: 0, hung: Hung(hung.map(|sheet| sheet.whole())) };

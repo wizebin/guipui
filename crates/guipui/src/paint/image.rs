@@ -17,8 +17,8 @@ use resvg::usvg::filter::Kind;
 use resvg::usvg::roxmltree;
 
 use crate::geometry::{Rect, Size};
-use crate::paint::brought::Brought;
-use crate::paint::canvas::Canvas;
+use crate::paint::picture::Picture;
+use crate::paint::raster::{PixelRect, decode_table};
 use crate::paint::{Color, linear_to_srgb, srgb_to_linear};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,8 +39,7 @@ pub enum ImageSource {
     Texture { id: ImageId, size: Size },
     Asset { path: Arc<str>, size: Size },
     Tiled { path: Arc<str>, tile: Size },
-    Canvas { canvas: Canvas, revision: u64 },
-    Brought { brought: Brought, revision: u64 },
+    Picture { picture: Picture, revision: u64 },
 }
 
 impl ImageSource {
@@ -48,8 +47,8 @@ impl ImageSource {
         match self {
             ImageSource::Svg(svg) => svg.size(),
             ImageSource::Texture { size, .. } | ImageSource::Asset { size, .. } => *size,
-            ImageSource::Tiled { .. } | ImageSource::Brought { .. } => Size::ZERO,
-            ImageSource::Canvas { canvas, .. } => canvas.size(),
+            ImageSource::Tiled { .. } => Size::ZERO,
+            ImageSource::Picture { picture, .. } => picture.size(),
         }
     }
 }
@@ -68,16 +67,12 @@ impl PartialEq for ImageSource {
                 path == other_path && tile == other_tile
             }
             (
-                ImageSource::Canvas { canvas, revision },
-                ImageSource::Canvas { canvas: other_canvas, revision: other_revision },
-            ) => (canvas.id() == other_canvas.id() && revision == other_revision) || canvas.paints_alike(other_canvas),
-            (
-                ImageSource::Brought { brought, revision },
-                ImageSource::Brought { brought: other_brought, revision: other_revision },
+                ImageSource::Picture { picture, revision },
+                ImageSource::Picture { picture: other_picture, revision: other_revision },
             ) => {
                 // One that's only alike is as good while what they draw from hasn't changed.
-                let current = *revision == brought.revision() && *other_revision == other_brought.revision();
-                (brought == other_brought && revision == other_revision) || (current && brought.is_alike(other_brought))
+                let current = *revision == picture.revision() && *other_revision == other_picture.revision();
+                (picture == other_picture && revision == other_revision) || (current && picture.is_alike(other_picture))
             }
             _ => false,
         }
@@ -91,8 +86,7 @@ impl std::fmt::Debug for ImageSource {
             ImageSource::Texture { id, size } => write!(formatter, "Texture({id:?}, {size:?})"),
             ImageSource::Asset { path, size } => write!(formatter, "Asset({path}, {size:?})"),
             ImageSource::Tiled { path, tile } => write!(formatter, "Tiled({path}, {tile:?})"),
-            ImageSource::Brought { brought, .. } => write!(formatter, "{brought:?}"),
-            ImageSource::Canvas { canvas, revision } => write!(formatter, "Canvas({}, {revision})", canvas.id()),
+            ImageSource::Picture { picture, .. } => write!(formatter, "{picture:?}"),
         }
     }
 }
@@ -122,6 +116,14 @@ fn encode(channel: f32) -> u8 {
 
 fn bytes(width: u32, height: u32) -> usize {
     width as usize * height as usize * 4
+}
+
+/// The size of a picture made smaller, if need be, to have no side longer than `longest`. Each is at least 1.
+pub fn fitted((width, height): (u32, u32), longest: u32) -> (u32, u32) {
+    let side = u64::from(width.max(height).max(1));
+    let most = side.min(u64::from(longest));
+    let shorter = |length: u32| (((u64::from(length) * most + side / 2) / side) as u32).max(1);
+    (shorter(width), shorter(height))
 }
 
 impl Pixmap {
@@ -161,11 +163,12 @@ impl Pixmap {
         if self.premultiplied {
             return self.clone();
         }
+        let table = decode_table();
         let mut data = self.data.clone();
-        for pixel in data.as_chunks_mut::<4>().0 {
+        for pixel in data.as_chunks_mut::<4>().0.iter_mut().filter(|pixel| pixel[3] < 255) {
             let alpha = pixel[3] as f32 / 255.0;
             for channel in &mut pixel[..3] {
-                *channel = encode(decode(*channel) * alpha);
+                *channel = encode(table[usize::from(*channel)] * alpha);
             }
         }
         Pixmap { premultiplied: true, data, ..*self }
@@ -215,14 +218,22 @@ impl Pixmap {
         Ok(bytes)
     }
 
+    /// Only what's within this, which has to be within it.
+    pub fn part(&self, PixelRect { left, top, right, bottom }: PixelRect) -> Pixmap {
+        let row = |y: i32| {
+            let place = |x: i32| (y as usize * self.width as usize + x as usize) * 4;
+            &self.data[place(left)..place(right)]
+        };
+        let data = (top..bottom).map(row).collect::<Vec<_>>().concat();
+        Pixmap { width: (right - left) as u32, height: (bottom - top) as u32, data, ..*self }
+    }
+
     /// Made smaller, if need be, to have no side longer than `longest`.
     pub fn fitted(&self, longest: u32) -> Cow<'_, Pixmap> {
-        let side = self.width.max(self.height);
-        if side <= longest {
+        if self.width.max(self.height) <= longest {
             return Cow::Borrowed(self);
         }
-        let shorter = |length: u32| ((u64::from(length) * u64::from(longest) / u64::from(side)) as u32).max(1);
-        let (width, height) = (shorter(self.width), shorter(self.height));
+        let (width, height) = fitted((self.width, self.height), longest);
         let from =
             |place: u32, length: u32, whole: u32| (u64::from(place) * u64::from(whole) / u64::from(length)) as u32;
         let mut data = Vec::with_capacity(bytes(width, height));

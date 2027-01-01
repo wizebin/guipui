@@ -11,7 +11,7 @@ use guipui::ui::Ui;
 use guipui_2d::camera::Camera;
 use guipui_2d::frame::Frame;
 use guipui_2d::live::{Live, Running, live};
-use guipui_2d::scene::{Scene, brought, drawn, icon, scene};
+use guipui_2d::scene::{Scene, drawn, icon, picture, scene};
 use guipui_2d::shape::rect;
 use guipui_2d::sheet::{Sheet, sprite};
 use guipui_window::app::App;
@@ -736,7 +736,7 @@ fn a_screen_follows_a_number_while_what_it_is_in_rests() {
     fn page(cx: &mut Cx, _: &()) -> Element<()> {
         let tall = cx.animated("tall", 0.0);
         let inner = cx.memo("inner", (), || {
-            let bar = brought(tall.clone(), |frame, tall| {
+            let bar = picture(tall.clone(), |frame, tall| {
                 let part = frame.follow(tall);
                 frame.draw(rect(Rect::new(0.0, 0.0, 80.0 * part, 60.0), Color::WHITE));
             });

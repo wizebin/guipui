@@ -32,7 +32,7 @@ impl<M: Clone + 'static> Ui<M> {
     /// began in one, as it's in the way of what's scrolled under it.
     fn cell_near(&self, holder: usize, position: Point, began: Option<[bool; 2]>) -> Option<Near> {
         let nodes = &self.layout.nodes;
-        let at = self.local_point(holder, position).unwrap_or(position);
+        let at = self.own_point(holder, position);
         let scrolled = |axis: Axis| nodes[holder].track(axis).is_some_and(|info| info.offset > 0.5);
         let barred = [Axis::Vertical, Axis::Horizontal].map(scrolled);
         let taken = |node: &&Node<M>| {

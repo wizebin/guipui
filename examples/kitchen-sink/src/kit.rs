@@ -20,6 +20,7 @@ pub mod room;
 pub mod shaders;
 pub mod sketch;
 pub mod spring;
+pub mod studio;
 pub mod tab_bar;
 pub mod wall;
 pub mod wizard;

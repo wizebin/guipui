@@ -1,13 +1,25 @@
+use std::iter::successors;
+
 use crate::element::Kind;
 use crate::geometry::{Point, Rect, Size};
 use crate::id::NodeId;
 use crate::paint::Color;
 use crate::style::Anchor;
-use crate::ui::layout::marks::Spot;
+use crate::ui::layout::marks::{Mark, Spot};
 use crate::ui::layout::{Layout, ScrollInfo};
 use crate::ui::tree::compare::builds_children;
 use crate::ui::tree::sizing::snapped;
 use crate::ui::tree::{Floating, Geometry, Offsets, Taken, Tree};
+
+/// Where something shows, as what it's in comes to rest. What floats is beside that.
+fn shown<M>(layout: &Layout<M>, index: usize) -> Rect {
+    let around = successors(Some(index), |index| layout.nodes[*index].drawn_in());
+    around.fold(layout.nodes[index].rect, |shown, index| {
+        let node = &layout.nodes[index];
+        let moved = node.transform.as_ref().and_then(|transform| transform.projection(&node.rect).bounds(&shown));
+        moved.unwrap_or(shown)
+    })
+}
 
 impl<M: Clone + 'static> Tree<M> {
     pub(crate) fn snapshot(
@@ -17,17 +29,35 @@ impl<M: Clone + 'static> Tree<M> {
         offsets: Offsets,
         snap: Option<f32>,
         layout: &mut Layout<M>,
+        // Whose text a menu is open on.
+        over_for: Option<NodeId>,
     ) {
         layout.begin();
         let bounds = Rect::new(0.0, 0.0, window.width, window.height);
-        let mut taken = Taken { offsets, snap, layout, floats: Vec::new() };
+        let mut taken = Taken { offsets, snap, layout, floats: Vec::new(), panels: Vec::new() };
+        let over_on = self.over.and(over_for).and_then(|id| self.panel_around(id));
         if let Some(root) = self.root {
             self.emit(root, None, None, 0, Point::new(room.x, room.y), [bounds; 2], &mut taken);
         }
-        self.emit_floats(bounds, [room, clear], &mut taken);
-        if let Some(over) = self.over {
+        self.emit_floats(bounds, [room, clear], None, &mut taken);
+        if let Some(over) = self.over.filter(|_| over_on.is_none()) {
             taken.floats = vec![Floating { index: over, parent: None, against: room }];
-            self.emit_floats(bounds, [room, clear], &mut taken);
+            self.emit_floats(bounds, [room, clear], None, &mut taken);
+        }
+        let mut next = 0;
+        while let Some((Floating { index, parent, .. }, written)) = taken.panels.get(next).copied() {
+            next += 1;
+            let Some(mounted) = &self.at(index).props.panel else { continue };
+            let room = mounted.on.room();
+            (taken.snap, taken.floats) = (Some(mounted.on.scale()), Vec::new());
+            let at = taken.layout.count();
+            self.emit(index, parent, None, 0, Point::ZERO, [room; 2], &mut taken);
+            taken.layout.float(at, None);
+            taken.layout.found.written.push((at, written));
+            if let Some(over) = self.over.filter(|_| over_on == Some(index)) {
+                taken.floats.push(Floating { index: over, parent: None, against: room });
+            }
+            self.emit_floats(room, [room; 2], Some(at), &mut taken);
         }
         layout.finish();
     }
@@ -47,7 +77,12 @@ impl<M: Clone + 'static> Tree<M> {
         self.index.get(&id).is_some_and(|index| self.at(*index).style.absolute)
     }
 
-    fn emit_floats(&self, bounds: Rect, [room, clear]: [Rect; 2], taken: &mut Taken<M>) {
+    fn panel_around(&self, id: NodeId) -> Option<usize> {
+        let around = successors(self.index.get(&id).copied(), |index| self.at(*index).parent);
+        around.into_iter().find(|index| self.at(*index).gist.has(Mark::Panel))
+    }
+
+    fn emit_floats(&self, bounds: Rect, [room, clear]: [Rect; 2], on: Option<usize>, taken: &mut Taken<M>) {
         let mut next = 0;
         while let Some(Floating { index, parent, against }) = taken.floats.get(next).copied() {
             next += 1;
@@ -57,7 +92,7 @@ impl<M: Clone + 'static> Tree<M> {
             let corner = float.place(&against, node.size, &within);
             let at = taken.layout.count();
             self.emit(index, parent, None, 0, corner, [bounds; 2], taken);
-            taken.layout.float(at);
+            taken.layout.float(at, on);
         }
     }
 
@@ -143,8 +178,13 @@ impl<M: Clone + 'static> Tree<M> {
             if !below.placed || matches!(below.kind, Kind::Hole) {
                 continue;
             }
+            if below.gist.has(Mark::Panel) {
+                let written = taken.layout.count();
+                taken.panels.push((Floating { index: *child, parent: Some(at), against: rect }, written));
+                continue;
+            }
             if below.style.float.is_some() {
-                taken.floats.push(Floating { index: *child, parent: Some(at), against: rect });
+                taken.floats.push(Floating { index: *child, parent: Some(at), against: shown(taken.layout, at) });
                 continue;
             }
             let (stays_x, stays_y) = below.pinned;

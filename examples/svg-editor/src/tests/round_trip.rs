@@ -154,7 +154,7 @@ fn painted(text: &str) -> Vec<u8> {
     let window = Window { corner: document.page().origin(), scale: 1.0, width: 40, height: 40 };
     let frame = Renderer::new(Typefaces::none()).draw(&Job { revision: 1, document, window, split: None });
     assert_eq!(frame.problem, None);
-    frame.below.canvas.picture().data.clone()
+    frame.below.canvas.pixmap().data.clone()
 }
 
 #[test]

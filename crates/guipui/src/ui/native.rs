@@ -43,7 +43,8 @@ impl<M: Clone + 'static> Ui<M> {
         let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
         let moved = |index: usize| moved.as_ref().map(|moved| &moved[index]);
         let scope = self.scope();
-        let found = self.layout.marked(Mark::Native).filter_map(|(index, node)| {
+        let found = self.layout.marked(Mark::Native).filter(|(index, _)| self.layout.panel_of(*index).is_none());
+        let found = found.filter_map(|(index, node)| {
             let native = node.native.clone().filter(|_| self.tree.natives.have(&node.native))?;
             let rect = shown(&node.rect, moved(index));
             let seen = shown(&node.visible_rect(), moved(index));

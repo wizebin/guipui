@@ -1,5 +1,5 @@
 use glam::Vec3;
-use guipui::element::{Element, viewport};
+use guipui::element::{Element, image};
 use guipui::geometry::Size;
 use guipui::paint::Color;
 use guipui::paint::image::{ImageId, Pixmap};
@@ -83,7 +83,7 @@ fn drawn(model: &Model, player: &Player, view: &View) -> Option<Pixmap> {
     stage.draw(&target, (SIDE, SIDE), model, &player.pose(model), view);
     let mut renderer = Renderer::new(device, queue, FORMAT);
     renderer.set_texture(ImageId(1), target);
-    let root: Element<()> = viewport(ImageId(1));
+    let root: Element<()> = image(ImageId(1), Size::ZERO).fill();
     let commands = Ui::new(Size::new(SIDE as f32, SIDE as f32), root).display_list();
     Some(renderer.draw_to_pixmap(&commands, &Fonts::new(), SIDE, SIDE, 1.0))
 }

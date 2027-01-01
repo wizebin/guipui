@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use crate::element::TextContent;
 use crate::geometry::{Point, Rect, Size};
+use crate::paint::canvas::Canvas;
 use crate::paint::display::{DrawCommand, Layered};
 use crate::paint::frost::Frost;
 use crate::paint::image::{ImageId, ImageSource, Pixmap, Textures, snap};
@@ -118,7 +119,7 @@ pub(crate) fn encode(channel: f32) -> u8 {
     value
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PixelRect {
     pub left: i32,
     pub top: i32,
@@ -127,6 +128,14 @@ pub struct PixelRect {
 }
 
 impl PixelRect {
+    pub fn whole(picture: &Pixmap) -> PixelRect {
+        PixelRect { left: 0, top: 0, right: picture.width as i32, bottom: picture.height as i32 }
+    }
+
+    pub fn area(&self) -> u64 {
+        if self.is_empty() { 0 } else { (self.right - self.left) as u64 * (self.bottom - self.top) as u64 }
+    }
+
     pub fn rect(&self) -> Rect {
         let (width, height) = ((self.right - self.left).max(0), (self.bottom - self.top).max(0));
         Rect::new(self.left as f32, self.top as f32, width as f32, height as f32)
@@ -150,6 +159,20 @@ impl PixelRect {
         let (left, top) = (self.left.max(other.left), self.top.max(other.top));
         let (right, bottom) = (self.right.min(other.right), self.bottom.min(other.bottom));
         PixelRect { left, top, right: right.max(left), bottom: bottom.max(top) }
+    }
+
+    /// What has both in it. An empty one is nowhere.
+    pub fn union(&self, other: &PixelRect) -> PixelRect {
+        match (self.is_empty(), other.is_empty()) {
+            (true, _) => *other,
+            (_, true) => *self,
+            _ => PixelRect {
+                left: self.left.min(other.left),
+                top: self.top.min(other.top),
+                right: self.right.max(other.right),
+                bottom: self.bottom.max(other.bottom),
+            },
+        }
     }
 }
 
@@ -938,11 +961,13 @@ impl Target<'_> {
                 Some(texture) => texture,
                 None => return,
             },
-            ImageSource::Brought { .. } => return,
-            ImageSource::Canvas { canvas, .. } => {
-                raster = canvas.shown(across, down, self.scale * detail);
-                &raster
-            }
+            ImageSource::Picture { picture, .. } => match Canvas::of(picture) {
+                Some(canvas) => {
+                    raster = canvas.shown(across, down, self.scale * detail);
+                    &raster
+                }
+                None => return,
+            },
             ImageSource::Asset { path, .. } | ImageSource::Tiled { path, .. } => {
                 match textures.get(&ImageId::asset(path)) {
                     Some(texture) => texture,

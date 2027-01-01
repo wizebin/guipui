@@ -12,7 +12,7 @@ use guipui::platform::Preferences;
 use guipui::style::{Align, Justify};
 use guipui::ui::Ui;
 use guipui_widgets::bars::{BarItem, BarsProps, bars};
-use guipui_widgets::controls::{Tone, button, panel};
+use guipui_widgets::controls::{Tone, button, card};
 use guipui_widgets::dialog::dialog;
 use guipui_widgets::icons::Icon;
 use guipui_widgets::theme::Theme;
@@ -106,7 +106,7 @@ impl NativeViews {
             .border(1.0, theme.line)
             .color(theme.text)
             .on_input(Message::Typed);
-        let line = |words: String| panel(theme).child(text(words).color(theme.text));
+        let line = |words: String| card(theme).child(text(words).color(theme.text));
         scroll()
             .key("feed")
             .fill()
@@ -114,13 +114,13 @@ impl NativeViews {
             .gap(12)
             .child(field)
             .child(
-                panel(theme)
+                card(theme)
                     .gap(10)
                     .child(text("A page, which scrolls before the feed does").color(theme.text))
                     .child(column().height(260).radius(theme.radius).clip().child(self.web("small-page"))),
             )
             .child(
-                panel(theme)
+                card(theme)
                     .gap(10)
                     .child(text("A map, which every drag on it is for").color(theme.text))
                     .child(row().gap(8).children(places))

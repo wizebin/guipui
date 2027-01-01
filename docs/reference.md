@@ -257,6 +257,7 @@ a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, s
 - `Canvas::new(width, height)` has pixels of its own and is stretched over whatever box it's shown in.
   `it.draw(|painter| ..)` draws into it at any time; build the interface again afterwards so the change shows. A copy of a `Canvas`
   is the same canvas, and only equal to its copies.
+- `Canvas::from(pixmap)` begins with a picture in it, `it.write(x, y, &pixmap)` puts one in place of a part, and `it.pixmap()` is what it has.
 - `painted(deps, paint)` is painted on demand at exactly the pixels it's shown at, in logical units, by
   `paint(painter, &deps)`. It keeps its picture across rebuilds, painting again only when its size or the screen's
   density changes or a rebuild brings different `deps`. `paint` is a plain `fn`, so it can't capture anything:
@@ -270,11 +271,15 @@ a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, s
 - Follow the pointer over one with `.on_pointer(..)`, whose event carries where it is within the element.
 
 `strokes(all)` draws lines and curves on the GPU, for those that move or that there are many of. `drawn(deps, draw)` of `guipui-2d` has
-sprites and shapes there as well, and its namesake in `guipui_wgpu::draws` whatever you draw with wgpu. Or
-`viewport(id)` shows what the application draws there itself: see the guide. `native(name, given)` has a view of the phone's or the Mac's own there:
+sprites and shapes there as well, and `raw` and `drawn_by` in `guipui_wgpu::draws` whatever you draw with wgpu.
+`native(name, given)` has a view of the phone's or the Mac's own there:
 see [native.md](native.md#views-of-the-systems-own).
 
-A canvas that changes is painted and sent to the GPU again whole; one that doesn't costs next to nothing after its first frame. So
+A canvas, a scene, a model and a `Panel` are each a `Picture`. `picture(&it)` shows one in the page, `Sheet::shown` on a sprite and `Cover::shown`
+on a model: see [the guide](guide.md#pictures). `panel(&screen)` is a part of the page that shows on a `Panel`, to be pressed, typed in and
+read there, as on [a computer in a 3D world](guide.md#panels).
+
+Only the part of a canvas that was drawn on is sent to the GPU again, or all of it in Bevy and for one that's `painted`. One that doesn't change costs next to nothing after its first frame. So
 many small ones that all change cost more than one large one. [What costs most](guide.md#what-costs-most) has numbers.
 
 `guipui-bevy`'s parity tests render scenes on the GPU and the CPU and require every pixel to match within 3 levels of
@@ -320,7 +325,7 @@ shows one, and [guide.md](guide.md#menus-and-shortcuts) puts them in menus with 
 read with `theme(cx)`, which without one follows the system. Controls with nothing of their own to remember are functions that return an element the app
 finishes off: `button(&theme, "Save", Tone::Primary).on_press(Msg::Save)`, `field(&theme, value).on_change(..)`,
 `icon_button`, `checkbox`, `radio`, `switch`, `segmented`, `stepper`, `slider(&theme, fraction, callback)`,
-`stepped_slider(&theme, value, steps, callback)`, `number_field(props)`, which is typed or dragged by its name, `progress_bar(&theme, done, label)`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `panel`, `divider`. `menu(&theme, items)` is a
+`stepped_slider(&theme, value, steps, callback)`, `number_field(props)`, which is typed or dragged by its name, `progress_bar(&theme, done, label)`, `progress_ring`, `spinner`, `level_meter`, `badge`, `avatar`, `icon`, `tabs`, `caption`, `form_row`, `card`, `divider`. `menu(&theme, items)` is a
 menu's box and lines, `popup(content, float, close)` floats anything with focus held inside and closing on a press
 outside or `Back`, and `dialog(&theme, title, body, close)` dims and blocks everything behind it, commands
 and shortcuts too, but for commands that only read. It's as wide as `Theme::dialog_width`, 420 unless set, and one too tall for the window scrolls. `close` is done by

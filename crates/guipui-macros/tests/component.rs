@@ -47,7 +47,7 @@ fn components_send_messages() {
 }
 
 #[component]
-fn panel(cx: &mut Cx, heading: &'static str, children: Vec<Element<Msg>>) -> Element<Msg> {
+fn folding(cx: &mut Cx, heading: &'static str, children: Vec<Element<Msg>>) -> Element<Msg> {
     let open = cx.state("open", || true);
     rsx! {
         <column>
@@ -60,10 +60,10 @@ fn panel(cx: &mut Cx, heading: &'static str, children: Vec<Element<Msg>>) -> Ele
 #[test]
 fn local_state_rerenders_the_component() {
     let mut ui = ui(rsx! {
-        <panel heading="Party">
+        <folding heading="Party">
             <text>"Fern"</text>
             {Some(text("Moss"))}
-        </panel>
+        </folding>
     });
     assert_eq!(ui.visible_texts(), vec!["Party", "Fern", "Moss"]);
     let response = ui.click_key("toggle");
@@ -75,7 +75,7 @@ fn local_state_rerenders_the_component() {
 
 #[test]
 fn children_always_rerender() {
-    let first = PanelProps { heading: "A", children: Vec::new() };
+    let first = FoldingProps { heading: "A", children: Vec::new() };
     assert!(first != first.clone(), "children can't be compared");
 }
 

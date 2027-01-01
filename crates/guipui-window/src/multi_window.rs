@@ -7,7 +7,6 @@ use guipui::element::Element;
 #[cfg(not(target_arch = "wasm32"))]
 use guipui::geometry::Insets;
 use guipui::geometry::{Rect, Size};
-use guipui::paint::image::ImageId;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 #[cfg(windows)]
@@ -18,8 +17,7 @@ use winit::monitor::MonitorHandle;
 use crate::pane::Pane;
 #[cfg(target_os = "macos")]
 use crate::system::macos::screens;
-use crate::viewport::Shown;
-use crate::{Request, Viewport, Window};
+use crate::{Request, Window};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Display {
@@ -190,12 +188,6 @@ impl<M: Clone + 'static> Windows<M> {
             self.close(name);
         } else if let Some(pane) = self.pane(name) {
             pane.asked.push(request);
-        }
-    }
-
-    pub fn show_viewport(&mut self, name: &str, id: ImageId, viewport: Box<dyn Viewport>) {
-        if let Some(pane) = self.pane(name) {
-            pane.viewports.push(Shown::new(id, viewport));
         }
     }
 

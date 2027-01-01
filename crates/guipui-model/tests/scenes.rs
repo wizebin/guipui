@@ -2,16 +2,16 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
-use guipui::element::{Element, viewport};
+use guipui::element::{Element, image};
 use guipui::geometry::Size;
 use guipui::paint::Color;
 use guipui::paint::image::{ImageId, Pixmap};
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
+use guipui_model::cover::Cover;
 use guipui_model::light::{Fog, Lamp, Reach, Shadows, Sky, Sun};
 use guipui_model::mesh::{Mesh, Surface};
 use guipui_model::model::Model;
-use guipui_model::picture::Picture;
 use guipui_model::scene::{Camera, Lens, Placed, Scene};
 use guipui_model::stage::{SAMPLES, Stage};
 use guipui_wgpu::{Renderer, headless};
@@ -43,7 +43,7 @@ fn drawn_with(samples: u32, scenes: &[Scene]) -> Option<Pixmap> {
     }
     let mut renderer = Renderer::new(device, queue, FORMAT);
     renderer.set_texture(ImageId(1), target);
-    let root: Element<()> = viewport(ImageId(1));
+    let root: Element<()> = image(ImageId(1), Size::ZERO).fill();
     let commands = Ui::new(Size::new(SIDE as f32, SIDE as f32), root).display_list();
     Some(renderer.draw_to_pixmap(&commands, &Fonts::new(), SIDE, SIDE, 1.0))
 }
@@ -192,7 +192,7 @@ fn fog_hides_what_is_far_but_not_what_it_leaves_alone() {
     }
 }
 
-fn tile(picture: &Arc<Picture>, surface: impl Into<Surface>) -> Model {
+fn tile(picture: &Arc<Cover>, surface: impl Into<Surface>) -> Model {
     let corners = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(x, z)| Vec3::new(x, 0.0, z));
     Model::from(Mesh::default().face(&corners, surface).pictured(picture))
 }
@@ -200,7 +200,7 @@ fn tile(picture: &Arc<Picture>, surface: impl Into<Surface>) -> Model {
 #[test]
 fn a_picture_is_the_right_way_up_and_has_holes_where_it_is_clear() {
     let (red, blue) = ([230, 10, 10, 255], [10, 10, 255, 255]);
-    let picture = Arc::new(Picture::new(2, 2, [red, blue, [0; 4], red].concat()).sharp());
+    let picture = Arc::new(Cover::new(2, 2, [red, blue, [0; 4], red].concat()).sharp());
     let tile = tile(&picture, Color::WHITE);
     let sees = Placed::new(&tile, tile.rest()).at(Vec3::Y * 2.0);
     let white = slab(0.0);
@@ -217,7 +217,7 @@ fn a_picture_is_the_right_way_up_and_has_holes_where_it_is_clear() {
 
 #[test]
 fn bumps_lean_the_way_they_were_painted_however_it_is_turned() {
-    let towards_right = Arc::new(Picture::new(1, 1, vec![255; 4]).bumps(vec![218, 128, 218, 255]));
+    let towards_right = Arc::new(Cover::new(1, 1, vec![255; 4]).bumps(vec![218, 128, 218, 255]));
     let tile = tile(&towards_right, Color::WHITE);
     let sun = Sun { toward: Vec3::new(1.0, 0.4, 0.0), ..Sun::default() };
     let placed = |x: f32| Placed::new(&tile, tile.rest()).at(Vec3::X * x);
@@ -280,7 +280,7 @@ fn an_outline_shows_only_where_something_else_hides_it() {
 
 #[test]
 fn a_picture_always_faces_the_camera() {
-    let picture = Arc::new(Picture::new(1, 1, vec![230, 10, 10, 255]));
+    let picture = Arc::new(Cover::new(1, 1, vec![230, 10, 10, 255]));
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let surface = Surface { unlit: true, ..Color::WHITE.into() };
     let sprite = Model::from(Mesh::default().face(&corners, surface).pictured(&picture));

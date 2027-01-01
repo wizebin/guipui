@@ -270,6 +270,7 @@ mac_view("web", |main, _teller| Page(unsafe { WKWebView::new(main) }));
 - The wheel is for what the element is in wherever the view passes it on, as most that don't scroll do. A `WKWebView` keeps it, even at its
   page's end.
 - A window drawn without a GPU shows what's in the element.
+- On a [`Panel`](guide.md#panels) it isn't shown, and its place is empty.
 
 ## On a desk, and in a test
 

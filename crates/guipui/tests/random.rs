@@ -7,11 +7,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use guipui::component::{Cx, component};
 use guipui::element::{
-    Code, Element, column, grid, hscroll, input, list, native, row, scroll, stack, text, tiles, uneven_list, wrap,
+    Code, Element, column, grid, hscroll, input, list, native, panel, picture, row, scroll, stack, text, tiles,
+    uneven_list, wrap,
 };
 use guipui::event::{Direction, Event, Key, Modifiers, PointerButton, PointerId, PointerKind};
-use guipui::geometry::{Point, Size};
+use guipui::geometry::{Point, Rect, Size};
 use guipui::native::Natives;
+use guipui::paint::panel::Panel;
+use guipui::paint::picture::Picture;
+use guipui::paint::projection::Projection;
 use guipui::paint::{Color, Outline, Paint, Transform};
 use guipui::style::{Align, Float, Justify, Length};
 use guipui::text::fonts::Fonts;
@@ -299,6 +303,7 @@ fn made(spec: &Spec) -> Element<()> {
         6..12 => element.on_appear(0.1, ()),
         12..18 => element.on_key_change(|_| ()),
         18..24 => element.on_scrolled(|_| ()),
+        24..32 => element.drag_item("item"),
         _ => element,
     };
     match looks[7] {
@@ -353,6 +358,28 @@ fn rects(ui: &mut Ui<()>, repeats: bool) -> Vec<String> {
 
 fn page(dice: &mut Dice, unique: &mut usize, repeats: bool) -> Spec {
     Spec { kind: 3, ..spec(dice, 4, unique, repeats) }
+}
+
+/// Some of it on a panel, which a scene shows at a slant.
+struct Room {
+    screen: Panel,
+    world: Picture,
+}
+
+impl Room {
+    fn new() -> Room {
+        let (screen, world) = (Panel::new(300, 200), Picture::new(()));
+        let place = Projection([0.7, 0.1, 0.1, 0.0, 0.8, 0.1, 0.1, 0.0, 1.0]);
+        world.set_shows([(Picture::from(&screen), place, Rect::new(0.0, 0.0, 1.0, 0.9))]);
+        Room { screen, world }
+    }
+
+    fn made(&self, spec: &Spec) -> Element<()> {
+        let (there, here) = spec.inside.split_at(spec.inside.len().div_ceil(2));
+        let there = column().children(there.iter().map(made));
+        let around = Spec { inside: here.to_vec(), ..spec.clone() };
+        stack().fill().child(picture(&self.world).fill()).child(made(&around)).child(panel(&self.screen).child(there))
+    }
 }
 
 fn kept_matches_fresh(repeats: bool, measure: Option<Fonts>) {
@@ -423,8 +450,18 @@ fn happens(ui: &mut Ui<()>, dice: &mut Dice) {
 
 #[test]
 fn nothing_that_happens_panics() {
+    never_panics(made);
+}
+
+#[test]
+fn nor_does_it_with_a_panel() {
+    let room = Room::new();
+    never_panics(|spec| room.made(spec));
+}
+
+fn never_panics(made: impl Fn(&Spec) -> Element<()>) {
     let fonts = fonts();
-    for seed in seeds(150) {
+    for seed in seeds(300) {
         let done = catch_unwind(AssertUnwindSafe(|| {
             let (mut dice, mut unique) = (Dice::new(seed), 0);
             let mut now = page(&mut dice, &mut unique, true);
@@ -452,6 +489,16 @@ fn nothing_that_happens_panics() {
 
 #[test]
 fn whatever_happens_it_is_as_though_it_were_new() {
+    stays_as_new(made);
+}
+
+#[test]
+fn so_it_is_with_a_panel() {
+    let room = Room::new();
+    stays_as_new(|spec| room.made(spec));
+}
+
+fn stays_as_new(made: impl Fn(&Spec) -> Element<()>) {
     let late = include_bytes!("fonts/ComicNeue-Bold.ttf");
     for seed in seeds(300) {
         let (mut dice, mut unique) = (Dice::new(seed), 0);

@@ -1,16 +1,13 @@
 use std::f32::consts::PI;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use guipui::event::{PointerEvent, PointerPhase};
 use guipui::geometry::Point;
 use guipui::paint::Color;
-use guipui::paint::image::ImageId;
 use guipui_model::model::Model;
 use guipui_model::player::Player;
-use guipui_model::stage::{Stage, View};
-use guipui_window::{VIEWPORT_FORMAT, Viewport, ViewportFrame};
-
-pub const PICTURE: ImageId = ImageId(1);
+use guipui_model::stage::View;
+use guipui_wgpu::draws::{Draws, Gpu, Place};
 
 /// A clip and what its button says.
 pub type Move = (&'static str, &'static str);
@@ -45,13 +42,19 @@ pub const KINDS: [Kind; 3] = [
     },
 ];
 
+static MODELS: [OnceLock<Option<Arc<Model>>>; KINDS.len()] = [const { OnceLock::new() }; KINDS.len()];
+
+/// Read once, when it's first wanted.
+pub fn model(kind: usize) -> Option<Arc<Model>> {
+    MODELS[kind].get_or_init(|| Model::read(KINDS[kind].file).ok().map(Arc::new)).clone()
+}
+
 const PACE: f32 = 0.011;
 const DRAG: f32 = 3.0;
 const STILL: f32 = 0.02;
 const PRESS: f32 = 6.0;
 
 struct Keeping {
-    models: [Option<Arc<Model>>; KINDS.len()],
     shown: usize,
     player: Player,
     looping: &'static str,
@@ -63,17 +66,18 @@ struct Keeping {
     dragged: Point,
     held: Option<Point>,
     gone: f32,
-    changed: bool,
+    /// Of the window, when it last moved on.
+    frame: u64,
+    changes: u64,
 }
 
-/// The creature on show, shared between the page that says what it does and the viewport that draws it.
+/// The creature on show, shared between the page that says what it does and what draws it.
 #[derive(Clone)]
 pub struct Creature(Arc<Mutex<Keeping>>);
 
 impl Default for Creature {
     fn default() -> Creature {
         Creature(Arc::new(Mutex::new(Keeping {
-            models: Default::default(),
             shown: 0,
             player: Player::default(),
             looping: "",
@@ -86,7 +90,8 @@ impl Default for Creature {
             dragged: Point::ZERO,
             held: None,
             gone: 0.0,
-            changed: true,
+            frame: 0,
+            changes: 0,
         })))
     }
 }
@@ -98,12 +103,8 @@ impl PartialEq for Creature {
 }
 
 impl Keeping {
-    fn model(&mut self) -> Option<Arc<Model>> {
-        let shown = self.shown;
-        if self.models[shown].is_none() {
-            self.models[shown] = Model::read(KINDS[shown].file).ok().map(Arc::new);
-        }
-        self.models[shown].clone()
+    fn model(&self) -> Option<Arc<Model>> {
+        model(self.shown)
     }
 
     fn step(&mut self, passed: f32) -> bool {
@@ -145,7 +146,9 @@ impl Creature {
         if keeping.shown != shown {
             keeping.player = Player::default();
         }
-        keeping.changed |= !same || keeping.background != background;
+        if !same || keeping.playing != playing || keeping.background != background {
+            keeping.changes += 1;
+        }
         (keeping.shown, keeping.looping, keeping.playing) = (shown, looping, playing);
         keeping.background = background;
         let clip = keeping.model().and_then(|model| model.find(looping));
@@ -172,6 +175,7 @@ impl Creature {
     /// Turns it as it's dragged. A press that doesn't move it makes it do its trick.
     pub fn follow(&self, event: &PointerEvent) {
         let mut keeping = self.keeping();
+        keeping.changes += 1;
         match event.phase {
             PointerPhase::Down => {
                 (keeping.held, keeping.gone) = (Some(event.position), 0.0);
@@ -195,43 +199,38 @@ impl Creature {
             }
         }
     }
-
-    pub fn viewport(&self) -> Box<dyn Viewport> {
-        Box::new(Pen { creature: self.clone(), stage: None })
-    }
 }
 
-struct Pen {
-    creature: Creature,
-    stage: Option<Stage>,
-}
-
-impl Viewport for Pen {
-    fn draw(&mut self, frame: &ViewportFrame) -> bool {
-        if frame.new_device {
-            self.stage = None;
-        }
-        let mut keeping = self.creature.keeping();
-        let moving = keeping.step(frame.seconds);
-        let changed = std::mem::take(&mut keeping.changed);
-        if !(moving || changed || frame.fresh) {
-            return false;
-        }
+impl Draws for Creature {
+    fn draw(&self, gpu: &Gpu, place: &Place) -> bool {
+        let mut keeping = self.keeping();
+        // Shown in two sizes it's drawn twice in a frame.
+        let passed = if keeping.frame == place.frame { 0.0 } else { place.seconds };
+        keeping.frame = place.frame;
+        let moving = keeping.step(passed);
         let Some(model) = keeping.model() else { return false };
         let view = View { turn: keeping.turn, tilt: keeping.tilt, zoom: 1.2, background: keeping.background };
-        let stage = self.stage.get_or_insert_with(|| Stage::new(frame.device, frame.queue, VIEWPORT_FORMAT));
-        let size = (frame.width, frame.height);
-        stage.draw(frame.target, size, &model, &keeping.player.pose(&model), &view);
+        let pose = keeping.player.pose(&model);
+        drop(keeping);
+        view.draw(gpu, place, &model, &pose);
         moving
+    }
+
+    fn drawn_from(&self) -> u64 {
+        self.keeping().changes
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use guipui::element::row;
     use guipui::event::{PointerEvent, PointerPhase};
-    use guipui::geometry::Point;
+    use guipui::geometry::{Point, Size};
     use guipui::paint::Color;
+    use guipui::ui::Ui;
     use guipui_model::model::Model;
+    use guipui_wgpu::draws::{FORMAT, drawn_by};
+    use guipui_wgpu::{Renderer, headless};
 
     use super::{Creature, KINDS};
 
@@ -248,6 +247,24 @@ mod tests {
         let model = keeping.model().unwrap();
         let (now, wanted) = (keeping.player.pose(&model), model.pose(model.find("idle").unwrap(), 0.5));
         assert!(now.joints.iter().zip(&wanted.joints).all(|(one, two)| one.place.distance(two.place) < 1e-3));
+    }
+
+    #[test]
+    fn one_shown_twice_moves_no_faster() {
+        let Some((device, queue)) = headless() else { return };
+        let mut renderer = Renderer::new(device, queue, FORMAT);
+        let mut reached = |sizes: &[f32]| {
+            let creature = Creature::default();
+            creature.show(0, "idle", true, Color::BLACK);
+            let all = sizes.iter().map(|side| drawn_by::<(), _>(creature.clone()).size(*side, *side));
+            let mut ui = Ui::new(Size::new(100.0, 100.0), row().children(all));
+            for _ in 0..30 {
+                renderer.draw_pictures(&ui.display_list(), 1.0, FRAME);
+            }
+            let keeping = creature.keeping();
+            keeping.player.pose(&keeping.model().unwrap())
+        };
+        assert_eq!(reached(&[20.0]), reached(&[20.0, 30.0]));
     }
 
     #[test]

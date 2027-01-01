@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use guipui::component::Cx;
 use guipui::element::{Element, canvas, svg};
-use guipui::geometry::Point;
 use guipui::paint::canvas::Canvas;
 use guipui::paint::image::{Pixmap, Svg};
 use guipui::style::Align;
@@ -19,10 +18,7 @@ fn leaf() -> Option<Arc<Svg>> {
 }
 
 fn hills() -> Canvas {
-    let Ok(picture) = Pixmap::decode(HILLS) else { return Canvas::new(1, 1) };
-    let shown = Canvas::new(picture.width, picture.height);
-    shown.draw(|painter| painter.picture(&picture, Point::ZERO));
-    shown
+    Pixmap::decode(HILLS).map_or_else(|_| Canvas::new(1, 1), Canvas::from)
 }
 
 #[component]

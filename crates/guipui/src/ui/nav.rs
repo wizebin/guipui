@@ -85,7 +85,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     fn shown(&self, index: usize) -> Rect {
         let node = &self.layout.nodes[index];
-        node.rect.clamp_into(&node.clip)
+        self.part_inside(index, node.rect.clamp_into(&node.clip))
     }
 
     fn ahead(&self, from: usize, members: &[usize], direction: Direction, cone_only: bool) -> Option<usize> {
@@ -94,11 +94,13 @@ impl<M: Clone + 'static> Ui<M> {
         let region = self.region_of(from);
         let inside = |index: usize| region.is_some_and(|region| self.layout.is_within(index, region));
         let best = |within: bool| {
-            let from_rect = if within { nodes[from].rect } else { self.shown(from) };
+            let placed =
+                |index: usize| if within { self.part_inside(index, nodes[index].rect) } else { self.shown(index) };
+            let from_rect = placed(from);
             let pool = members.iter().copied().filter(|index| *index != from && inside(*index) == within);
             pool.filter_map(|index| {
                 let hidden = nodes[index].visible_rect() != nodes[index].rect;
-                let to = if within { nodes[index].rect } else { self.shown(index) };
+                let to = placed(index);
                 let (score, in_cone) = nav_score(direction, &from_rect, &to)?;
                 let cross = axis.other();
                 let drift = (cross.of(to.center()) - cross.of(from_rect.center())).abs();
@@ -117,7 +119,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn reach(&self, index: usize, direction: Direction) -> f32 {
-        let along = direction.axis().of(self.layout.nodes[index].rect.center());
+        let along = direction.axis().of(self.part_inside(index, self.layout.nodes[index].rect).center());
         if direction.forward() { along } else { -along }
     }
 

@@ -1,7 +1,7 @@
 use crate::geometry::Rect;
 use crate::id::NodeId;
 use crate::paint::display::{paint_of, transforms};
-use crate::paint::{Corners, Material};
+use crate::paint::{BlurMaterial, Corners};
 use crate::ui::Ui;
 use crate::ui::layout::marks::Mark;
 
@@ -10,7 +10,7 @@ use crate::ui::layout::marks::Mark;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DesktopBlur {
     pub id: NodeId,
-    pub material: Material,
+    pub material: BlurMaterial,
     /// As it's shown, in the window.
     pub rect: Rect,
     pub corners: Corners,
@@ -32,7 +32,8 @@ impl<M: Clone + 'static> Ui<M> {
                 Some(moved) if !rect.is_empty() => moved[index].bounds(rect),
                 _ => Some(*rect),
             };
-            let found = self.layout.marked(Mark::Blurs).filter_map(|(index, node)| {
+            let found = self.layout.marked(Mark::Blurs).filter(|(index, _)| self.layout.panel_of(*index).is_none());
+            let found = found.filter_map(|(index, node)| {
                 let material = node.paint.desktop_blur?;
                 let (rect, seen) = (shown(index, &node.rect)?, shown(index, &node.visible_rect())?);
                 let paint = paint_of(node, interaction);

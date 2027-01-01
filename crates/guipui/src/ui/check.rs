@@ -69,6 +69,7 @@ fn props_differ(kept: &Props, fresh: &Props) -> Difference {
             place,
             entry,
             native,
+            panel,
             inset
         },
         there { motion, part_motion, effect },
@@ -92,6 +93,7 @@ fn nodes_differ<M>(kept: &Node<M>, fresh: &Node<M>) -> Difference {
             pinned_x,
             pinned_y,
             floating,
+            afloat_on,
             disabled,
             dims,
             extent,
@@ -169,7 +171,7 @@ impl<M: Clone + 'static> Ui<M> {
         let before = told(&self.layout);
         let fresh = self.tree.anew(&self.root, over.as_ref(), pass);
         let mut layout = Layout::default();
-        fresh.snapshot(self.size, rooms, &offsets, self.pixel_snap, &mut layout);
+        fresh.snapshot(self.size, rooms, &offsets, self.pixel_snap, &mut layout, self.menu_target());
         let fresh = layout;
         match layouts_differ(&self.layout, &fresh) {
             Some(why) => Err(why),
@@ -196,7 +198,7 @@ impl<M: Clone + 'static> Ui<M> {
             let outer = node.drawn_in().map_or(Projection::IDENTITY, |parent| whole[parent]);
             let own = self.with_interaction(|interaction| pose_of(node, interaction));
             whole.push(own.map_or(outer, |own| own.transform.projection(&node.rect).then(outer)));
-            let found = moved.as_ref().map_or(Projection::IDENTITY, |moved| moved[index]);
+            let found = moved.as_ref().map_or(Projection::IDENTITY, |moved| *moved.inside(index));
             if found != whole[index] && !format!("{found:?}").contains("NaN") {
                 return Err(format!("node {index} is moved by {:?}, and is taken to be by {found:?}", whole[index]));
             }
@@ -208,9 +210,10 @@ impl<M: Clone + 'static> Ui<M> {
                 None => node.contains(point),
                 Some(moved) => self.shows_at(moved, *index, point),
             };
-            let nodes = self.layout.nodes.iter().enumerate();
+            let nodes = self.layout.nodes[self.layout.all_on(None)].iter().enumerate();
             let whole = nodes.rev().find(under).map(|(index, _)| index);
-            if self.hit(point, |_| true) != whole {
+            let found = self.hit(point, |_| true);
+            if found != whole && found.is_none_or(|found| self.layout.panel_of(found).is_none()) {
                 return Err(format!("{whole:?} is at {point:?}, and isn't found there"));
             }
         }

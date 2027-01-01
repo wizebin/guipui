@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(fs::read_dir(folder.path()).expect("it lists").count(), 2, "nothing else is left behind");
         assert_eq!(read_png(&first.path), Some(fake.display(1).expect("a display is taken")));
         assert_eq!((first.thumb.width, first.thumb.height), (2880, 1800));
-        assert_eq!((first.thumb.canvas.picture().width, first.thumb.canvas.picture().height), (640, 400));
+        assert_eq!((first.thumb.canvas.pixmap().width, first.thumb.canvas.pixmap().height), (640, 400));
     }
 
     #[test]

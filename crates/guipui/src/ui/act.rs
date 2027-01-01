@@ -216,10 +216,12 @@ impl<M: Clone + 'static> Ui<M> {
         let index = self.layout.index.get(&id).copied()?;
         let node = &self.layout.nodes[index];
         if let Some(entry) = &node.entry {
+            let area = entry.lines_area.translate(Point::new(node.rect.x, node.rect.y));
             return Some(TextLayout {
+                shown: self.shown_at(index, area),
                 text: entry.text.to_string(),
                 lines: entry.lines.clone(),
-                area: entry.lines_area.translate(Point::new(node.rect.x, node.rect.y)),
+                area,
                 anchor: entry.anchor,
                 caret: entry.caret,
             });
@@ -232,7 +234,9 @@ impl<M: Clone + 'static> Ui<M> {
         let scroll = self.editing().filter(|editing| editing.id == id).map_or(Point::ZERO, |editing| editing.scroll);
         let size = content.text.size;
         let top = if content.multiline { inner.y } else { inner.y + ((inner.height - size) * 0.5).max(0.0) };
+        let area = Rect::new(inner.x - scroll.x, top - scroll.y, inner.width, inner.height);
         Some(TextLayout {
+            shown: self.shown_at(index, area),
             text: if content.is_empty() { String::new() } else { content.shown().text.to_string() },
             anchor: content.shown_index(anchor),
             caret: content.shown_index(caret),
@@ -241,7 +245,7 @@ impl<M: Clone + 'static> Ui<M> {
             } else {
                 view.into_lines()
             },
-            area: Rect::new(inner.x - scroll.x, top - scroll.y, inner.width, inner.height),
+            area,
         })
     }
 
@@ -260,6 +264,9 @@ impl<M: Clone + 'static> Ui<M> {
         let seen = node.rect.intersect(&node.own_clip());
         let point = at.map_or(seen.center(), |at| Point::new(node.rect.x + at.x, node.rect.y + at.y));
         if !seen.contains(point) {
+            return Err(Refusal::Hidden);
+        }
+        if self.shown_rect(index).is_empty() {
             return Err(Refusal::Hidden);
         }
         let position = self.drawn_at(index, point);
@@ -281,7 +288,7 @@ impl<M: Clone + 'static> Ui<M> {
             }
             current = node.parent;
         }
-        match self.answering() {
+        match self.answering_on(self.layout.panel_of(index)) {
             Some(scope) if !self.layout.is_within(index, scope) => Err(Refusal::Blocked),
             _ => Ok(()),
         }
@@ -301,6 +308,10 @@ impl<M: Clone + 'static> Ui<M> {
         };
         // Focus can get to these whatever is drawn over them.
         if holds_focus() {
+            return Ok(());
+        }
+        // Nothing is over what no scene shows, which can be used all the same.
+        if self.layout.panel_of(index).is_some() && self.shown_rect(index).is_empty() {
             return Ok(());
         }
         let center = node.rect.intersect(&node.own_clip()).center();
@@ -401,7 +412,7 @@ impl<M: Clone + 'static> Ui<M> {
                 }
                 let before = self.focus;
                 let node = &self.layout.nodes[index];
-                let at = node.visible_rect().center();
+                let at = self.shown_rect(index).center();
                 if node.takes_focus() {
                     self.set_focus(Some(id));
                 }
@@ -544,7 +555,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(crate) fn drawn_at(&self, index: usize, point: Point) -> Point {
-        let moved = self.with_interaction(|interaction| crate::paint::display::transforms(&self.layout, interaction));
+        let moved = self.moved();
         moved.map_or(point, |moved| moved[index].apply(point).unwrap_or(point))
     }
 }

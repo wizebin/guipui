@@ -1,14 +1,15 @@
 use guipui::access::Role;
 use guipui::component::Cx;
-use guipui::element::{Element, column, stack, text, viewport, wrap};
+use guipui::element::{Element, column, stack, text, wrap};
 use guipui::event::{PointerEvent, PointerPhase};
 use guipui::style::Align;
 use guipui_macros::component;
+use guipui_wgpu::draws::drawn_by;
 use guipui_widgets::controls::{Tone, button, switch};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
-use crate::kit::creature::{Creature, KINDS, PICTURE};
+use crate::kit::creature::{Creature, KINDS};
 use guipui_widgets::choice::segmented;
 
 #[component]
@@ -43,7 +44,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         .height(340)
         .background(theme.raised)
         .on_pointer(follow)
-        .child(viewport(PICTURE))
+        .child(drawn_by(creature.clone()))
         .child(words);
     let creatures = KINDS.iter().enumerate().map(|(place, kind)| {
         let tone = if place == *shown.get() { Tone::Primary } else { Tone::Plain };

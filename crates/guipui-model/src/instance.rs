@@ -20,7 +20,8 @@ pub struct Instance {
     tint: [f32; 4],
     wash: [f32; 4],
     first_bone: u32,
-    fog: u32,
+    /// Whether fog hides it, and then whether its picture's colours have alpha multiplied in.
+    flags: u32,
     glow: f32,
     cut: f32,
     lamps: [u8; LAMPS_EACH],
@@ -35,11 +36,12 @@ pub fn as_light(Color { red, green, blue, alpha }: Color) -> [f32; 4] {
 impl Instance {
     /// Its colours come as light.
     pub fn new(placed: &Placed, first_bone: u32, [tint, wash]: [[f32; 4]; 2], lamps: [u8; LAMPS_EACH]) -> Instance {
+        let multiplied = placed.model.picture.as_ref().is_some_and(|picture| picture.shown.is_some());
         Instance {
             tint,
             wash,
             first_bone,
-            fog: u32::from(placed.fog),
+            flags: u32::from(placed.fog) | u32::from(multiplied) << 1,
             glow: placed.glow,
             cut: placed.cut.unwrap_or(UNCUT),
             lamps,

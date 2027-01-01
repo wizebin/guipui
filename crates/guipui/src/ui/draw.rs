@@ -1,9 +1,10 @@
 use crate::geometry::{Point, Rect};
 use crate::id::NodeId;
 use crate::paint::display::{
-    Affected, DrawCommand, Interaction, Moved, display_list, pose_of, redacted_list, settled_paint, transforms,
+    Affected, DrawCommand, Interaction, display_list, panel_list, pose_of, redacted_list, settled_paint,
 };
 use crate::paint::image::{Pixmap, Textures};
+use crate::paint::panel::Panel;
 use crate::paint::projection::Projection;
 use crate::paint::raster::rasterize;
 use crate::paint::shader::Overlay;
@@ -11,10 +12,9 @@ use crate::profile;
 use crate::profile::Phase;
 use crate::text::fonts::Fonts;
 use crate::text::line::parts;
-use crate::ui::layout::Content;
 use crate::ui::layout::marks::Mark;
+use crate::ui::layout::{Content, Node};
 use crate::ui::{Fade, Ui};
-use std::iter::successors;
 use std::ops::Range;
 
 const SETTLES: f64 = 0.1;
@@ -34,10 +34,8 @@ impl<M: Clone + 'static> Ui<M> {
         self.seen.values_mut().for_each(|seen| seen.settled = true);
         let timing = profile::time(Phase::List, "display list");
         let mut commands = self.with_interaction(|interaction| display_list(&self.layout, interaction));
-        commands.extend(self.lifted_marks());
-        commands.extend(self.touch_marks());
-        commands.extend(self.hint());
-        commands.extend(self.inspection());
+        commands.extend(self.drawn_over(None));
+        self.show_panels();
         drop(timing);
         commands.extend(self.drawn_panel());
         if let Some(overlay) = self.shown_overlay() {
@@ -47,6 +45,68 @@ impl<M: Clone + 'static> Ui<M> {
             commands.push(DrawCommand::PopEffect);
         }
         commands
+    }
+
+    /// What the interface itself puts over the window or a panel.
+    fn drawn_over(&self, panel: Option<usize>) -> Vec<DrawCommand> {
+        [self.lifted_marks(panel), self.touch_marks(panel), self.hint(panel), self.inspection(panel)].concat()
+    }
+
+    fn show_panels(&mut self) {
+        let mut shown: Vec<Panel> = Vec::new();
+        for (index, node) in self.layout.marked(Mark::Panel) {
+            let Some(on) = node.panel.as_ref().map(|mounted| &mounted.on) else { continue };
+            if shown.contains(on) {
+                log::warn!("a `Panel` shows only the first `panel` that's given it, and not {:?} too", node.key);
+                continue;
+            }
+            let mut commands = self.with_interaction(|interaction| {
+                panel_list(
+                    &self.layout,
+                    &Interaction { scale: on.scale(), editing: interaction.editing.clone(), ..*interaction },
+                    index,
+                )
+            });
+            commands.extend(self.drawn_over(Some(index)));
+            on.show(commands, self.measure.fonts(), self.measured, self.panels.by);
+            shown.push(on.clone());
+        }
+        self.panels.become_these(shown);
+    }
+
+    /// What has something on it, for a host that has to find the pictures in there. Ask after `display_list`.
+    pub fn panels(&self) -> &[Panel] {
+        self.panels.all()
+    }
+
+    pub(super) fn panels_now(&self) -> Vec<(usize, Projection, bool)> {
+        if !self.layout.has(Mark::Panel) {
+            return Vec::new();
+        }
+        let reached = |panel: usize| self.layout.nodes[panel].panel.as_ref().is_some_and(|mounted| mounted.reached);
+        let places = self.moved().map(|moved| moved.places_of_panels()).unwrap_or_default();
+        places.into_iter().map(|(panel, place)| (panel, place, reached(panel))).collect()
+    }
+
+    /// Whether what shows a panel has moved it since the pointer was last looked for there.
+    pub(super) fn panels_moved(&self) -> bool {
+        let any = self.layout.has(Mark::Panel) || !self.panel_places.is_empty();
+        any && !self.is_pressing() && self.panels_now() != self.panel_places
+    }
+
+    fn is_pressing(&self) -> bool {
+        !self.presses.is_empty() || self.lifted.is_some()
+    }
+
+    /// A panel can go by under a pointer that stays where it is.
+    pub(super) fn follow_panels(&mut self) {
+        if !self.panels_moved() {
+            return;
+        }
+        self.panel_places = self.panels_now();
+        if let Some(at) = self.pointer_at.filter(|_| !self.by_finger) {
+            self.hover = self.hit(at, Node::claims_pointer).map(|index| self.layout.nodes[index].id);
+        }
     }
 
     /// Letters in something that moves are drawn at steps of a size, and for just where they are once it has been still.
@@ -176,7 +236,7 @@ impl<M: Clone + 'static> Ui<M> {
                 .filter_map(|id| self.layout.get(id))
                 .any(|node| node.semantics.as_ref().is_some_and(|semantics| semantics.private));
         if !tells {
-            commands.extend(self.hint());
+            commands.extend(self.hint(None));
         }
         Some(rasterize(&commands, self.size, scale, fonts, &Textures::new()))
     }
@@ -198,31 +258,13 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    /// The part of a node that isn't cut away, where it shows.
-    fn shown_part(&self, moved: Option<&Moved<M>>, index: usize) -> Rect {
-        let nodes = &self.layout.nodes;
-        let Some(moved) = moved else { return nodes[index].visible_rect() };
-        let above = |index: usize| nodes[index].drawn_in();
-        let placed = |index: Option<usize>, part: Rect| {
-            index.map_or(Some(part), |index| moved[index].bounds(&part)).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0))
-        };
-        let mut part = placed(Some(index), nodes[index].rect.intersect(&nodes[index].own_clip()));
-        for turned in successors(Some(index), |index| above(*index)).filter(|index| nodes[*index].moves()) {
-            part = part.intersect(&placed(above(turned), nodes[turned].within));
-        }
-        part
-    }
-
     pub(crate) fn is_shown(&self, index: usize) -> bool {
-        let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        !self.shown_part(moved.as_ref(), index).is_empty()
+        !self.shown_inside(index).is_empty()
     }
 
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn all_shown(&mut self) -> Vec<usize> {
         self.refresh();
-        let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        let all = 0..self.layout.nodes.len();
-        all.filter(|index| !self.shown_part(moved.as_ref(), *index).is_empty()).collect()
+        (0..self.layout.nodes.len()).filter(|index| !self.shown_inside(*index).is_empty()).collect()
     }
 }

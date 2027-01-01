@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use guipui::element::{Element, canvas, column, painted};
@@ -6,10 +7,13 @@ use guipui::paint::Color;
 use guipui::paint::canvas::{Canvas, Painter, Path};
 use guipui::paint::display::DrawCommand;
 use guipui::paint::image::{ImageSource, Pixmap, Textures};
+use guipui::paint::picture::Picture;
+use guipui::paint::raster::PixelRect;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 
 const RED: Color = Color::srgb(1.0, 0.0, 0.0);
+const BLUE_PIXEL: [u8; 4] = [0, 0, 255, 255];
 const BLUE: Color = Color::srgb(0.0, 0.0, 1.0);
 
 fn render(root: Element<()>, size: Size, scale: f32) -> Pixmap {
@@ -63,7 +67,7 @@ fn canvas_ids(ui: &mut Ui<()>) -> Vec<u64> {
     ui.display_list()
         .iter()
         .filter_map(|command| match command {
-            DrawCommand::Image { source: ImageSource::Canvas { canvas, .. }, .. } => Some(canvas.id()),
+            DrawCommand::Image { source: ImageSource::Picture { picture, .. }, .. } => Some(picture.id()),
             _ => None,
         })
         .collect()
@@ -132,11 +136,11 @@ fn shapes_blend_over_what_is_there_and_pictures_are_blitted() {
     scene.draw(|painter| {
         painter.clear(Color::WHITE);
         painter.rect(Rect::new(0.0, 0.0, 10.0, 20.0), 0.0, Color::BLACK.with_alpha(0.5));
-        painter.picture(&sprite.picture(), Point::new(12.0, 2.0));
-        painter.picture_in(&sprite.picture(), Rect::new(12.0, 10.0, 8.0, 8.0));
+        painter.picture(&sprite.pixmap(), Point::new(12.0, 2.0));
+        painter.picture_in(&sprite.pixmap(), Rect::new(12.0, 10.0, 8.0, 8.0));
         painter.circle(Point::new(5.0, 5.0), 3.0, BLUE);
     });
-    let picture = scene.picture();
+    let picture = scene.pixmap();
     let grey = picture.pixel(2, 15);
     assert!(grey[0] > 170 && grey[0] < 200 && grey[3] == 255, "half black over white in linear light: {grey:?}");
     assert_eq!(picture.pixel(13, 3), [255, 0, 0, 255]);
@@ -145,7 +149,7 @@ fn shapes_blend_over_what_is_there_and_pictures_are_blitted() {
     assert_eq!(picture.pixel(5, 5), [0, 0, 255, 255]);
     let clear = Canvas::new(4, 4);
     clear.draw(|painter| painter.rect(Rect::new(0.0, 0.0, 4.0, 4.0), 0.0, RED.with_alpha(0.5)));
-    assert_eq!(clear.picture().pixel(2, 2), [255, 0, 0, 128], "over nothing, the colour is kept straight");
+    assert_eq!(clear.pixmap().pixel(2, 2), [255, 0, 0, 128], "over nothing, the colour is kept straight");
 }
 
 #[test]
@@ -175,7 +179,7 @@ fn paths_fill_and_stroke_where_they_run_at_any_scale() {
     let drawn = Canvas::new(40, 40);
     let shade = |point: Point| if point.x < 20.0 { RED } else { BLUE };
     drawn.draw(|painter| painter.fill_with(&curved, shade));
-    let shown = drawn.picture();
+    let shown = drawn.pixmap();
     assert_eq!(shown.pixel(15, 30), [255, 0, 0, 255]);
     assert_eq!(shown.pixel(25, 30), [0, 0, 255, 255]);
     assert_eq!(shown.pixel(20, 8), [0, 0, 0, 0], "above the curve");
@@ -198,6 +202,62 @@ fn a_path_running_off_the_canvas_or_holding_nothing_is_harmless() {
             RED,
         );
     });
-    assert_eq!(drawn.picture().pixel(0, 0), [255, 0, 0, 255]);
-    assert_eq!(drawn.picture().pixel(9, 9), [255, 0, 0, 255]);
+    assert_eq!(drawn.pixmap().pixel(0, 0), [255, 0, 0, 255]);
+    assert_eq!(drawn.pixmap().pixel(9, 9), [255, 0, 0, 255]);
+}
+
+#[test]
+fn it_knows_which_parts_were_drawn_on() {
+    let part = |left, top, right, bottom| PixelRect { left, top, right, bottom };
+    let drawn = Canvas::new(40, 30);
+    drawn.draw(|painter| painter.rect(Rect::new(10.0, 10.0, 5.0, 5.0), 0.0, RED));
+    let before = drawn.revision();
+    drawn.draw(|painter| painter.rect(Rect::new(-10.0, 20.0, 12.0, 50.0), 0.0, RED));
+    drawn.write(38, 0, &Pixmap::picture(4, 2, BLUE_PIXEL.repeat(8)));
+    assert_eq!(drawn.written_since(before), Some(vec![part(0, 19, 3, 30), part(38, 0, 40, 2)]));
+    assert_eq!(drawn.written_since(0).map(|parts| parts.len()), Some(3));
+    assert_eq!(drawn.written_since(drawn.revision()), Some(Vec::new()));
+    assert_eq!((drawn.pixmap().pixel(39, 1), drawn.pixmap().pixel(37, 1)), (BLUE_PIXEL, [0; 4]));
+    let revision = drawn.revision();
+    drawn.draw(|painter| painter.circle(Point::new(-50.0, 5.0), 3.0, RED));
+    drawn.write(40, 0, &Pixmap::picture(1, 1, BLUE_PIXEL.to_vec()));
+    assert_eq!(drawn.revision(), revision, "what's outside of it changes nothing");
+    drawn.draw(|painter| painter.pixels().data[0] = 9);
+    assert_eq!(drawn.written_since(revision), Some(vec![part(0, 0, 40, 30)]), "anything may have been done to them");
+    (0..400).for_each(|_| drawn.draw(|painter| painter.clear(RED)));
+    assert_eq!(drawn.written_since(revision), None, "that's too long ago");
+}
+
+#[test]
+fn a_canvas_is_a_picture_and_a_picture_may_be_a_canvas() {
+    let drawn = Canvas::from(Pixmap::picture(1, 1, BLUE_PIXEL.to_vec()));
+    let picture = Picture::from(&drawn);
+    assert_eq!((picture.size(), picture.id()), (Size::new(1.0, 1.0), drawn.id()));
+    assert_eq!(Canvas::of(&picture), Some(drawn.clone()));
+    assert_eq!(Canvas::of(&Picture::new(1)), None);
+    drawn.draw(|painter| painter.clear(RED));
+    assert_eq!(picture.revision(), drawn.revision());
+}
+
+#[test]
+fn parts_that_overlap_are_sent_as_one() {
+    let drawn = Canvas::new(40, 30);
+    let before = drawn.revision();
+    (0..4).for_each(|_| drawn.draw(|painter| painter.clear(RED)));
+    assert_eq!(drawn.written_since(before), Some(vec![PixelRect { left: 0, top: 0, right: 40, bottom: 30 }]));
+    assert_eq!(drawn.written_since(drawn.revision()), Some(Vec::new()));
+}
+
+#[test]
+fn drawing_that_is_cut_short_is_still_shown() {
+    let drawn = Canvas::new(40, 30);
+    let before = drawn.revision();
+    let cut = catch_unwind(AssertUnwindSafe(|| {
+        drawn.draw(|painter| {
+            painter.clear(RED);
+            panic!("cut short");
+        });
+    }));
+    assert!(cut.is_err());
+    assert_eq!(drawn.written_since(before), Some(vec![PixelRect { left: 0, top: 0, right: 40, bottom: 30 }]));
 }

@@ -7,14 +7,16 @@ pub mod effects;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use guipui::paint::canvas::Canvas;
 use guipui::paint::display::DrawCommand;
 use guipui::paint::image::{ImageId, Pixmap};
+use guipui::paint::raster::PixelRect;
 use guipui::paint::{Blend, Color};
 use guipui::profile::{self, Phase};
 use guipui::text::fonts::Fonts;
 use guipui_gpu::SHADER;
 use guipui_gpu::atlas::{ATLAS_LIMIT, ATLAS_SIZE, Atlas};
-use guipui_gpu::mesh::{AtlasFull, Batch, Overflow, Packed, Picture, Step, build};
+use guipui_gpu::mesh::{AtlasFull, Batch, Overflow, Packed, Step, TextureKey, build};
 
 use crate::blur::{Blur, Blurring};
 use crate::draws::{Refreshed, Targets};
@@ -74,6 +76,10 @@ impl Kept {
     }
 }
 
+type Views = HashMap<TextureKey, wgpu::TextureView>;
+/// What a batch that shows this picture, or none, is drawn with, and the picture that holds on to.
+type Groups = HashMap<Option<TextureKey>, (wgpu::BindGroup, Option<wgpu::TextureView>)>;
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -89,9 +95,8 @@ pub struct Renderer {
     atlas: Atlas,
     atlas_texture: Texture,
     blank: Texture,
-    pictures: HashMap<Picture, wgpu::TextureView>,
-    /// What a batch that shows this picture, or none, is drawn with. They hold on to the atlas and the picture.
-    groups: HashMap<Option<Picture>, wgpu::BindGroup>,
+    pictures: Views,
+    groups: Groups,
     vertices: Vec<f32>,
     indices: Vec<u32>,
     vertex_buffer: Kept,
@@ -129,6 +134,12 @@ fn write_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, x: u32, y: u32, wi
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
         wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
     );
+}
+
+fn write_part(queue: &wgpu::Queue, texture: &wgpu::Texture, part: PixelRect, pixels: &[u8]) {
+    let PixelRect { left, top, right, bottom } = part;
+    let [x, y, width, height] = [left, top, right - left, bottom - top].map(|side| side as u32);
+    write_pixels(queue, texture, x, y, width, height, pixels);
 }
 
 /// How a batch goes onto what's there.
@@ -369,9 +380,12 @@ impl Renderer {
         &self.queue
     }
 
-    pub fn set_picture(&mut self, picture: Picture, pixels: &Pixmap) {
+    pub fn set_picture(&mut self, picture: TextureKey, pixels: &Pixmap) {
         let pixels = pixels.fitted(self.device.limits().max_texture_dimension_2d);
         let texture = make_texture(&self.device, pixels.width, pixels.height);
+        if !picture.is_drawn() {
+            self.targets.shared.give_view((&self.device, &self.queue), picture.clone(), texture.view.clone());
+        }
         let straight = pixels.to_straight();
         write_pixels(&self.queue, &texture.texture, 0, 0, pixels.width, pixels.height, &straight.data);
         self.show(picture, texture.view);
@@ -379,34 +393,49 @@ impl Renderer {
 
     /// The texture must come from this renderer's device, allow sampling, and be sRGB encoded.
     pub fn set_texture(&mut self, id: ImageId, view: wgpu::TextureView) {
-        self.show(Picture::Texture(id), view);
+        self.targets.shared.give_view((&self.device, &self.queue), TextureKey::Texture(id), view.clone());
+        self.show(TextureKey::Texture(id), view);
     }
 
-    fn show(&mut self, picture: Picture, view: wgpu::TextureView) {
+    fn show(&mut self, picture: TextureKey, view: wgpu::TextureView) {
         self.groups.remove(&Some(picture.clone()));
         self.pictures.insert(picture, view);
     }
 
-    /// Draws what elements in these commands brought, this many seconds after the last frame, for `draw` to show. Returns
-    /// whether any of it goes on moving.
-    pub fn draw_brought(&mut self, commands: &[DrawCommand], scale: f32, seconds: f32) -> bool {
-        let Refreshed { shows, gone, moves } = self.targets.draw((&self.device, &self.queue), commands, scale, seconds);
-        for picture in gone {
-            self.pictures.remove(&picture);
-        }
-        for (picture, view) in shows {
-            self.show(picture, view);
+    /// Draws each `Picture` in these commands that's new, changed or moving, for `draw` to show. `seconds` is how long it is
+    /// since the last frame. Returns whether any goes on moving.
+    pub fn draw_pictures(&mut self, commands: &[DrawCommand], scale: f32, seconds: f32) -> bool {
+        let Refreshed { shows, moves } = self.targets.draw((&self.device, &self.queue), commands, scale, seconds);
+        self.pictures.retain(|key, _| !matches!(key, TextureKey::Picture(..)) || shows.contains_key(key));
+        for (key, view) in shows {
+            if self.pictures.get(&key) != Some(&view) {
+                self.show(key, view);
+            }
         }
         moves
     }
 
     /// Lets go of a picture's memory. Whatever still shows it draws nothing there.
     pub fn forget_texture(&mut self, id: ImageId) {
-        self.pictures.remove(&Picture::Texture(id));
+        self.pictures.remove(&TextureKey::Texture(id));
+        self.targets.shared.take_back((&self.device, &self.queue), id);
     }
 
     pub fn pack(&mut self, path: impl Into<Arc<str>>, pixels: Pixmap) {
-        self.packed.insert(path.into(), Arc::new(pixels.to_straight()));
+        let (path, pixels) = (path.into(), Arc::new(pixels.to_straight()));
+        self.targets.shared.give_packed((&self.device, &self.queue), path.clone(), pixels.clone());
+        self.packed.insert(path, pixels);
+    }
+
+    /// Changes places with another's, for one renderer to draw for many.
+    fn swap(&mut self, views: &mut Views, groups: &mut Groups) {
+        std::mem::swap(&mut self.pictures, views);
+        std::mem::swap(&mut self.groups, groups);
+    }
+
+    /// How large the texture with the letters is.
+    fn letters(&self) -> u32 {
+        self.atlas_texture.texture.width()
     }
 
     fn batches(&mut self, commands: &[DrawCommand], width: u32, height: u32, scale: f32, fonts: &Fonts) -> Vec<Batch> {
@@ -425,8 +454,9 @@ impl Renderer {
     }
 
     fn upload_canvases(&mut self, batches: &[Batch]) {
-        let drawn: Vec<&Picture> = batches.iter().filter_map(|batch| batch.picture.as_ref()).collect();
-        self.pictures.retain(|picture, _| !picture.is_drawn() || drawn.contains(&picture));
+        let drawn: Vec<&TextureKey> = batches.iter().filter_map(|batch| batch.picture.as_ref()).collect();
+        let went = |picture: &TextureKey, _: &mut wgpu::TextureView| picture.is_drawn() && !drawn.contains(&picture);
+        let gone: Vec<(TextureKey, wgpu::TextureView)> = self.pictures.extract_if(went).collect();
         for batch in batches {
             if let (Some(picture), Some(pixels)) = (&batch.picture, &batch.pixels)
                 && picture.is_drawn()
@@ -434,9 +464,37 @@ impl Renderer {
                 && pixels.width > 0
                 && pixels.height > 0
             {
-                self.set_picture(picture.clone(), pixels);
+                let before =
+                    batch.canvas.as_ref().and_then(|canvas| self.brought_up_to_date(canvas, picture, pixels, &gone));
+                match before {
+                    Some(view) => self.show(picture.clone(), view),
+                    None => self.set_picture(picture.clone(), pixels),
+                }
             }
         }
+    }
+
+    /// What it had before, with what was drawn on it since.
+    fn brought_up_to_date(
+        &self,
+        canvas: &Canvas,
+        picture: &TextureKey,
+        pixels: &Pixmap,
+        gone: &[(TextureKey, wgpu::TextureView)],
+    ) -> Option<wgpu::TextureView> {
+        let TextureKey::Canvas(id, _, paints) = picture else { return None };
+        let (revision, view) = gone.iter().find_map(|(before, view)| match before {
+            TextureKey::Canvas(other, revision, painted) if (other, painted) == (id, paints) => Some((*revision, view)),
+            _ => None,
+        })?;
+        let texture = view.texture();
+        if (texture.width(), texture.height()) != (pixels.width, pixels.height) {
+            return None;
+        }
+        for part in canvas.written_since(revision)? {
+            write_part(&self.queue, texture, part, &pixels.part(part).data);
+        }
+        Some(view.clone())
     }
 
     fn upload_atlas(&mut self) {
@@ -502,13 +560,13 @@ impl Renderer {
     }
 
     fn bind_pictures(&mut self, batches: &[Batch]) {
-        let there = |picture: &Option<Picture>| picture.as_ref().is_none_or(|it| self.pictures.contains_key(it));
+        let there = |picture: &Option<TextureKey>| picture.as_ref().is_none_or(|it| self.pictures.contains_key(it));
         self.groups.retain(|picture, _| there(picture));
         for batch in batches {
             if !self.groups.contains_key(&batch.picture) {
                 let picture = batch.picture.as_ref().and_then(|picture| self.pictures.get(picture));
-                let tiled = matches!(batch.picture, Some(Picture::Tiled(_)));
-                let group = self.bound(picture.unwrap_or(&self.blank.view), tiled);
+                let tiled = matches!(batch.picture, Some(TextureKey::Tiled(_)));
+                let group = (self.bound(picture.unwrap_or(&self.blank.view), tiled), picture.cloned());
                 self.groups.insert(batch.picture.clone(), group);
             }
         }
@@ -607,7 +665,7 @@ impl Renderer {
                 view.map(|view| self.bound(view, false))
             })
             .collect();
-        let group = |place: usize| layered[place].as_ref().unwrap_or_else(|| &self.groups[&batches[place].picture]);
+        let group = |place: usize| layered[place].as_ref().unwrap_or_else(|| &self.groups[&batches[place].picture].0);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("guipui") });
         let clear = match clear {
             Some(color) => {

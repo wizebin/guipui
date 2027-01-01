@@ -293,7 +293,7 @@ pub fn tabs<M: Clone + 'static, Marker>(
 }
 
 /// A `column` with a background and an edge.
-pub fn panel<M: Clone>(theme: &Theme) -> Element<M> {
+pub fn card<M: Clone>(theme: &Theme) -> Element<M> {
     column().pad(16).gap(12).paint(Paint { radius: theme.radius * 1.5, ..theme.boxed(theme.surface, theme.line) })
 }
 

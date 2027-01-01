@@ -27,7 +27,7 @@ fn drawn(recording: bool) -> Pixmap {
     };
     let canvas = Canvas::new(SIDE, SIDE);
     canvas.draw(|painter| viewfinder(painter, ink, recording));
-    (*canvas.picture()).clone()
+    (*canvas.pixmap()).clone()
 }
 
 pub fn tray(words: Option<String>) -> Tray {

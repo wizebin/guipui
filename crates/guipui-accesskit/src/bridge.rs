@@ -374,7 +374,10 @@ impl Bridge {
         for line in 0..field.lines.len() {
             let letters = characters(field, line);
             let shown = &field.lines[line];
-            let (left, top) = (field.area.x, field.area.y + shown.top);
+            let larger = |shown: f32, laid_out: f32| if laid_out > 0.0 { shown / laid_out } else { 1.0 };
+            let wide = larger(field.shown.width, field.area.width);
+            let tall = larger(field.shown.height, field.area.height);
+            let (left, top) = (field.shown.x, field.shown.y + shown.top * tall);
             // A run is all read the same way.
             let turns = letters.chunk_by(|one, other| one.leftward == other.leftward);
             let mut parts: Vec<&[Letter]> = turns.flat_map(|turn| turn.chunks(LONGEST_RUN)).collect();
@@ -396,13 +399,14 @@ impl Bridge {
                     true => kit::TextDirection::RightToLeft,
                     false => kit::TextDirection::LeftToRight,
                 });
-                run.set_bounds(area(&Rect::new(left + start, top, end - start, shown.height)));
+                run.set_bounds(area(&Rect::new(left + start * wide, top, (end - start) * wide, shown.height * tall)));
                 let lengths: Vec<u8> =
                     part.iter().map(|letter| letter.part.len().min(u8::MAX as usize) as u8).collect();
                 // Along the way it's read.
-                let along = |letter: &Letter| if leftward { end - letter.right() } else { letter.left - start };
+                let along =
+                    |letter: &Letter| (if leftward { end - letter.right() } else { letter.left - start }) * wide;
                 run.set_character_positions(part.iter().map(along).collect::<Vec<f32>>());
-                run.set_character_widths(part.iter().map(|letter| letter.width).collect::<Vec<f32>>());
+                run.set_character_widths(part.iter().map(|letter| letter.width * wide).collect::<Vec<f32>>());
                 let blank = |letter: &Letter| {
                     field.text.get(letter.part.clone()).is_some_and(|letter| letter.trim().is_empty())
                 };

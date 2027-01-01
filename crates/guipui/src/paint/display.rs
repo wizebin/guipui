@@ -9,6 +9,7 @@ use crate::id::NodeId;
 use crate::native::Natives;
 use crate::paint::image::ImageSource;
 use crate::paint::layers::{LETTER_OVERHANG, extent, grown, reaches_corner};
+use crate::paint::picture::{Picture, Sight};
 use crate::paint::projection::Projection;
 use crate::paint::shader::Effect;
 use crate::paint::stroke::Strokes;
@@ -371,30 +372,136 @@ impl Words<'_> {
     }
 }
 
-/// Where each node is moved to, worked out for only those that move something.
+/// Where each node is moved to in the window, worked out for only those that move something.
 pub struct Moved<'a, M> {
     layout: &'a Layout<M>,
     each: Vec<(usize, Projection)>,
+    panels: Option<Box<Panels>>,
+}
+
+/// Where panels are.
+struct Panels {
+    /// As `each`, in what each is on.
+    inside: Vec<(usize, Projection)>,
+    /// Those on a picture together, from the front to the back.
+    seen: Vec<PanelSeen>,
+}
+
+struct PanelSeen {
+    panel: usize,
+    /// From it to the window.
+    place: Projection,
+    /// What it's seen in.
+    picture: usize,
+    sight: Sight,
+}
+
+impl<M> Moved<'_, M> {
+    fn among<'moved>(&self, each: &'moved [(usize, Projection)], index: usize) -> &'moved Projection {
+        let nodes = &self.layout.nodes;
+        successors(Some(index), |at| nodes[*at].drawn_in())
+            .filter(|at| nodes[*at].moves())
+            .find_map(|at| each.binary_search_by_key(&at, |(mover, _)| *mover).ok())
+            .map_or(&Projection::IDENTITY, |place| &each[place].1)
+    }
+
+    /// Where it's moved to in the window or on the panel it's on, wherever that shows.
+    pub fn inside(&self, index: usize) -> &Projection {
+        self.among(self.panels.as_ref().map_or(&self.each, |panels| &panels.inside), index)
+    }
+
+    fn seen(&self) -> impl Iterator<Item = &PanelSeen> {
+        self.panels.iter().flat_map(|panels| &panels.seen)
+    }
+
+    /// From a panel to the window.
+    pub(crate) fn out_of_panel(&self, panel: Option<usize>) -> Projection {
+        let Some(panel) = panel else { return Projection::IDENTITY };
+        self.seen().find(|seen| seen.panel == panel).map_or(Projection::NOWHERE, |seen| seen.place)
+    }
+
+    pub(crate) fn places_of_panels(&self) -> Vec<(usize, Projection)> {
+        self.seen().map(|seen| (seen.panel, seen.place)).collect()
+    }
+
+    /// The picture that a panel is seen in.
+    pub(crate) fn seen_in(&self, panel: usize) -> Option<usize> {
+        self.seen().find(|seen| seen.panel == panel).map(|seen| seen.picture)
+    }
+
+    /// The panels that show at a point of the window in a picture, from the front to the back.
+    pub(crate) fn panels_at(&self, picture: usize, point: Point) -> impl Iterator<Item = usize> {
+        let rect = self.layout.nodes[picture].rect;
+        let inside = self[picture].inverse().and_then(|back| back.apply(point));
+        let at = inside.map(|at| Point::new((at.x - rect.x) / rect.width, (at.y - rect.y) / rect.height));
+        let there = self.seen().filter(move |seen| seen.picture == picture);
+        there.filter(move |seen| at.is_some_and(|at| seen.sight.shows(at))).map(|seen| seen.panel)
+    }
+
+    fn follow_panels(&mut self) {
+        let layout = self.layout;
+        let size = |index: usize| layout.nodes[index].panel.as_ref().map(|mounted| mounted.on.size());
+        let id = |index: usize| layout.nodes[index].panel.as_ref().map(|mounted| mounted.on.id());
+        let mut unseen: Vec<usize> = Vec::new();
+        for (index, _) in layout.marked(Mark::Panel) {
+            // Only the first of those with the same one is drawn.
+            if unseen.iter().all(|other| id(*other) != id(index)) {
+                unseen.push(index);
+            }
+        }
+        let inside = self.each.clone();
+        let mut seen: Vec<PanelSeen> = Vec::new();
+        let mut surfaces = vec![(None, Projection::IDENTITY)];
+        let mut next = 0;
+        while let Some((surface, out)) = surfaces.get(next).copied() {
+            next += 1;
+            let here = layout.all_on(surface);
+            let pictures = layout.marked(Mark::Picture).rev();
+            for (picture, node) in pictures.filter(|(index, node)| here.contains(index) && node.is_visible()) {
+                for sight in node.picture().filter(|_| !unseen.is_empty()).map(Picture::sights).unwrap_or_default() {
+                    let Some(at) = unseen.iter().position(|panel| id(*panel) == Some(sight.picture.id())) else {
+                        continue;
+                    };
+                    let panel = unseen.remove(at);
+                    let (size, rect) = (size(panel).unwrap_or_default(), node.rect);
+                    let place = Projection::scale(Point::new(1.0 / size.width, 1.0 / size.height))
+                        .then(sight.place)
+                        .then(Projection::scale(Point::new(rect.width, rect.height)))
+                        .then(Projection::translate(Point::new(rect.x, rect.y)))
+                        .then(*self.among(&inside, picture))
+                        .then(out);
+                    surfaces.push((Some(panel), place));
+                    seen.push(PanelSeen { panel, place, picture, sight });
+                }
+            }
+        }
+        for (index, place) in &mut self.each {
+            if let Some(panel) = layout.panel_of(*index) {
+                let out = seen.iter().find(|seen| seen.panel == panel).map_or(Projection::NOWHERE, |seen| seen.place);
+                *place = place.then(out);
+            }
+        }
+        self.panels = Some(Box::new(Panels { inside, seen }));
+    }
 }
 
 impl<M> Index<usize> for Moved<'_, M> {
     type Output = Projection;
 
     fn index(&self, index: usize) -> &Projection {
-        let nodes = &self.layout.nodes;
-        successors(Some(index), |at| nodes[*at].drawn_in())
-            .filter(|at| nodes[*at].moves())
-            .find_map(|at| self.each.binary_search_by_key(&at, |(mover, _)| *mover).ok())
-            .map_or(&Projection::IDENTITY, |place| &self.each[place].1)
+        self.among(&self.each, index)
     }
 }
 
 pub fn transforms<'a, M>(layout: &'a Layout<M>, interaction: &Interaction) -> Option<Moved<'a, M>> {
-    let mut moved = Moved { layout, each: Vec::new() };
+    let mut moved = Moved { layout, each: Vec::new(), panels: None };
     for (index, node) in layout.marked(Mark::Moves) {
         let outer = node.drawn_in().map_or(Projection::IDENTITY, |parent| moved[parent]);
         let own = pose_of(node, interaction).map(|pose| pose.transform.projection(&node.rect));
         moved.each.push((index, own.map_or(outer, |own| own.then(outer))));
+    }
+    if layout.has(Mark::Panel) {
+        moved.follow_panels();
     }
     (!moved.each.is_empty()).then_some(moved)
 }
@@ -540,13 +647,18 @@ enum Showing {
 }
 
 pub fn display_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
-    drawn(layout, interaction, Showing::Seen)
+    drawn(layout, interaction, Showing::Seen, None)
+}
+
+/// What's on a panel, in its own units.
+pub(crate) fn panel_list<M>(layout: &Layout<M>, interaction: &Interaction, panel: usize) -> Vec<DrawCommand> {
+    drawn(layout, interaction, Showing::Seen, Some(panel))
 }
 
 /// The same without passing over what can't be seen.
 #[cfg(any(debug_assertions, feature = "testing"))]
 pub(crate) fn whole_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
-    drawn(layout, interaction, Showing::Whole)
+    drawn(layout, interaction, Showing::Whole, None)
 }
 
 /// Lines aren't kept to the element they're in.
@@ -588,10 +700,11 @@ pub(crate) fn reach_of<M>(node: &Node<M>) -> Option<Rect> {
 const COVER: Color = Color::srgb(0.35, 0.35, 0.38);
 
 pub fn redacted_list<M>(layout: &Layout<M>, interaction: &Interaction) -> Vec<DrawCommand> {
-    drawn(layout, interaction, Showing::Redacted)
+    drawn(layout, interaction, Showing::Redacted, None)
 }
 
-fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing) -> Vec<DrawCommand> {
+fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing, panel: Option<usize>) -> Vec<DrawCommand> {
+    let all = layout.all_on(panel);
     let redact = showing == Showing::Redacted;
     let mut concealed: Vec<bool> = Vec::with_capacity(if redact { layout.nodes.len() } else { 0 });
     // What it's easing from may have been drawn further out than anything it can be now.
@@ -600,13 +713,13 @@ fn drawn<M>(layout: &Layout<M>, interaction: &Interaction, showing: Showing) -> 
         outline.is_some_and(|outline| outline.gap + outline.width > node.gist.outlined)
     };
     let skips = showing == Showing::Seen && !layout.marked(Mark::Eases).any(|(_, node)| further(node));
-    let surface = layout.nodes.first().map(|root| root.clip);
+    let surface = layout.nodes.get(all.start).map(|root| root.clip);
     let mut painter = Painter { commands: Vec::new(), surface, clipped: None };
     let mut open: Vec<Open> = Vec::new();
     let mut cuts = false;
     let moved = layout.has(Mark::Shades).then(|| transforms(layout, interaction)).flatten();
-    let mut next = 0;
-    while let Some(node) = layout.nodes.get(next) {
+    let mut next = all.start;
+    while let Some(node) = layout.nodes[..all.end].get(next) {
         let index = next;
         if let Some(past) = layout.past_hidden(index).filter(|_| skips) {
             next = past;

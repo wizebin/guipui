@@ -13,7 +13,9 @@ use guipui::ui::layout::Content;
 use guipui::ui::review::Flaw;
 use guipui::ui::{Options, Ui};
 use guipui_sound::Sounds;
+use guipui_wgpu::draws::FORMAT;
 use guipui_wgpu::effects::problem_in;
+use guipui_wgpu::{Renderer, headless};
 use guipui_widgets::theme::Theme;
 use guipui_window::pad::Pad;
 
@@ -979,4 +981,53 @@ fn nothing_in_a_demo_is_cut_off_or_overlaps_on_a_phone_or_a_desk() {
         problems.extend(found.filter(|problem| problem.flaw != Flaw::Missing).map(|problem| (entry.id, problem)));
     }
     assert_eq!(problems, []);
+}
+
+/// Everything here goes through what the GPU drew: where the computer is, and what the arm painted.
+#[test]
+fn a_computer_in_a_room_chooses_what_its_arm_paints_with() {
+    let Some((device, queue)) = headless() else { return };
+    let mut renderer = Renderer::new(device, queue, FORMAT);
+    let mut driven = Driven::on("studio");
+    let mut frames = |driven: &mut Driven, count: usize| {
+        for _ in 0..count {
+            driven.run(1.0 / 60.0);
+            let commands = driven.ui.display_list();
+            renderer.draw_pictures(&commands, 1.0, 1.0 / 60.0);
+        }
+    };
+    frames(&mut driven, 2);
+    let middle = |driven: &mut Driven, key: &str| {
+        let rect = driven.ui.access_tree().into_iter().find(|node| node.key.as_deref() == Some(key)).unwrap().rect;
+        assert!(rect.width > 10.0 && rect.height > 10.0, "{key} shows at {rect:?}");
+        rect.center()
+    };
+    let room = driven.ui.rect_of("room").unwrap();
+    for key in ["Moss", "size", "wipe"] {
+        let at = middle(&mut driven, key);
+        assert!(room.contains(at), "{key} is in the room");
+    }
+    let at = middle(&mut driven, "Moss");
+    let messages = driven.ui.click(at).messages;
+    driven.send(messages);
+    let chosen = |driven: &mut Driven| {
+        let told = driven.ui.access_tree();
+        told.into_iter().find(|node| node.checked == Some(true)).and_then(|node| node.key)
+    };
+    assert_eq!(chosen(&mut driven).as_deref(), Some("Moss"));
+    driven.click("judge");
+    driven.expect("0% covered");
+    let easel = Point::new(room.x + room.width * 0.4, room.y + room.height * 0.4);
+    let (pointer, kind) = (PointerId::MOUSE, PointerKind::Mouse);
+    driven.event(Event::PointerDown { pointer, position: easel, kind });
+    frames(&mut driven, 90);
+    driven.event(Event::PointerUp { pointer, position: easel });
+    frames(&mut driven, 5);
+    driven.click("judge");
+    assert!(!driven.shows("0% covered"), "it left no paint");
+    let at = middle(&mut driven, "wipe");
+    let messages = driven.ui.click(at).messages;
+    driven.send(messages);
+    driven.click("judge");
+    driven.expect("0% covered");
 }

@@ -1,6 +1,5 @@
 use guipui::component::{Callback, Cx};
 use guipui::element::{Element, canvas};
-use guipui::geometry::Point;
 use guipui::paint::canvas::Canvas;
 use guipui::paint::image::Pixmap;
 use guipui::paint::{Blend, Color};
@@ -19,10 +18,7 @@ const BLUE: Color = Color::srgb(0.2, 0.5, 0.95);
 const MOST_BLUR: f32 = 24.0;
 
 fn hills() -> Canvas {
-    let Ok(picture) = Pixmap::decode(HILLS) else { return Canvas::new(1, 1) };
-    let shown = Canvas::new(picture.width, picture.height);
-    shown.draw(|painter| painter.picture(&picture, Point::ZERO));
-    shown
+    Pixmap::decode(HILLS).map_or_else(|_| Canvas::new(1, 1), Canvas::from)
 }
 
 fn pair(solid: f32) -> Element<Msg> {

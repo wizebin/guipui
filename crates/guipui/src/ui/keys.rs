@@ -188,7 +188,8 @@ impl<M: Clone + 'static> Ui<M> {
         let pointed = || around(self.hover.and_then(|id| self.layout.index.get(&id).copied())?);
         let answering = self.answering();
         let reachable = |index: usize| answering.is_none_or(|scope| self.layout.is_within(index, scope));
-        let any = || (0..self.layout.nodes.len()).filter(|index| reachable(*index)).find_map(around);
+        let here = self.layout.all_on(self.focused_index().and_then(|index| self.layout.panel_of(index)));
+        let any = || here.filter(|index| reachable(*index)).find_map(around);
         let found = match self.focused_index() {
             Some(focused) => around(focused),
             None => pointed().filter(|(index, _)| reachable(*index)).or_else(any),

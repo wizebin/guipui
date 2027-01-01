@@ -241,7 +241,10 @@ fn model_color(in: Shown, @builtin(front_facing) front: bool) -> @location(0) ve
     let toward = way_to_eye(in.place);
     var inside = false;
     if rich {
-        let seen = textureSample(picture, picture_sampler, in.spot);
+        var seen = textureSample(picture, picture_sampler, in.spot);
+        if (u32(in.more.y) & 2u) != 0u {
+            seen = vec4(seen.rgb / max(seen.a, 1e-3), seen.a);
+        }
         let lean = textureSample(bumps, picture_sampler, in.spot).xyz * 2.0 - 1.0;
         if holed && (in.place.y > in.more.x || (!clear && seen.a < 0.5)) {
             discard;
@@ -286,7 +289,7 @@ fn model_color(in: Shown, @builtin(front_facing) front: bool) -> @location(0) ve
         let light = sky + scene.sunlight.rgb * lit + from_lamps(in.lamps, in.place, normal);
         color = color * light + (sheen * shine * scene.sunlight.rgb * 1.18 + sky * edge * 0.35) * ink + glow * 0.6;
     }
-    color = in_fog(color, in.place, in.more.y);
+    color = in_fog(color, in.place, f32(u32(in.more.y) & 1u));
     if adds {
         return vec4(color * base.a, 0.0);
     }

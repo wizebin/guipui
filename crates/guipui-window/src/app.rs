@@ -10,7 +10,6 @@ use std::time::Duration;
 use guipui::element::Element;
 use guipui::file::File;
 use guipui::geometry::Size;
-use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
 
@@ -27,7 +26,7 @@ use crate::tray::TrayEvent;
 use crate::web;
 #[cfg(target_arch = "wasm32")]
 use crate::web::address::Address;
-use crate::{Closing, Hooks, Parts, RawInput, Request, RunError, Showing, Viewport, Waker, Window, start};
+use crate::{Closing, Hooks, Parts, RawInput, Request, RunError, Showing, Waker, Window, start};
 
 /// An application: what it knows, what it shows of that, and what it does about each message. Only `view` and `update`
 /// are needed, and the rest say when something else happens.
@@ -131,11 +130,6 @@ pub trait App: 'static {
 
     /// Called along with `idle`, to open and close others.
     fn windows(&mut self, _windows: &mut Windows<Self::Message>) {}
-
-    /// Asked once, as it starts.
-    fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
-        Vec::new()
-    }
 
     /// The tray's icon was pressed, if it has no menu or `Tray::hears_presses`, or the system wouldn't show it.
     #[cfg(feature = "tray")]
@@ -289,7 +283,6 @@ fn parts_from<Own: App>(
     first: impl Fn() -> Option<Link> + 'static,
 ) -> Parts<Own::Message> {
     let root = app.borrow().view();
-    let viewports = app.borrow_mut().viewports();
     let own = || app.clone();
     let (updated, idling, asking, dropped, asked, closing) = (own(), own(), own(), own(), own(), own());
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
@@ -388,7 +381,6 @@ fn parts_from<Own: App>(
             app.showing(showing, ui);
             app.show(ui);
         })),
-        viewports,
     };
     let on_message = move |ui: &mut Ui<Own::Message>, message| {
         let mut app = updated.borrow_mut();

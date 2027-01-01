@@ -49,7 +49,7 @@ static REED: LazyLock<Cell> = LazyLock::new(|| {
 });
 
 static SHORE: LazyLock<Sheet> =
-    LazyLock::new(|| Sheet::shown(scene::brought((), draw_shore), WIDE as u32, TALL as u32));
+    LazyLock::new(|| Sheet::shown(scene::picture((), draw_shore), WIDE as u32, TALL as u32));
 
 fn draw_shore(frame: &mut Frame, _: &()) {
     frame.background(Color::srgb(0.98, 0.72, 0.55));

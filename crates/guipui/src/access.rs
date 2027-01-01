@@ -400,7 +400,7 @@ fn scrolling_of<M>(node: &Node<M>) -> Option<Scrolling> {
 }
 
 pub fn access_tree<M>(layout: &Layout<M>, focused: Option<NodeId>) -> Vec<AccessNode> {
-    describe(layout, focused, None)
+    describe(layout, focused, |_| false)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -410,10 +410,14 @@ struct Inherited {
     named: bool,
     private: bool,
     confirm: bool,
-    in_scope: bool,
 }
 
-pub(crate) fn describe<M>(layout: &Layout<M>, focused: Option<NodeId>, scope: Option<usize>) -> Vec<AccessNode> {
+/// `blocked` is whether something open keeps the rest from it.
+pub(crate) fn describe<M>(
+    layout: &Layout<M>,
+    focused: Option<NodeId>,
+    blocked: impl Fn(usize) -> bool,
+) -> Vec<AccessNode> {
     let plain = Semantics::default();
     let mut tree: Vec<AccessNode> = Vec::new();
     let mut inherited: Vec<Inherited> = Vec::with_capacity(layout.nodes.len());
@@ -424,7 +428,6 @@ pub(crate) fn describe<M>(layout: &Layout<M>, focused: Option<NodeId>, scope: Op
             hidden: above.hidden || semantics.hidden,
             private: above.private || semantics.private,
             confirm: above.confirm || semantics.confirm,
-            in_scope: above.in_scope || scope == Some(index),
             ..above
         };
         let spoken_for = above.named && matches!(node.content, Content::Text(_));
@@ -506,7 +509,7 @@ pub(crate) fn describe<M>(layout: &Layout<M>, focused: Option<NodeId>, scope: Op
             cell: node.cell,
             scrolling: scrolling_of(node),
             modal: node.focus_scope,
-            blocked: scope.is_some() && !below.in_scope,
+            blocked: blocked(index),
             disabled: node.disabled,
             private: below.private,
             confirm: below.confirm,

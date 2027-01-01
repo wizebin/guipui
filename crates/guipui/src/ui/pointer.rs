@@ -11,7 +11,6 @@ use crate::file::File;
 use crate::geometry::{Axis, Edge, Point};
 use crate::id::NodeId;
 use crate::paint::display::Moved;
-use crate::paint::display::transforms;
 use crate::ui::layout::marks::Mark;
 use crate::ui::layout::{Content, Node, ScrollInfo};
 use crate::ui::pace::Pace;
@@ -95,7 +94,6 @@ impl<M: Clone + 'static> Ui<M> {
     pub(super) fn pointer_on(&self, index: usize, pointing: Pointing) -> PointerEvent {
         let Pointing { phase, cancelled, pointer, kind, button, clicks, position } = pointing;
         let node = &self.layout.nodes[index];
-        let within = self.local_point(index, position).unwrap_or(position);
         PointerEvent {
             phase,
             cancelled,
@@ -105,7 +103,7 @@ impl<M: Clone + 'static> Ui<M> {
             clicks,
             pressure: self.pressures.get(&pointer).copied().unwrap_or(1.0),
             position,
-            local: Point::new(within.x - node.rect.x, within.y - node.rect.y),
+            local: self.place_on(index, position),
             size: node.rect.size(),
             modifiers: self.modifiers,
         }
@@ -216,12 +214,6 @@ impl<M: Clone + 'static> Ui<M> {
         FilesOver { position, size: self.layout.nodes[index].rect.size() }
     }
 
-    /// Where a point of the window is from the corner of an element, as it's laid out.
-    pub(super) fn place_on(&self, index: usize, at: Point) -> Point {
-        let (within, rect) = (self.local_point(index, at).unwrap_or(at), self.layout.nodes[index].rect);
-        Point::new(within.x - rect.x, within.y - rect.y)
-    }
-
     pub(super) fn files_dropped(&mut self, position: Option<Point>, files: &[File]) -> Response<M> {
         let taker = self.file_taker(position);
         let mut response = self.files_moved(None);
@@ -237,15 +229,35 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn hit(&self, point: Point, accepts: impl Fn(&Node<M>) -> bool) -> Option<usize> {
-        let moved = self.with_interaction(|interaction| transforms(&self.layout, interaction));
-        let under = |index: usize, node: &Node<M>| {
-            let inside = match &moved {
-                None => node.contains(point),
-                Some(moved) => self.shows_at(moved, index, point),
-            };
-            inside && accepts(node)
+        self.hit_on(None, self.moved().as_ref(), point, &accepts)
+    }
+
+    /// What's on a panel is found where the picture that shows it is, with whatever is over that in front.
+    fn hit_on(
+        &self,
+        panel: Option<usize>,
+        moved: Option<&Moved<M>>,
+        point: Point,
+        accepts: &dyn Fn(&Node<M>) -> bool,
+    ) -> Option<usize> {
+        let all = self.layout.all_on(panel);
+        let under = |index: usize, node: &Node<M>| match moved {
+            None => node.contains(point),
+            Some(moved) => self.shows_at(moved, index, point),
         };
-        self.layout.marked(Mark::Seen).rfind(|(index, node)| under(*index, node)).map(|(index, _)| index)
+        let nodes = self.layout.marked(Mark::Seen).rev().skip_while(|(index, _)| *index >= all.end);
+        nodes.take_while(|(index, _)| *index >= all.start).filter(|(index, node)| under(*index, node)).find_map(
+            |(index, node)| {
+                let within = moved
+                    .filter(|_| node.picture().is_some())
+                    .into_iter()
+                    .flat_map(|moved| moved.panels_at(index, point));
+                let reached =
+                    |panel: &usize| self.layout.nodes[*panel].panel.as_ref().is_some_and(|mounted| mounted.reached);
+                let inner = within.filter(reached).find_map(|panel| self.hit_on(Some(panel), moved, point, accepts));
+                inner.or_else(|| accepts(node).then_some(index))
+            },
+        )
     }
 
     pub(super) fn shows_at(&self, moved: &Moved<M>, index: usize, point: Point) -> bool {
@@ -261,20 +273,13 @@ impl<M: Clone + 'static> Ui<M> {
             if !at(turned).is_some_and(|local| clip.contains(local)) {
                 return false;
             }
-            clip = nodes[turned].within;
+            clip = nodes[turned].cut_around();
             match above(turned) {
                 Some(parent) => from = parent,
                 None => break,
             }
         }
         clip.contains(point)
-    }
-
-    pub(super) fn local_point(&self, index: usize, point: Point) -> Option<Point> {
-        match self.with_interaction(|interaction| transforms(&self.layout, interaction)) {
-            None => Some(point),
-            Some(moved) => moved[index].inverse().and_then(|inverse| inverse.apply(point)),
-        }
     }
 
     /// Pressing where nothing takes the focus gives it up, which puts a phone's keyboard away. Something to press that
@@ -288,17 +293,36 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    fn dismiss_outside(&mut self, position: Point) -> Option<Response<M>> {
-        let open = self.layout.marked(Mark::Dismisses).next_back().map(|(index, _)| index)?;
-        let nodes = &self.layout.nodes;
-        let inside: HashSet<NodeId> = (open..nodes.len())
-            .filter(|index| self.layout.is_within(*index, open))
-            .map(|index| nodes[index].id)
-            .collect();
-        let under = self.hit(position, |node| node.is_there() || inside.contains(&node.id));
-        if under.is_some_and(|under| inside.contains(&nodes[under].id)) {
+    /// What's open and closes at a press outside of it, where that press would be, and whether it's in that. What's open on a
+    /// panel is no matter to the page, or the other way round unless the panel is seen in it.
+    fn open_at(&self, position: Point) -> Option<(usize, bool)> {
+        if !self.layout.has(Mark::Dismisses) {
             return None;
         }
+        let moved = self.moved();
+        let nodes = &self.layout.nodes;
+        let opens: HashSet<usize> = self.layout.marked(Mark::Dismisses).map(|(index, _)| index).collect();
+        let mut within: HashSet<NodeId> = HashSet::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let around = node.parent.is_some_and(|parent| within.contains(&nodes[parent].id));
+            if around || opens.contains(&index) {
+                within.insert(node.id);
+            }
+        }
+        let on_panel = |node: &Node<M>| node.gist.has(Mark::Panel);
+        let mut under = self.hit(position, |node| node.is_there() || on_panel(node) || within.contains(&node.id));
+        loop {
+            let panel = under.and_then(|index| self.layout.panel_of(index));
+            let here = self.layout.all_on(panel);
+            if let Some(open) = here.rev().find(|index| opens.contains(index)) {
+                return Some((open, under.is_some_and(|under| self.layout.is_within(under, open))));
+            }
+            under = Some(moved.as_ref()?.seen_in(panel?)?);
+        }
+    }
+
+    fn dismiss_outside(&mut self, position: Point) -> Option<Response<M>> {
+        let (open, _) = self.open_at(position).filter(|(_, inside)| !inside)?;
         let action = self.layout.nodes[open].handlers.as_ref()?.dismiss.clone()?;
         let mut messages = Vec::new();
         self.act(action, &mut messages);
@@ -323,7 +347,7 @@ impl<M: Clone + 'static> Ui<M> {
         let marked = || self.marked.as_ref().and_then(|marked| self.layout.index.get(&marked.id()).copied());
         let Some(index) = self.focused_index().or_else(marked) else { return Response::ignored() };
         let node = &self.layout.nodes[index];
-        let (id, middle) = (node.id, node.visible_rect().center());
+        let (id, middle) = (node.id, self.shown_rect(index).center());
         if self.open_text_menu(index, None) {
             return Response::consumed();
         }
@@ -331,12 +355,14 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn open_context(&mut self, under: Option<NodeId>, position: Point) -> Response<M> {
+        let index = under.and_then(|id| self.layout.index.get(&id).copied());
+        let place = index.map_or(position, |index| self.beside(index, position));
         let open = self
             .chain(under)
             .into_iter()
             .filter_map(|id| self.layout.get(id).filter(|node| !node.disabled))
             .filter_map(|node| node.handlers.as_ref()?.context.clone())
-            .map(|open| open(&position))
+            .map(|open| open(&place))
             .find(|action| !action.is_nothing());
         let Some(open) = open else { return Response::ignored() };
         let mut messages = Vec::new();
@@ -457,6 +483,7 @@ impl<M: Clone + 'static> Ui<M> {
             let hovered_id = hovered.map(|index| self.layout.nodes[index].id);
             let moved_onto = hovered_id != self.hover;
             self.hover = hovered_id;
+            self.panel_places = self.panels_now();
             self.hover_bar(Some(position));
             if self.options.focus_follows_pointer
                 && moved_onto
@@ -470,15 +497,17 @@ impl<M: Clone + 'static> Ui<M> {
         };
         self.presses[press_index].idle = 0.0;
         let press = &self.presses[press_index];
+        if !self.reaches(press, position) {
+            return Response::consumed();
+        }
         if let Some((track, held)) = press.thumb {
+            self.presses[press_index].last = position;
             self.drag_thumb(track, held, position);
             return Response::consumed();
         }
         // What it began on may have been scrolled out of the list by now.
         if let Some(track) = press.dragging {
-            let delta = position - press.last;
-            self.presses[press_index].last = position;
-            return self.drag_region(press_index, track, delta);
+            return self.drag_region(press_index, track, position);
         }
         if press.swiping.is_some() {
             return self.follow_swipe(press_index, SwipePhase::Moved, position);
@@ -550,7 +579,7 @@ impl<M: Clone + 'static> Ui<M> {
             return Response::consumed();
         }
         let explores = !press.kind.is_precise() && self.explorable(target);
-        if !explores && let Some(swiping) = self.swiper(target, press, travelled) {
+        if !explores && let Some(swiping) = self.swiper(target, press, position) {
             self.hover = None;
             self.presses[press_index].swiping = Some(swiping);
             return self.follow_swipe(press_index, SwipePhase::Began, position);
@@ -559,8 +588,10 @@ impl<M: Clone + 'static> Ui<M> {
             return Response::consumed();
         }
         let chain = self.scroll_chain(target);
-        let along =
-            |(_, info): &&(usize, ScrollInfo)| info.axis.of(travelled).abs() >= info.axis.other().of(travelled).abs();
+        let along = |(region, info): &&(usize, ScrollInfo)| {
+            let went = self.own_way(Some(*region), press.start, position);
+            info.axis.of(went).abs() >= info.axis.other().of(went).abs()
+        };
         let held = self.now - press.began >= self.hold_seconds();
         let way = chain.iter().find(along);
         if (held || way.is_none()) && self.explorable(target) {
@@ -573,12 +604,12 @@ impl<M: Clone + 'static> Ui<M> {
         let track = self.track(*region, info);
         self.hover = None;
         let press = &mut self.presses[press_index];
-        (press.dragging, press.last) = (Some(track), position);
-        self.drag_region(press_index, track, travelled)
+        (press.dragging, press.last) = (Some(track), press.start);
+        self.drag_region(press_index, track, position)
     }
 
     fn is_kept_at(&self, position: Point) -> bool {
-        let front = self.hit(position, |node| node.claims_pointer() || node.is_brought() || node.keeps_drags);
+        let front = self.hit(position, |node| node.claims_pointer() || node.is_scene() || node.keeps_drags);
         successors(front, |index| self.layout.nodes[*index].parent).any(|index| self.layout.nodes[index].keeps_drags)
     }
 
@@ -588,21 +619,23 @@ impl<M: Clone + 'static> Ui<M> {
         self.presses.iter().any(drags)
     }
 
-    fn drag_region(&mut self, press_index: usize, track: Track, delta: Point) -> Response<M> {
-        let amount = -track.1.of(delta);
+    fn drag_region(&mut self, press_index: usize, track: Track, position: Point) -> Response<M> {
+        let from = std::mem::replace(&mut self.presses[press_index].last, position);
+        let amount = -track.1.of(self.own_way(self.layout.index.get(&track.0).copied(), from, position));
         let leftover = self.scroll_region(track, f64::from(amount)) as f32;
         self.presses[press_index].pace.went(amount - leftover);
         Response::consumed()
     }
 
     /// The nearest that listens for this way, unless something nearer has yet to scroll that far.
-    fn swiper(&self, target: usize, press: &Press, travelled: Point) -> Option<Swiping> {
-        let across = travelled.x.abs() >= travelled.y.abs();
-        let axis = if across { Axis::Horizontal } else { Axis::Vertical };
-        let moved = axis.of(travelled);
+    fn swiper(&self, target: usize, press: &Press, position: Point) -> Option<Swiping> {
         let mut current = Some(target);
         while let Some(index) = current {
             let node = &self.layout.nodes[index];
+            let travelled = self.own_way(node.drawn_in(), press.start, position);
+            let across = travelled.x.abs() >= travelled.y.abs();
+            let axis = if across { Axis::Horizontal } else { Axis::Vertical };
+            let moved = axis.of(travelled);
             let scrolls = |info: ScrollInfo| {
                 let room = if moved < 0.0 { info.max_offset() - info.offset } else { info.offset };
                 info.axis == axis && room > 0.5
@@ -611,7 +644,7 @@ impl<M: Clone + 'static> Ui<M> {
                 return None;
             }
             let near = |(edge, reach): (Edge, f32)| {
-                let (rect, at) = (node.rect, press.start);
+                let (rect, at) = (node.rect, self.own_point(index, press.start));
                 reach
                     >= match edge {
                         Edge::Left => at.x - rect.x,
@@ -634,13 +667,17 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     fn follow_swipe(&mut self, press_index: usize, phase: SwipePhase, position: Point) -> Response<M> {
-        let press = &mut self.presses[press_index];
-        let Some(swiping) = press.swiping else { return Response::ignored() };
+        let Press { swiping, start, last, .. } = self.presses[press_index];
+        let Some(swiping) = swiping else { return Response::ignored() };
+        // It may move as it's swiped, and what it's in doesn't.
+        let around = self.layout.get(swiping.id).and_then(|node| node.drawn_in());
         let axis = swiping.way.axis();
-        press.pace.went(axis.of(position - press.last));
+        let moved = axis.of(self.own_way(around, start, position));
+        let went = axis.of(self.own_way(around, last, position));
+        let press = &mut self.presses[press_index];
+        press.pace.went(went);
         press.last = position;
         let speed = press.pace.speed(self.now);
-        let moved = axis.of(position - press.start);
         let mut messages = Vec::new();
         let action = self.layout.get(swiping.id).and_then(|node| {
             let mut swipes = node.handlers.as_ref()?.swipes.iter();
@@ -665,6 +702,11 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(press_index) = self.presses.iter().position(|press| press.pointer == pointer) else {
             return Response::ignored();
         };
+        // Past the horizon it's let go of where it last was, which isn't a press there.
+        let (at, position) = (
+            position,
+            if self.reaches(&self.presses[press_index], position) { position } else { self.presses[press_index].last },
+        );
         if self.presses[press_index].swiping.is_some() {
             let response = self.follow_swipe(press_index, SwipePhase::Ended, position);
             self.presses.remove(press_index);
@@ -721,9 +763,9 @@ impl<M: Clone + 'static> Ui<M> {
         self.tell_let_go(&press, &mut messages);
         let pressed = self.layout.index.get(&target).copied().and_then(|index| {
             let node = &self.layout.nodes[index];
-            let inside = match self.with_interaction(|interaction| transforms(&self.layout, interaction)) {
-                Some(moved) => self.shows_at(&moved, index, position),
-                None => node.contains(position),
+            let inside = match self.moved() {
+                Some(moved) => self.shows_at(&moved, index, at),
+                None => node.contains(at),
             };
             inside.then_some(node)
         });
@@ -817,28 +859,32 @@ impl<M: Clone + 'static> Ui<M> {
     /// Whether something at this point would take a press, or it belongs to what's behind the interface. While something is
     /// open that a press outside of it closes, that's everywhere.
     pub fn claims(&mut self, point: Point) -> bool {
-        self.is_open() || self.hit(point, Node::claims_pointer).is_some()
+        self.refresh();
+        self.open_at(point).is_some() || self.hit(point, Node::claims_pointer).is_some()
     }
 
     /// As `claims`, but a press on something that brings its own drawing is for that, whatever scrolls or is hovered around it.
     pub fn claims_press(&mut self, point: Point) -> bool {
-        if self.is_open() {
+        self.refresh();
+        if self.open_at(point).is_some() {
             return true;
         }
-        let Some(front) = self.hit(point, |node| node.claims_pointer() || node.is_brought()) else { return false };
-        // What's brought can have something to press under it, as where it's the light over a scene.
+        let Some(front) = self.hit(point, |node| node.claims_pointer() || node.is_scene()) else { return false };
+        // A scene can have something to press under it, as where it's the light over a page.
         let pressed = self.hit(point, Node::claims_pointer);
         let nodes = &self.layout.nodes;
         let acts = |from: usize| {
             successors(Some(from), |index| nodes[*index].parent).any(|index| nodes[index].acts_on_press())
         };
-        !nodes[front].is_brought() || acts(front) || pressed.is_some_and(acts)
+        !nodes[front].is_scene() || acts(front) || pressed.is_some_and(acts)
     }
 
-    /// Whether anything has `on_dismiss`, as a menu does while it's open.
+    /// Whether anything that shows has `on_dismiss`, as a menu does while it's open.
     pub fn is_open(&mut self) -> bool {
         self.refresh();
-        self.layout.has(Mark::Dismisses)
+        let moved = self.moved();
+        let seen = |panel: usize| moved.as_ref().is_some_and(|moved| moved.seen_in(panel).is_some());
+        self.layout.marked(Mark::Dismisses).any(|(index, _)| self.layout.panel_of(index).is_none_or(seen))
     }
 
     /// Whether files dropped at this point would be taken.

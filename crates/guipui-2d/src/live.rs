@@ -6,7 +6,6 @@ use std::time::Duration;
 use guipui::element::{Element, stack};
 use guipui::file::File;
 use guipui::geometry::{Point, Size};
-use guipui::paint::image::ImageId;
 use guipui::platform::Preferences;
 use guipui::ui::Ui;
 use guipui_window::app::{App, Handle, run_app};
@@ -17,7 +16,7 @@ use guipui_window::pad::Pad;
 use guipui_window::started::Started;
 #[cfg(feature = "tray")]
 use guipui_window::tray::TrayEvent;
-use guipui_window::{Closing, RawInput, RunError, Showing, Viewport, Window};
+use guipui_window::{Closing, RawInput, RunError, Showing, Window};
 
 use crate::camera::Camera;
 use crate::frame::Frame;
@@ -175,10 +174,6 @@ impl<Own: Live> App for Running<Own> {
 
     fn windows(&mut self, windows: &mut Windows<Own::Message>) {
         self.own.windows(windows);
-    }
-
-    fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
-        self.own.viewports()
     }
 
     #[cfg(feature = "tray")]

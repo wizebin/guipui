@@ -3,14 +3,18 @@
 use std::ops::Range;
 
 use bytemuck::cast_slice;
+use guipui_wgpu::draws::Shown;
 use wgpu::util::DeviceExt;
 
+use crate::copies::{Copied, Copier};
+use crate::cover::Cover;
 use crate::model::{Blend, Cast, Model, Piece, SHAPES_WIDE};
-use crate::picture::Picture;
 use crate::quick::ByNumber;
 
 /// How many scenes something can be missing from before it has to be sent again.
 const KEPT: u64 = 600;
+/// How many times as long as it's wide what one pixel shows can be.
+const SLANTED: u16 = 8;
 
 pub struct Sent {
     pub vertices: wgpu::Buffer,
@@ -25,38 +29,53 @@ pub struct Sent {
     pub pictured: bool,
     pub holed: bool,
     pub bound: wgpu::BindGroup,
+    /// Which making of its picture that has.
+    wears: u64,
     seen: u64,
 }
 
-struct Shown {
+struct Dressed {
     colors: wgpu::TextureView,
     bumps: wgpu::TextureView,
     bound: wgpu::BindGroup,
+    /// For one that changes.
+    copied: Option<Copied>,
+    /// Another each time its texture is.
+    made: u64,
     seen: u64,
 }
 
 pub struct Kept {
     pub layout: wgpu::BindGroupLayout,
-    smooth: wgpu::Sampler,
-    sharp: wgpu::Sampler,
+    /// Smooth and sharp.
+    repeated: [wgpu::Sampler; 2],
+    /// The same for what's `shown`.
+    edged: [wgpu::Sampler; 2],
     white: wgpu::TextureView,
     level: wgpu::TextureView,
     shapeless: wgpu::TextureView,
     /// For a model with nothing of its own.
     bare: wgpu::BindGroup,
     models: ByNumber<Sent>,
-    pictures: ByNumber<Shown>,
-    scenes: u64,
+    pictures: ByNumber<Dressed>,
+    copier: Option<Copier>,
+    /// What covers show in this scene, by their numbers.
+    pub worn: ByNumber<Shown>,
+    made: u64,
+    pub scenes: u64,
 }
 
-fn sampler(device: &wgpu::Device, near: wgpu::FilterMode) -> wgpu::Sampler {
+fn sampler(device: &wgpu::Device, near: wgpu::FilterMode, past: wgpu::AddressMode) -> wgpu::Sampler {
+    // It's mostly seen at a slant, and a GPU only does this for what's smooth.
+    let slanted = past == wgpu::AddressMode::ClampToEdge && near == wgpu::FilterMode::Linear;
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("guipui model"),
-        address_mode_u: wgpu::AddressMode::Repeat,
-        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_u: past,
+        address_mode_v: past,
         mag_filter: near,
         min_filter: near,
         mipmap_filter: wgpu::FilterMode::Linear,
+        anisotropy_clamp: if slanted { SLANTED } else { 1 },
         ..Default::default()
     })
 }
@@ -100,22 +119,26 @@ impl Kept {
                 entry(3, wgpu::ShaderStages::VERTEX, seen(false)),
             ],
         });
-        let (smooth, sharp) = (sampler(device, wgpu::FilterMode::Linear), sampler(device, wgpu::FilterMode::Nearest));
+        let both = |past| [wgpu::FilterMode::Linear, wgpu::FilterMode::Nearest].map(|near| sampler(device, near, past));
+        let (repeated, edged) = (both(wgpu::AddressMode::Repeat), both(wgpu::AddressMode::ClampToEdge));
         let dot = |format, bytes: Vec<u8>| texture(device, queue, format, (1, 1), &[bytes]);
         let white = dot(wgpu::TextureFormat::Rgba8UnormSrgb, vec![255; 4]);
         let level = dot(wgpu::TextureFormat::Rgba8Unorm, vec![128, 128, 255, 255]);
         let shapeless = dot(wgpu::TextureFormat::Rgba32Float, vec![0; 16]);
-        let bare = bound(device, &layout, [&white, &level, &shapeless], &smooth);
+        let bare = bound(device, &layout, [&white, &level, &shapeless], &repeated[0]);
         Kept {
             layout,
-            smooth,
-            sharp,
+            repeated,
+            edged,
             white,
             level,
             shapeless,
             bare,
             models: ByNumber::default(),
             pictures: ByNumber::default(),
+            copier: None,
+            worn: ByNumber::default(),
+            made: 0,
             scenes: 0,
         }
     }
@@ -133,12 +156,20 @@ impl Kept {
 
     pub fn send(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, model: &Model) {
         let picture = model.picture.as_deref();
-        if let Some(picture) = picture {
-            self.send_picture(device, queue, picture);
-        }
-        if let Some(sent) = self.models.get_mut(&model.id) {
-            sent.seen = self.scenes;
-            return;
+        let wears = picture.map_or(0, |picture| self.send_picture(device, queue, picture));
+        let scenes = self.scenes;
+        let had = self.models.get_mut(&model.id).map(|sent| {
+            sent.seen = scenes;
+            sent.wears == wears
+        });
+        match had {
+            Some(true) => return,
+            Some(false) => {
+                let bound = self.bound(device, queue, model);
+                self.models.entry(model.id).and_modify(|sent| (sent.bound, sent.wears) = (bound, wears));
+                return;
+            }
+            None => {}
         }
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -174,6 +205,7 @@ impl Kept {
             pictured: picture.is_some(),
             holed: picture.is_some_and(|picture| picture.holed),
             bound: self.bound(device, queue, model),
+            wears,
             seen: self.scenes,
         };
         self.models.insert(model.id, sent);
@@ -191,29 +223,47 @@ impl Kept {
         let bytes = [cast_slice(&shapes).to_vec()];
         let shapes = texture(device, queue, wgpu::TextureFormat::Rgba32Float, (SHAPES_WIDE, tall), &bytes);
         let (colors, bumps) = shown.map_or((&self.white, &self.level), |shown| (&shown.colors, &shown.bumps));
-        let sharp = model.picture.as_ref().is_some_and(|picture| picture.sharp);
-        bound(device, &self.layout, [colors, bumps, &shapes], if sharp { &self.sharp } else { &self.smooth })
+        let sampler = model.picture.as_ref().map_or(&self.repeated[0], |picture| self.sampler_of(picture));
+        bound(device, &self.layout, [colors, bumps, &shapes], sampler)
     }
 
-    fn send_picture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Picture) {
-        if let Some(shown) = self.pictures.get_mut(&picture.id) {
-            shown.seen = self.scenes;
-            return;
+    fn sampler_of(&self, picture: &Cover) -> &wgpu::Sampler {
+        let samplers = if picture.shown.is_some() { &self.edged } else { &self.repeated };
+        &samplers[usize::from(picture.sharp)]
+    }
+
+    /// Returns which making of it this is.
+    fn send_picture(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: &Cover) -> u64 {
+        let worn = self.worn.get(&picture.id);
+        if let Some(had) = self.pictures.get_mut(&picture.id) {
+            had.seen = self.scenes;
+            let fits = match (&mut had.copied, worn, &self.copier) {
+                (Some(copied), Some(worn), Some(copier)) => copier.renew(device, queue, copied, worn),
+                (None, Some(_), _) => false,
+                _ => true,
+            };
+            if fits {
+                return had.made;
+            }
         }
         // One that's too large for this GPU is shown by the largest of its copies that isn't.
         let most = device.limits().max_texture_dimension_2d;
         let sized = |copy: usize| ((picture.width >> copy).max(1), (picture.height >> copy).max(1));
-        let first = (0..picture.copies.len()).find(|copy| sized(*copy).0.max(sized(*copy).1) <= most);
-        let Some(first) = first else { return };
-        let made = |format, copies: &[Vec<u8>]| texture(device, queue, format, sized(first), &copies[first..]);
-        let colors = made(wgpu::TextureFormat::Rgba8UnormSrgb, &picture.copies);
-        let bumps = match &picture.bumps {
-            Some(bumps) => made(wgpu::TextureFormat::Rgba8Unorm, bumps),
-            None => self.level.clone(),
+        let fitted = |format, copies: &[Vec<u8>]| {
+            let first = (0..copies.len()).find(|copy| sized(*copy).0.max(sized(*copy).1) <= most)?;
+            Some(texture(device, queue, format, sized(first), &copies[first..]))
         };
-        let sampler = if picture.sharp { &self.sharp } else { &self.smooth };
-        let bound = bound(device, &self.layout, [&colors, &bumps, &self.shapeless], sampler);
-        self.pictures.insert(picture.id, Shown { colors, bumps, bound, seen: self.scenes });
+        let copied =
+            worn.map(|worn| self.copier.get_or_insert_with(|| Copier::new(device)).copied(device, queue, worn));
+        let read = fitted(wgpu::TextureFormat::Rgba8UnormSrgb, &picture.copies);
+        let colors = copied.as_ref().map(|copied| copied.view.clone()).or(read).unwrap_or_else(|| self.white.clone());
+        let bumps = picture.bumps.as_ref().and_then(|bumps| fitted(wgpu::TextureFormat::Rgba8Unorm, bumps));
+        let bumps = bumps.unwrap_or_else(|| self.level.clone());
+        let bound = bound(device, &self.layout, [&colors, &bumps, &self.shapeless], self.sampler_of(picture));
+        self.made += 1;
+        let (made, seen) = (self.made, self.scenes);
+        self.pictures.insert(picture.id, Dressed { colors, bumps, bound, copied, made, seen });
+        made
     }
 }
 

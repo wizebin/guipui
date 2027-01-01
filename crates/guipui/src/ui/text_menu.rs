@@ -16,6 +16,7 @@ const FINGER: f32 = 24.0;
 
 pub(super) struct Opened {
     target: NodeId,
+    /// In the window, or on the panel that has what it's for.
     at: Point,
     around: Option<Rect>,
     pub focus: Option<NodeId>,
@@ -27,6 +28,10 @@ impl<M: Clone + 'static> Ui<M> {
         self.text_menu_look = draw.map_or(MenuLook::Off, |draw| MenuLook::Own(Box::new(draw)));
         self.text_menu = None;
         self.redraw_text_menu = true;
+    }
+
+    pub(super) fn menu_target(&self) -> Option<NodeId> {
+        self.text_menu.as_ref().map(|opened| opened.target)
     }
 
     pub(super) fn menu_input(&self) -> Option<(usize, InputContent)> {
@@ -66,7 +71,8 @@ impl<M: Clone + 'static> Ui<M> {
         if taken {
             return false;
         }
-        let middle = node.visible_rect().center();
+        let (middle, place) =
+            (self.shown_inside(index).center(), position.map(|position| self.beside(index, position)));
         let mut index = index;
         if input {
             self.point_at_input(index, position);
@@ -78,10 +84,10 @@ impl<M: Clone + 'static> Ui<M> {
         let caret = || {
             let editing = self.editing()?;
             let inner = self.layout.nodes[index].content_rect();
-            let x = inner.x + editing.caret.x - editing.scroll.x;
-            Some(Point::new(x, inner.y + editing.caret.bottom() - editing.scroll.y))
+            let under = Point::new(inner.x + editing.caret.x, inner.y + editing.caret.bottom()) - editing.scroll;
+            Some(self.part_inside(index, Rect::new(under.x, under.y, 0.0, 0.0)).center())
         };
-        let at = position.or_else(|| caret().filter(|_| input)).unwrap_or(middle);
+        let at = place.or_else(|| caret().filter(|_| input)).unwrap_or(middle);
         self.text_menu = Some(Opened { target: id, at, around: None, focus: input.then_some(id) });
         self.redraw_text_menu = true;
         self.stale = true;

@@ -49,8 +49,9 @@ impl<M: Clone + 'static> Tree<M> {
     }
 
     pub(super) fn in_flow(&self, child: usize) -> bool {
-        let style = &self.at(child).style;
-        !style.absolute && style.float.is_none() && self.is_present(child)
+        let node = self.at(child);
+        let style = &node.style;
+        !node.is_apart() && !style.absolute && self.is_present(child)
     }
 
     pub(super) fn is_present(&self, child: usize) -> bool {

@@ -41,8 +41,13 @@ impl<M: Clone + 'static> Ui<M> {
         self.layout.nodes[index].has_text_menu()
     }
 
-    /// Where what's selected begins and ends, and which each is in.
+    /// Where what's selected shows, on the panel it's on, that it begins and ends, and which each is in.
     fn selected_ends(&self) -> Option<[Option<(usize, Rect)>; 2]> {
+        let shown = |(index, end): (usize, Rect)| (index, self.part_inside(index, end));
+        Some(self.ends_laid_out()?.map(|end| end.map(shown)))
+    }
+
+    fn ends_laid_out(&self) -> Option<[Option<(usize, Rect)>; 2]> {
         let several = self.marked.as_ref().is_some_and(|marked| !marked.others.is_empty());
         let (index, boxes, origin) = match self.editing() {
             Some(editing) if !editing.carets.is_empty() => return None,
@@ -81,7 +86,7 @@ impl<M: Clone + 'static> Ui<M> {
     pub(super) fn reach_of_handles(&self) -> Option<Rect> {
         let [first, last] = self.selected_ends()?;
         let ((index, first), (_, last)) = (first.or(last)?, last.or(first)?);
-        let shown = self.layout.nodes[index].visible_rect();
+        let shown = self.shown_inside(index);
         let (top, bottom) = (first.y.max(shown.y) - KNOB, last.bottom().min(shown.bottom()) + KNOB);
         let (left, right) = if first.y == last.y { (first.x, last.x) } else { (shown.x, shown.right()) };
         let (left, right) = (left.max(shown.x), right.min(shown.right()));
@@ -89,7 +94,7 @@ impl<M: Clone + 'static> Ui<M> {
     }
 
     pub(super) fn grab_handle(&mut self, position: Point) -> Option<usize> {
-        let away = |handle: &Handle| (handle.knob - position).length();
+        let away = |handle: &Handle| (handle.knob - self.beside(handle.index, position)).length();
         let handles = self.handles().into_iter().filter(|handle| away(handle) <= REACH);
         let Handle { index, first, .. } = handles.min_by(|one, other| away(one).total_cmp(&away(other)))?;
         let id = self.layout.nodes[index].id;
@@ -251,12 +256,15 @@ impl<M: Clone + 'static> Ui<M> {
         Some((press.pointer, press.last, index))
     }
 
-    pub(super) fn touch_marks(&self) -> Vec<DrawCommand> {
+    pub(super) fn touch_marks(&self, panel: Option<usize>) -> Vec<DrawCommand> {
         let mut commands = Vec::new();
         let menu = self.layout.get(NodeId::ROOT.keyed(OVER)).map(|menu| menu.rect);
         for Handle { index, knob, stem, .. } in self.handles() {
+            if self.layout.panel_of(index) != panel {
+                continue;
+            }
             let node = &self.layout.nodes[index];
-            let clip = node.clip;
+            let clip = if self.moved().is_some() { self.shown_inside(index) } else { node.clip };
             if clip.is_empty() || !clip.contains(Point::new(stem.x.clamp(clip.x, clip.right() - 0.5), stem.center().y))
             {
                 continue;
@@ -271,16 +279,18 @@ impl<M: Clone + 'static> Ui<M> {
             commands.push(plain(Rect::new(stem.x - 1.0, stem.y, 2.0, stem.height), 0.0));
             commands.push(plain(Rect::new(knob.x - KNOB * 0.5, knob.y - KNOB * 0.5, KNOB, KNOB), KNOB * 0.5));
         }
-        commands.extend(self.lens());
+        commands.extend(self.lens(panel));
         commands
     }
 
-    fn lens(&self) -> Vec<DrawCommand> {
-        let Some((_, finger, index)) = self.holding() else { return Vec::new() };
+    fn lens(&self, panel: Option<usize>) -> Vec<DrawCommand> {
+        let held = self.holding().filter(|(_, _, index)| self.layout.panel_of(*index) == panel);
+        let Some((_, finger, index)) = held else { return Vec::new() };
+        let finger = self.beside(index, finger);
         let node = &self.layout.nodes[index];
         let Some((shown, line, along)) = self.line_at_caret(index) else { return Vec::new() };
         let (width, height) = LENS;
-        let surface = Rect::new(0.0, 0.0, self.size.width, self.size.height);
+        let surface = self.surface(panel);
         let above = finger.y - LENS_ABOVE - height;
         let y = if above < 0.0 { finger.y + LENS_ABOVE } else { above };
         let x = (finger.x - width * 0.5).clamp(0.0, (surface.width - width).max(0.0));

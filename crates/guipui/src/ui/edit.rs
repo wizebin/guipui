@@ -1107,7 +1107,7 @@ impl<M: Clone + 'static> Ui<M> {
         }
         let node = &self.layout.nodes[index];
         let inner = node.content_rect();
-        let local = self.local_point(index, position).unwrap_or(position);
+        let local = self.own_point(index, position);
         let scroll = self.edits.get(&node.id).map_or(0.0, Edit::scroll);
         let view = self.view(index, content);
         let (across, down) = match content.multiline {
@@ -1198,7 +1198,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     pub(super) fn mark_under(&self, index: usize, view: &View, position: Point) -> usize {
         let inner = self.layout.nodes[index].content_rect();
-        let local = self.local_point(index, position).unwrap_or(position);
+        let local = self.own_point(index, position);
         view.nearest(view.line_at(local.y - inner.y), local.x - inner.x).0
     }
 
@@ -1358,7 +1358,7 @@ impl<M: Clone + 'static> Ui<M> {
             verbatim: content.verbatim || content.masked || content.keyboard != Keyboard::Words,
             keyboard: content.keyboard,
             several: self.has_several(index, &content),
-            area: node.visible_rect(),
+            area: self.shown_rect(index),
         })
     }
 
@@ -1465,19 +1465,22 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn text_input_area(&mut self) -> Option<Rect> {
         self.refresh();
         let index = self.focused_input().map(|(index, _)| index).or(self.focused_entry())?;
-        Some(self.layout.nodes[index].rect)
+        Some(self.shown_at(index, self.layout.nodes[index].rect))
     }
 
     /// Where the caret is, for the system to put an input method's window beside.
     pub fn caret_area(&mut self) -> Option<Rect> {
         self.refresh();
-        if let Some(node) = self.focused_entry().map(|index| &self.layout.nodes[index]) {
-            return node.entry.as_ref().map(|entry| entry.caret_area.translate(Point::new(node.rect.x, node.rect.y)));
+        if let Some(index) = self.focused_entry() {
+            let node = &self.layout.nodes[index];
+            let area = node.entry.as_ref()?.caret_area.translate(Point::new(node.rect.x, node.rect.y));
+            return Some(self.shown_at(index, area));
         }
         let (index, _) = self.focused_input()?;
         let (editing, inner) = (self.editing()?, self.layout.nodes[index].content_rect());
         let caret = editing.caret;
-        Some(Rect::new(inner.x + caret.x - editing.scroll.x, inner.y + caret.y - editing.scroll.y, 1.0, caret.height))
+        let area = Rect::new(inner.x + caret.x, inner.y + caret.y, 1.0, caret.height);
+        Some(self.shown_at(index, area.translate(Point::ZERO - editing.scroll)))
     }
 
     pub fn cursor(&mut self) -> Cursor {

@@ -2,6 +2,53 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
+## 0.17.0
+
+To change:
+
+| Was | Is |
+| --- | --- |
+| `guipui::paint::brought::Brought` | `guipui::paint::picture::Picture`. It can have a size of its own, with `sized` |
+| `element::brought(&it)` | `element::picture(&it)`, which takes a `&Scene`, a `&Paper`, a `&Canvas` or a `&Panel` too |
+| `draws::brought`, `scene::brought`, `guipui_model::element::brought` | `draws::picture`, `scene::picture`, `guipui_model::element::picture` |
+| `ImageSource::Brought` | `ImageSource::Picture` |
+| `ImageSource::Canvas` | `ImageSource::Picture`, and `Canvas::of(&picture)` for the canvas it may be |
+| `canvas.picture()`, its pixels | `canvas.pixmap()` |
+| `canvas.draw(..)` that gives its `pixels()` another size, which panics now | `Canvas::from(pixmap)`, which makes another |
+| `viewport(id)` and its tag, `Viewport`, `App::viewports`, `Hooks::viewports`, `Windows::show_viewport` | `guipui_wgpu::draws::drawn_by(it)`, with an `it` that's `Draws`. There's nothing to register. One shown at two sizes is drawn at each |
+| `VIEWPORT_FORMAT`, `guipui_2d::raw::FORMAT` | `guipui_wgpu::draws::FORMAT` |
+| `Viewport::sharpness` | `Draws::sharpness` |
+| `ViewportFrame` | `Gpu`, with the `device` and `queue`, and `Place`, with the rest |
+| `frame.new_device`, and what was made for it | `gpu.shared(make)` |
+| `frame.picture(id, ..)`, a portrait | `guipui_model::element::model(..)`, or an element of its own |
+| `frame.seconds`, to move things on | `App::frame`, or `place.seconds` for what's shown in one size only |
+| `gpu.follow(&it)` | `gpu.follow(it.changes())` |
+| `gpu.shared(..)` with a `Stage`, for `draw` and `draw_scene` | `View::draw(gpu, place, ..)` and `Scene::draw(gpu, place)`, unless the `Stage` is for more than those |
+| `guipui_model::picture::Picture`, a picture on a model | `guipui_model::cover::Cover` |
+| `guipui_widgets::controls::panel(&theme)`, the box with an edge | `card(&theme)`. `element::panel(&screen)` is something else |
+| `paint::Material`, for `.desktop_blur` | `BlurMaterial` |
+| `renderer.draw_brought(..)` | `renderer.draw_pictures(..)` |
+| `guipui_gpu::mesh::Picture`, and its `Brought` | `TextureKey`, and its `Picture` |
+| `node.is_brought()` | `node.is_scene()` |
+
+What's new:
+
+- **Anything that makes a picture can be shown in the page, on a sprite or on a model.** See [the guide](guide.md#pictures).
+- **`element::picture(&paper)`** shows a `Paper` in the interface. It's one picture, however many elements and scenes show it.
+- **A `Canvas` is a picture**, so a scene can show it with `Sheet::shown(&canvas, ..)`. Only the part that was drawn on is sent to the GPU (but for Bevy), and a
+  stroke on a large one costs a fraction of what it did. `canvas.write(x, y, &pixels)` puts pixels in place of its own, and `Canvas::from(pixmap)` begins with some.
+- **A 3D model can wear a picture that changes**: `Cover::shown(&canvas, 512, 512)` is a canvas, a 2D scene or another model on a `Mesh`. With a `Stage` of
+  your own, give it what `scene.worn(..)` says with `stage.wear(..)`.
+- **A `Panel` is a part of the page that's shown on something in a scene**, as the screen of a computer in a 3D world. What's in `panel(&screen)` is pressed,
+  dragged and scrolled where the scene shows it, and typed in, read aloud and tested as the rest of the page is. `gpu.places(..)` is for scenes that are
+  drawn some other way. See [the guide](guide.md#panels).
+- **What's sized, tilted or moved by a `transform` is used by its own measure.** A finger carries what it scrolls with it, scrollbars are held where they show, and menus,
+  hints, selection handles and what a screen reader is told are where the element shows. `Pinch::moved` is in the element's own units, `Swipe::moved` in those of
+  what it's in, and `TextLayout` has where it's `shown`.
+- **A `Canvas` in the page** shows what was drawn on it since the interface was made, as by a scene in the same frame.
+- **`place.frame`** is the same for everything drawn in one of the window's frames.
+- **`<picture of={&it} />`** and **`<panel of={&screen}>`** in `rsx!`.
+
 ## 0.16.0
 
 To change:
@@ -260,7 +307,7 @@ There's nothing to change, unless you match on every `Request`, which has `Buzz`
 - **`Handle::call`** has an application's own Swift or Kotlin do something and brings back the answer, and **`Handle::on_told`** is told what
   they have to say. `Bench::called`, `Bench::answer` and `Bench::tell` stand in for them in a test.
 - **`native`** gives room to a view of the phone's own, such as a page of the web, a map or a camera, which moves, scrolls and types along
-  with the rest. [native.md](native.md#views-of-the-phones-own) has how it's made.
+  with the rest. [native.md](native.md#views-of-the-systems-own) has how it's made.
 - **Scrolling** by finger glides about as far as Apple's own does, keeps the speed a flick had, and stops when the finger did. It moves in
   even steps, 120 times a second on an iPhone that can, and goes on while a view of the phone's own scrolls.
 - **A finger held in a field** carries the cursor with it, a letter at a time, under a magnifier. Lifted where it was, it picks the word.

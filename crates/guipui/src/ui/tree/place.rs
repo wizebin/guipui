@@ -138,14 +138,19 @@ impl<M: Clone + 'static> Tree<M> {
 
     fn place_floats(&mut self, index: usize, pass: Pass) {
         let node = self.at(index);
-        if !holds_children(&node.kind) || node.children.iter().all(|child| self.at(*child).style.float.is_none()) {
+        if !holds_children(&node.kind) || node.children.iter().all(|child| !self.at(*child).is_apart()) {
             return;
         }
         for child in node.children.clone() {
-            if self.at(child).style.float.is_none() || !self.is_present(child) {
+            if !self.at(child).is_apart() || !self.is_present(child) {
                 continue;
             }
-            self.place_float(child, pass);
+            match self.at(child).props.panel.as_ref().map(|mounted| (mounted.on.room(), mounted.on.scale())) {
+                Some((room, scale)) => {
+                    self.place_at(child, room, Pass { screen: room.size(), snap: Some(scale), ..pass });
+                }
+                None => self.place_float(child, pass),
+            }
         }
     }
 
@@ -186,7 +191,7 @@ impl<M: Clone + 'static> Tree<M> {
     fn place_absolute(&mut self, index: usize, area: Area, pass: Pass) {
         for child in self.at(index).children.clone() {
             let node = self.at(child);
-            if node.style.absolute && node.style.float.is_none() && self.is_present(child) {
+            if node.style.absolute && !node.is_apart() && self.is_present(child) {
                 self.place_overlaid(child, area.outer, Align::Start, pass);
                 self.at_mut(child).pinned = (true, true);
             }

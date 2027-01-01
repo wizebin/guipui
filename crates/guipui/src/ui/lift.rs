@@ -237,7 +237,7 @@ impl<M: Clone + 'static> Ui<M> {
         let Some(lifted) = &self.lifted else { return Vec::new() };
         let Some(under) = self.hit(lifted.at, |node| node.tracks().next().is_some()) else { return Vec::new() };
         let pull = |(index, info): (usize, ScrollInfo)| {
-            let at = info.axis.of(lifted.at);
+            let at = info.axis.of(self.own_point(index, lifted.at));
             let (start, end) = (info.axis.start(&info.viewport) + EDGE, info.axis.end(&info.viewport) - EDGE);
             let past = (at - end).max(0.0) - (start - at).max(0.0);
             let room = if past > 0.0 { info.max_offset() - info.offset } else { info.offset };
@@ -269,22 +269,31 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    pub(super) fn lifted_marks(&self) -> Vec<DrawCommand> {
+    pub(super) fn lifted_marks(&self, panel: Option<usize>) -> Vec<DrawCommand> {
         let Some(id) = self.away() else { return Vec::new() };
         let Some(index) = self.layout.index.get(&id).copied() else { return Vec::new() };
+        if self.layout.panel_of(index) != panel {
+            return Vec::new();
+        }
         let part = self.layout.part(index);
-        let rect = &self.layout.nodes[index].rect;
+        let moved = self.moved();
+        let around =
+            self.layout.nodes[index].drawn_in().zip(moved.as_ref()).map(|(around, moved)| *moved.inside(around));
+        let around = around.unwrap_or(Projection::IDENTITY);
+        let rect = &around.bounds(&self.layout.nodes[index].rect).unwrap_or(self.layout.nodes[index].rect);
         let transform = if let Some(lifted) = &self.lifted {
-            lifted.carried.projection(rect, lifted.at - lifted.start)
+            lifted.carried.projection(rect, self.beside(index, lifted.at) - self.beside(index, lifted.start))
         } else if let Some(returning) = &self.returning {
             let left: f32 = (1.0 - returning.age / RETURNS_IN).clamp(0.0, 1.0);
             let left = left * left * (3.0 - 2.0 * left);
             let Carried { height, swing, .. } = returning.carried;
             let carried = Carried { height: height * left, swing: swing * left, ..returning.carried };
-            carried.projection(rect, Point::new(returning.by.x * left, returning.by.y * left))
+            let by = self.beside(index, returning.by) - self.beside(index, Point::ZERO);
+            carried.projection(rect, by * left)
         } else {
             return Vec::new();
         };
+        let transform = around.then(transform);
         let mut commands = vec![DrawCommand::PushTransform { transform, opacity: LIFTED_OPACITY, still: false }];
         commands.extend(self.with_interaction(|interaction| {
             display_list(

@@ -3,13 +3,17 @@ mod support;
 use std::sync::Arc;
 
 use guipui::element::{
-    Element, asset, canvas, column, image, input, list, row, scroll, spacer, stack, svg, text, tiles, viewport, wrap,
+    Element, asset, canvas, column, image, input, list, panel, picture, row, scroll, spacer, stack, svg, text, tiles,
+    wrap,
 };
 use guipui::geometry::Size;
 use guipui::paint::Color;
 use guipui::paint::canvas::{Canvas, Painter};
 use guipui::paint::image::{ImageId, Svg};
+use guipui::paint::panel::Panel;
+use guipui::paint::picture::Picture;
 use guipui::style::{Align, Length};
+use guipui::ui::Ui;
 use guipui_macros::rsx;
 
 use support::{assert_same, laid_out, ui};
@@ -203,18 +207,19 @@ fn fill(painter: &mut Painter, color: &Color) {
 #[test]
 fn elements_that_need_something_take_it_as_attributes() {
     let drawing = Canvas::new(8, 8);
+    let shown = Picture::new(1);
     let from_macro: Element<Msg> = rsx! {
         <column>
             <input value="Ada" key="name" />
             <tiles min=80><text>"One"</text></tiles>
-            <viewport id={ImageId(1)} height=20 />
+            <picture of={&shown} height=20 />
             <canvas canvas={&drawing} />
         </column>
     };
     let from_builders = column()
         .child(input("Ada").key("name"))
         .child(tiles(80).child(text("One")))
-        .child(viewport(ImageId(1)).height(20))
+        .child(picture(&shown).height(20))
         .child(canvas(&drawing));
     assert_same(from_macro, from_builders);
     // Each place in the source that paints has pictures of its own, so two are never the same.
@@ -236,4 +241,24 @@ fn text_takes_elements_and_other_text_among_its_words() {
         .child(".")
         .weight(600);
     assert_same(from_macro, from_builders);
+}
+
+#[test]
+fn a_panel_has_what_is_on_it() {
+    let screen = Panel::new(80, 60);
+    let on = || -> Element<()> { text("On it") };
+    let view: Element<()> = rsx! {
+        <stack>
+            <picture of={&screen} />
+            <panel of={&screen} reached=false>{on()}</panel>
+        </stack>
+    };
+    let built = stack().child(picture(&screen)).child(panel(&screen).reached(false).child(on()));
+    let shown = |page: Element<()>| {
+        let mut ui = Ui::new(Size::new(100.0, 100.0), page);
+        (ui.display_list(), screen.shown().commands)
+    };
+    let (drawn, on_it) = shown(view);
+    assert!(!on_it.is_empty());
+    assert_eq!((drawn, on_it), shown(built));
 }

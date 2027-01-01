@@ -17,9 +17,10 @@ impl<M: Clone + 'static> Ui<M> {
         self.inspect
     }
 
-    pub(super) fn inspection(&self) -> Vec<DrawCommand> {
+    pub(super) fn inspection(&self, panel: Option<usize>) -> Vec<DrawCommand> {
         let Some(position) = self.pointer_at.filter(|_| self.inspect) else { return Vec::new() };
-        let Some(index) = self.hit(position, |_| true) else { return Vec::new() };
+        let found = self.hit(position, |_| true).filter(|index| self.layout.panel_of(*index) == panel);
+        let Some(index) = found else { return Vec::new() };
         let node = &self.layout.nodes[index];
         let outline = |rect: Rect, color: crate::paint::Color| DrawCommand::Rect {
             rect,
@@ -39,14 +40,15 @@ impl<M: Clone + 'static> Ui<M> {
         let content = TextContent { size: 11.0, ..TextContent::new(words) };
         let text = self.measure.measure(&content, f32::INFINITY);
         let size = Size::new(text.width + 12.0, text.height + 8.0);
-        let surface = Rect::new(0.0, 0.0, self.size.width, self.size.height);
-        let corner = Float::above().gap(4).place(&node.rect, size, &surface);
+        let surface = self.surface(panel);
+        let [whole, inside] = [node.rect, node.content_rect()].map(|rect| self.part_inside(index, rect));
+        let corner = Float::above().gap(4).place(&whole, size, &surface);
         let label = Rect::new(corner.x, corner.y, size.width, size.height);
         let (pink, blue, ink) =
             (crate::paint::Color::hex(0xff_3d9a), crate::paint::Color::hex(0x3d_b8ff), crate::paint::Color::WHITE);
         vec![
-            outline(node.rect, pink),
-            outline(node.content_rect(), blue),
+            outline(whole, pink),
+            outline(inside, blue),
             DrawCommand::Rect {
                 rect: label,
                 fill: crate::paint::Color::hex(0x20_1020),
@@ -88,9 +90,11 @@ impl<M: Clone + 'static> Ui<M> {
         }
     }
 
-    pub(super) fn hint(&self) -> Vec<DrawCommand> {
+    pub(super) fn hint(&self, panel: Option<usize>) -> Vec<DrawCommand> {
         let (Some(style), Some((id, since))) = (self.hints, self.hinted) else { return Vec::new() };
-        let Some(node) = self.layout.get(id) else { return Vec::new() };
+        let found = self.layout.index.get(&id).copied().filter(|index| self.layout.panel_of(*index) == panel);
+        let Some(index) = found else { return Vec::new() };
+        let node = &self.layout.nodes[index];
         let Some(words) = node.hint.clone().filter(|_| self.now - since >= style.delay as f64) else {
             return Vec::new();
         };
@@ -98,8 +102,8 @@ impl<M: Clone + 'static> Ui<M> {
         let (across, down) = (8.0, 5.0);
         let text = self.measure.measure(&content, style.max_width);
         let size = Size::new(text.width + across * 2.0, text.height + down * 2.0);
-        let surface = Rect::new(0.0, 0.0, self.size.width, self.size.height);
-        let corner = Float::below().align(Align::Center).gap(6).place(&node.visible_rect(), size, &surface);
+        let surface = self.surface(panel);
+        let corner = Float::below().align(Align::Center).gap(6).place(&self.shown_inside(index), size, &surface);
         let rect = Rect::new(corner.x, corner.y, size.width, size.height);
         let words = Rect::new(rect.x + across, rect.y + down, text.width, text.height);
         vec![

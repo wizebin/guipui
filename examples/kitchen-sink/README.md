@@ -42,6 +42,7 @@ Demos are in `src/demos/<name>/rsx.rs` and `builders.rs`. Reusable components ar
 | change the cursor? | `cursors` |
 | add a keyboard shortcut? | `shortcuts` |
 | show a picture or an SVG? | `images` |
+| put controls, a painting or a scene on something in a 3D world? | `studio`, `src/kit/studio.rs` |
 | test an interface without a window? | `src/tests.rs` |
 
 ## Keys

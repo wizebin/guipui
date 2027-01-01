@@ -2,7 +2,7 @@ use guipui::component::Cx;
 use guipui::element::{Element, column, row, scroll, text};
 use guipui::style::Align;
 use guipui_macros::component;
-use guipui_widgets::controls::{checkbox, panel};
+use guipui_widgets::controls::{card, checkbox};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
@@ -19,7 +19,7 @@ fn message(cx: &mut Cx, place: usize) -> Element<Msg> {
     let read = cx.state("read", || false);
     let tick = checkbox(&theme, *read.get(), format!("Read {place}")).key("read").on_press(read.toggle());
     column().child(
-        panel(&theme)
+        card(&theme)
             .pad(10)
             .child(text(LINES[place % 3]).font_size(14).color(theme.text))
             .child(row().align(Align::Center).child(tick)),

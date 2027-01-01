@@ -29,7 +29,7 @@ fn two_models_side_by_side_are_each_drawn_in_their_own_place() {
     let mut ui = Ui::new(Size::new(120.0, 60.0), shown);
     let mut renderer = Renderer::new(device, queue, FORMAT);
     let commands = ui.display_list();
-    assert!(!renderer.draw_brought(&commands, 1.0, 0.016));
+    assert!(!renderer.draw_pictures(&commands, 1.0, 0.016));
     let picture = renderer.draw_to_pixmap(&commands, &Fonts::default(), 120, 60, 1.0);
     let [left, right] = [30, 90].map(|x| picture.pixel(x, 30));
     assert!(left[0] > 200 && left[2] < 50, "{left:?}");

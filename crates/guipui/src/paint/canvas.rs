@@ -1,26 +1,32 @@
 //! Pictures an application draws itself, with a `Painter` and `Path`s.
 
 use std::any::Any;
+use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::fmt;
 use std::panic::Location;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use resvg::tiny_skia::{self, FillRule, LineCap, LineJoin, Mask, PathBuilder, Stroke, Transform};
 
 use crate::geometry::{Point, Rect, Size};
 use crate::paint::Color;
 use crate::paint::image::{Pixmap, Svg};
-use crate::paint::raster::{coverage, decode_table, encode, rounded_rect_distance};
+use crate::paint::picture::Picture;
+use crate::paint::raster::{PixelRect, coverage, decode_table, encode, rounded_rect_distance};
 use crate::profile::{self, Phase};
 
-static NEXT_CANVAS: AtomicU64 = AtomicU64::new(1);
+/// A renderer that's further behind than this many is sent all of it.
+const MOST_PARTS: usize = 256;
 
 type Paint = Arc<dyn Fn(&mut Painter) + Send + Sync>;
 
 struct State {
     picture: Arc<Pixmap>,
-    revision: u64,
+    /// Each part that was drawn on, and the revision that was.
+    parts: VecDeque<(u64, PixelRect)>,
+    /// The last revision whose part is no longer among those.
+    forgotten: u64,
     paint: Option<Paint>,
     painted: Option<(u64, f32)>,
     paints: u64,
@@ -42,30 +48,43 @@ fn alike<Deps: PartialEq + 'static>(mine: &dyn Any, theirs: &dyn Any) -> bool {
     }
 }
 
-struct Shared {
-    id: u64,
+struct Pixels {
     made_at: &'static Location<'static>,
     recipe: Option<Recipe>,
     state: Mutex<State>,
 }
 
-/// A picture to draw on. A clone is the same picture, and only that is equal to it.
-#[derive(Clone)]
-pub struct Canvas {
-    shared: Arc<Shared>,
-}
-
-impl PartialEq for Canvas {
-    fn eq(&self, other: &Canvas) -> bool {
-        Arc::ptr_eq(&self.shared, &other.shared)
+impl PartialEq for Pixels {
+    fn eq(&self, other: &Pixels) -> bool {
+        match (&self.recipe, &other.recipe) {
+            (Some(mine), Some(theirs)) => (mine.alike)(&*mine.made, &*theirs.made),
+            _ => false,
+        }
     }
 }
 
-impl Eq for Canvas {}
+/// A `Picture` to draw on with a `Painter`. A clone is the same one, and only that is equal to it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Canvas(Picture);
 
 impl fmt::Debug for Canvas {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "Canvas({})", self.shared.id)
+        write!(formatter, "Canvas({})", self.id())
+    }
+}
+
+/// With these pixels in it.
+impl From<Pixmap> for Canvas {
+    #[track_caller]
+    fn from(pixmap: Pixmap) -> Canvas {
+        Canvas::with(if pixmap.premultiplied { pixmap.to_straight() } else { pixmap }, None, None)
+    }
+}
+
+/// To show it anywhere a picture can be.
+impl From<&Canvas> for Picture {
+    fn from(canvas: &Canvas) -> Picture {
+        canvas.0.clone()
     }
 }
 
@@ -76,67 +95,112 @@ fn clear_picture(width: u32, height: u32) -> Pixmap {
 impl Canvas {
     #[track_caller]
     fn with(picture: Pixmap, paint: Option<Paint>, recipe: Option<Recipe>) -> Canvas {
-        let state = State { picture: Arc::new(picture), revision: 0, paint, painted: None, paints: 0 };
-        let id = NEXT_CANVAS.fetch_add(1, Ordering::Relaxed);
-        Canvas { shared: Arc::new(Shared { id, made_at: Location::caller(), recipe, state: Mutex::new(state) }) }
+        let size = Size::new(picture.width as f32, picture.height as f32);
+        let (parts, picture) = (VecDeque::new(), Arc::new(picture));
+        let state = State { picture, parts, forgotten: 0, paint, painted: None, paints: 0 };
+        Canvas(Picture::new(Pixels { made_at: Location::caller(), recipe, state: Mutex::new(state) }).sized(size))
     }
 
+    /// In pixels, with nothing in it.
     #[track_caller]
     pub fn new(width: u32, height: u32) -> Canvas {
         Canvas::with(clear_picture(width, height), None, None)
     }
 
+    /// Painted for each size it's shown at. Keep it, or use `guipui::element::painted`, which does.
     #[track_caller]
-    pub(crate) fn painted<Deps: PartialEq + Send + Sync + 'static>(
-        deps: Deps,
-        paint: fn(&mut Painter, &Deps),
-    ) -> Canvas {
+    pub fn painted<Deps: PartialEq + Send + Sync + 'static>(deps: Deps, paint: fn(&mut Painter, &Deps)) -> Canvas {
         let painting: Arc<Painting<Deps>> = Arc::new((paint, deps));
         let drawn = painting.clone();
         let recipe = Recipe { made: painting, alike: alike::<Deps> };
         Canvas::with(clear_picture(0, 0), Some(Arc::new(move |painter| (drawn.0)(painter, &drawn.1))), Some(recipe))
     }
 
-    pub(crate) fn paints_alike(&self, other: &Canvas) -> bool {
-        match (&self.shared.recipe, &other.shared.recipe) {
-            (Some(mine), Some(theirs)) => (mine.alike)(&*mine.made, &*theirs.made),
-            _ => false,
-        }
+    /// The one that this picture is, if it is one, for a renderer.
+    pub fn of(picture: &Picture) -> Option<Canvas> {
+        picture.what::<Pixels>().is_some().then(|| Canvas(picture.clone()))
+    }
+
+    fn pixels(&self) -> &Pixels {
+        self.0.what().expect("a canvas is made with its pixels")
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.shared.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.pixels().state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The same for every copy of this canvas, and for no other.
     pub fn id(&self) -> u64 {
-        self.shared.id
+        self.0.id()
     }
 
-    /// Goes up each time it's drawn into.
+    /// Goes up each time it's drawn on.
     pub fn revision(&self) -> u64 {
-        self.state().revision
+        self.0.revision()
     }
 
-    /// In its own pixels. Nothing for one made by `painted`, which has the size it's shown at.
+    /// In its own pixels. Nothing for one that's `painted`, which has the size it's shown at.
     pub fn size(&self) -> Size {
-        let state = self.state();
-        match state.paint {
-            Some(_) => Size::ZERO,
-            None => Size::new(state.picture.width as f32, state.picture.height as f32),
+        self.0.size()
+    }
+
+    /// Draws on it. Build the interface again afterwards for it to show.
+    pub fn draw<Drawn>(&self, draw: impl FnOnce(&mut Painter) -> Drawn) -> Drawn {
+        let mut drawing = Drawing { canvas: self, state: self.state(), part: None };
+        let pixmap = Arc::make_mut(&mut drawing.state.picture);
+        let shape = (pixmap.width, pixmap.height, pixmap.premultiplied);
+        let mut painter = Painter::new(pixmap, 1.0);
+        let drawn = draw(&mut painter);
+        let now = (painter.pixmap.width, painter.pixmap.height, painter.pixmap.premultiplied);
+        assert_eq!(now, shape, "a canvas stays as large as it was made: make another with `Canvas::from`");
+        drawing.part = Some(painter.touched);
+        drawn
+    }
+
+    /// Puts other pixels in place of a part of it, from this corner. What would be outside of it is left out.
+    pub fn write(&self, x: u32, y: u32, pixels: &Pixmap) {
+        let mut state = self.state();
+        let picture = Arc::make_mut(&mut state.picture);
+        let width = pixels.width.min(picture.width.saturating_sub(x));
+        let height = pixels.height.min(picture.height.saturating_sub(y));
+        let straight = if pixels.premultiplied { Cow::Owned(pixels.to_straight()) } else { Cow::Borrowed(pixels) };
+        let long = (width * 4) as usize;
+        for row in 0..if width > 0 { height } else { 0 } {
+            let (from, to) = ((row * pixels.width * 4) as usize, (((y + row) * picture.width + x) * 4) as usize);
+            picture.data[to..to + long].copy_from_slice(&straight.data[from..from + long]);
+        }
+        let [left, top, right, bottom] = [x, y, x + width, y + height].map(|side| side as i32);
+        self.wrote(&mut state, PixelRect { left, top, right, bottom });
+    }
+
+    fn wrote(&self, state: &mut State, part: PixelRect) {
+        if part.is_empty() {
+            return;
+        }
+        self.0.changed();
+        state.parts.push_back((self.0.revision(), part));
+        if state.parts.len() > MOST_PARTS
+            && let Some((revision, _)) = state.parts.pop_front()
+        {
+            state.forgotten = revision;
         }
     }
 
-    /// Draws into it. Build the interface again afterwards for it to show.
-    pub fn draw<Drawn>(&self, draw: impl FnOnce(&mut Painter) -> Drawn) -> Drawn {
-        let mut state = self.state();
-        state.revision += 1;
-        let mut painter = Painter { pixmap: Arc::make_mut(&mut state.picture), scale: 1.0 };
-        draw(&mut painter)
+    /// The parts that were drawn on since it was at this revision, or None if all of it may be
+    /// different. For a renderer.
+    pub fn written_since(&self, revision: u64) -> Option<Vec<PixelRect>> {
+        let state = self.state();
+        let newer = state.parts.iter().filter(|(wrote, _)| *wrote > revision).map(|(_, part)| *part);
+        (state.paint.is_none() && revision >= state.forgotten).then(|| {
+            let parts: Vec<PixelRect> = newer.collect();
+            // Where many overlap, all of it at once is less to send.
+            let all = parts.iter().fold(PixelRect::default(), |all, part| all.union(part));
+            if parts.iter().map(PixelRect::area).sum::<u64>() <= all.area() { parts } else { vec![all] }
+        })
     }
 
-    /// What's in it, or what was last shown of one made by `painted`.
-    pub fn picture(&self) -> Arc<Pixmap> {
+    /// What's in it, or what was last shown of one that's `painted`.
+    pub fn pixmap(&self) -> Arc<Pixmap> {
         self.state().picture.clone()
     }
 
@@ -145,26 +209,40 @@ impl Canvas {
         let mut state = self.state();
         let Some(paint) = state.paint.clone() else { return state.picture.clone() };
         let sized = (state.picture.width, state.picture.height) == (width, height);
-        if !sized || state.painted != Some((state.revision, scale)) {
+        if !sized || state.painted != Some((self.revision(), scale)) {
             let _timing = profile::time_named(Phase::Paint, || self.place_made().into());
             let mut picture = clear_picture(width, height);
-            paint(&mut Painter { pixmap: &mut picture, scale });
+            paint(&mut Painter::new(&mut picture, scale));
             state.picture = Arc::new(picture);
-            state.painted = Some((state.revision, scale));
+            state.painted = Some((self.revision(), scale));
             state.paints += 1;
         }
         state.picture.clone()
     }
 
     fn place_made(&self) -> String {
-        let made_at = self.shared.made_at;
+        let made_at = self.pixels().made_at;
         let file = made_at.file().rsplit(['/', '\\']).next().unwrap_or_default();
         format!("{file}:{}", made_at.line())
     }
 
-    /// How many times one made by `painted` has been, for a test.
+    /// How many times one that's `painted` has been, for a test.
     pub fn paints(&self) -> u64 {
         self.state().paints
+    }
+}
+
+/// A canvas as it's drawn on. If that's cut short, all of it may have changed.
+struct Drawing<'canvas> {
+    canvas: &'canvas Canvas,
+    state: MutexGuard<'canvas, State>,
+    part: Option<PixelRect>,
+}
+
+impl Drop for Drawing<'_> {
+    fn drop(&mut self) {
+        let part = self.part.unwrap_or_else(|| PixelRect::whole(&self.state.picture));
+        self.canvas.wrote(&mut self.state, part);
     }
 }
 
@@ -223,6 +301,8 @@ impl Path {
 pub struct Painter<'a> {
     pixmap: &'a mut Pixmap,
     scale: f32,
+    /// What has been drawn on, all in one.
+    touched: PixelRect,
 }
 
 fn segment_distance(point: Point, from: Point, to: Point) -> f32 {
@@ -237,7 +317,22 @@ fn segment_distance(point: Point, from: Point, to: Point) -> f32 {
     Point::new(offset.x - along.x * reach, offset.y - along.y * reach).length()
 }
 
-impl Painter<'_> {
+impl<'a> Painter<'a> {
+    fn new(pixmap: &'a mut Pixmap, scale: f32) -> Painter<'a> {
+        Painter { pixmap, scale, touched: PixelRect::default() }
+    }
+
+    fn whole(&self) -> PixelRect {
+        PixelRect::whole(self.pixmap)
+    }
+
+    /// As much of this as there is, which is about to be drawn on.
+    fn touch(&mut self, part: PixelRect) -> PixelRect {
+        let part = part.intersect(&self.whole());
+        self.touched = self.touched.union(&part);
+        part
+    }
+
     pub fn size(&self) -> Size {
         Size::new(self.pixmap.width as f32 / self.scale, self.pixmap.height as f32 / self.scale)
     }
@@ -247,14 +342,15 @@ impl Painter<'_> {
         self.scale
     }
 
-    /// Straight alpha, sRGB encoded.
+    /// Straight alpha, sRGB encoded. Change what's in it, but not its size.
     pub fn pixels(&mut self) -> &mut Pixmap {
+        self.touch(self.whole());
         self.pixmap
     }
 
     pub fn clear(&mut self, color: Color) {
         let pixel = [color.red, color.green, color.blue, color.alpha].map(|channel| (channel * 255.0).round() as u8);
-        self.pixmap.data.as_chunks_mut::<4>().0.fill(pixel);
+        self.pixels().data.as_chunks_mut::<4>().0.fill(pixel);
     }
 
     fn blend(&mut self, x: i32, y: i32, source: [f32; 4]) {
@@ -278,10 +374,9 @@ impl Painter<'_> {
 
     fn shade(&mut self, reach: Rect, color: Color, distance: impl Fn(Point) -> f32) {
         let ink = color.linear_premultiplied();
-        let left = (reach.x.floor() as i32).max(0);
-        let top = (reach.y.floor() as i32).max(0);
-        let right = (reach.right().ceil() as i32).min(self.pixmap.width as i32);
-        let bottom = (reach.bottom().ceil() as i32).min(self.pixmap.height as i32);
+        let (left, top) = (reach.x.floor() as i32, reach.y.floor() as i32);
+        let (right, bottom) = (reach.right().ceil() as i32, reach.bottom().ceil() as i32);
+        let PixelRect { left, top, right, bottom } = self.touch(PixelRect { left, top, right, bottom });
         for y in top..bottom {
             for x in left..right {
                 let cover = coverage(distance(Point::new(x as f32 + 0.5, y as f32 + 0.5)));
@@ -372,6 +467,7 @@ impl Painter<'_> {
         if right <= left || bottom <= top {
             return;
         }
+        self.touch(PixelRect { left: left as i32, top: top as i32, right: right as i32, bottom: bottom as i32 });
         let Some(mut mask) = Mask::new((right - left) as u32, (bottom - top) as u32) else { return };
         let place = Transform::from_row(self.scale, 0.0, 0.0, self.scale, -left, -top);
         mask.fill_path(&outline, FillRule::Winding, true, place);
@@ -417,8 +513,9 @@ impl Painter<'_> {
                 alpha,
             ]
         };
-        for y in top.max(0)..(top + height).min(self.pixmap.height as i32) {
-            for x in left.max(0)..(left + width).min(self.pixmap.width as i32) {
+        let part = self.touch(PixelRect { left, top, right: left + width, bottom: top + height });
+        for y in part.top..part.bottom {
+            for x in part.left..part.right {
                 let source = if exact {
                     texel(x - left, y - top)
                 } else {

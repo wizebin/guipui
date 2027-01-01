@@ -1,15 +1,16 @@
 use guipui::access::Role;
 use guipui::component::Cx;
-use guipui::element::{Element, viewport};
+use guipui::element::Element;
 use guipui::event::{PointerEvent, PointerPhase};
 use guipui::style::Align;
 use guipui_macros::{component, rsx};
+use guipui_wgpu::draws::drawn_by;
 use guipui_widgets::controls::{slider, switch};
 use guipui_widgets::theme::theme;
 
 use crate::app::Msg;
 use crate::kit::creature::KINDS;
-use crate::kit::world::{PICTURE, Weather, World, portrait};
+use crate::kit::world::{Weather, World, portrait};
 
 #[component]
 pub fn demo(cx: &mut Cx) -> Element<Msg> {
@@ -26,15 +27,16 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         open: *open.get(),
         playing: *playing.get(),
     });
+    let turned = world.clone();
     let follow = move |event: &PointerEvent| {
-        world.follow(event);
+        turned.follow(event);
         Some(held.set(event.phase != PointerPhase::Up))
     };
     let hour = (*day.get() * 24.0) as u32 % 24;
     let portraits = KINDS.iter().enumerate().map(|(place, kind)| {
         rsx! {
             <row gap=8 align={Align::Center}>
-                <stack width=44 height=44 role={Role::Image} label={kind.name}>{viewport(portrait(place))}</stack>
+                <stack width=44 height=44 role={Role::Image} label={kind.name}>{portrait(place)}</stack>
                 <text font_size={theme.text_size} color={theme.text}>{kind.name}</text>
             </row>
         }
@@ -43,7 +45,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         <column gap=14>
             <stack key="world" role={Role::Image} label="A house in a small world of blocks" height=420
                 background={theme.raised} on_pointer={follow}>
-                {viewport(PICTURE)}
+                {drawn_by(world)}
             </stack>
             <text font_size={theme.text_size} color={theme.muted}>
                 "Drag to turn it. Those in the house are outlined where its walls hide them."

@@ -6,7 +6,7 @@ use guipui::paint::image::Svg;
 use guipui::text::fonts::Fonts;
 use guipui::ui::Ui;
 use guipui_gpu::atlas::Atlas;
-use guipui_gpu::mesh::{Overflow, Packed, Picture, build};
+use guipui_gpu::mesh::{Overflow, Packed, TextureKey, build};
 
 fn drawing() -> Arc<Svg> {
     let words = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9"/></svg>"##;
@@ -36,5 +36,5 @@ fn a_large_drawing_has_a_texture_to_itself() {
     let built = build(&commands, (9000, 9000), 3.0, &fonts, &mut Atlas::new(64), &Packed::new(), Overflow::Stop);
     let batches = built.expect("room for it");
     let batch = batches.iter().find(|batch| batch.pixels.is_some()).expect("its picture");
-    assert!(matches!(batch.picture, Some(Picture::Svg(_, 8192, 8192))), "{:?}", batch.picture);
+    assert!(matches!(batch.picture, Some(TextureKey::Svg(_, 8192, 8192))), "{:?}", batch.picture);
 }

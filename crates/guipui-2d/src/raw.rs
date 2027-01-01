@@ -4,14 +4,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use glam::Mat4;
-use guipui_wgpu::draws::Gpu;
+use guipui_wgpu::draws::{Gpu, Place};
 
 use crate::painter::Painter;
 use crate::sheet::Sheet;
 
-/// What a pipeline needs to know of the pass that `frame.raw` draws in. Its colours are blended as light, with alpha
-/// multiplied in, and its depth and stencil are `DEPTH`, which begins at 1 and 0 and is there for nothing else.
-pub const FORMAT: wgpu::TextureFormat = guipui_wgpu::draws::FORMAT;
+/// What a pipeline needs to know of the pass that `frame.raw` draws in, with `guipui_wgpu::draws::FORMAT`. Its colours are
+/// blended as light, with alpha multiplied in. Its depth and stencil begin at 1 and 0, and are there for nothing else.
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 pub const SAMPLES: u32 = 1;
 
@@ -24,12 +23,13 @@ pub struct Around<'around> {
     pub height: u32,
     pub(crate) painter: &'around mut Painter,
     pub(crate) gpu: &'around Gpu<'around>,
+    pub(crate) place: &'around Place<'around>,
 }
 
 impl Around<'_> {
     /// A sheet as it is on the GPU, with alpha multiplied in.
     pub fn picture(&mut self, sheet: &Sheet) -> wgpu::TextureView {
-        self.painter.view(self.gpu, sheet.pixels())
+        self.painter.view(self.gpu, self.place, sheet.pixels())
     }
 }
 

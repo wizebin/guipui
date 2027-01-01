@@ -260,9 +260,7 @@ fn paint(tree: Option<&Tree>, window: Window) -> Picture {
             }
         }
     }
-    let canvas = Canvas::new(0, 0);
-    canvas.draw(|painter| *painter.pixels() = Pixmap::picture(width, height, data));
-    Picture { canvas, region: window.region() }
+    Picture { canvas: Canvas::from(Pixmap::picture(width, height, data)), region: window.region() }
 }
 
 struct Kept {

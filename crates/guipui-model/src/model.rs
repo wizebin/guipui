@@ -7,14 +7,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::{fmt, ptr};
 
-use glam::{Mat4, Quat, Vec3, Vec4};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use gltf::animation::Interpolation;
 use gltf::animation::util::ReadOutputs;
 use gltf::material::AlphaMode;
+use guipui::geometry::Rect;
+use guipui::paint::panel::Panel;
+use guipui::paint::picture::Picture;
 use guipui::paint::{Color, srgb_to_linear};
 
+use crate::cover::Cover;
 use crate::mesh::Mesh;
-use crate::picture::Picture;
 use crate::pose::{Joint, Pose};
 use crate::sound::{check_clips, check_nodes, check_places};
 use crate::thin::thinned;
@@ -150,6 +153,25 @@ pub(crate) struct Cast {
     pub both_sides: bool,
 }
 
+/// A flat part of a model that has all or some of its picture on it: where the picture's top left corner is, and how far it goes
+/// across and down from there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Flat {
+    pub corner: Vec3,
+    pub across: Vec3,
+    pub down: Vec3,
+    /// What it has of the picture.
+    pub part: Rect,
+    /// The picture is the wrong way round on its front.
+    pub mirrored: bool,
+    pub both_sides: bool,
+}
+
+/// What has more of them than this is taken to be round.
+const MOST_FLAT: usize = 12;
+/// How far apart the same place can come out from two triangles.
+const ALIKE: f32 = 1e-3;
+
 /// Which triangles to draw for a model that isn't seen well.
 #[derive(Debug)]
 pub(crate) struct Thin {
@@ -166,7 +188,7 @@ pub struct Model {
     pub(crate) vertices: Vec<Vertex>,
     pub(crate) indices: Vec<u32>,
     pub(crate) pieces: Vec<Piece>,
-    pub(crate) picture: Option<Arc<Picture>>,
+    pub(crate) picture: Option<Arc<Cover>>,
     /// For each corner that morphs, what it is among them and then how far its place and normal go for each.
     pub(crate) shapes: Vec<[f32; 4]>,
     /// None for one that's as simple as it needs to be, or was put together by hand.
@@ -176,6 +198,8 @@ pub struct Model {
     rest: Pose,
     /// Its bones as it rests, which is how most of what's in a scene is.
     resting: OnceLock<Vec<Mat4>>,
+    flat: OnceLock<Vec<Flat>>,
+    warned: OnceLock<()>,
     parents: Vec<Option<usize>>,
     order: Vec<usize>,
     bones: Vec<Bone>,
@@ -344,6 +368,8 @@ impl Model {
             names,
             rest,
             resting: OnceLock::new(),
+            flat: OnceLock::new(),
+            warned: OnceLock::new(),
             parents,
             order,
             bones,
@@ -432,6 +458,7 @@ impl Model {
     /// wherever they leave that joint alone.
     pub fn rest_mut(&mut self) -> &mut Pose {
         self.resting = OnceLock::new();
+        self.flat = OnceLock::new();
         &mut self.rest
     }
 
@@ -507,6 +534,40 @@ impl Model {
         Cow::Owned(made(pose))
     }
 
+    /// Where its picture is, for one that's seen at rest. None of it for one that's round or bent.
+    pub(crate) fn flat(&self) -> &[Flat] {
+        self.flat.get_or_init(|| {
+            let mut found: Vec<Flat> = Vec::new();
+            for Piece { indices, look } in &self.pieces {
+                let corners = self.indices[indices.start as usize..indices.end as usize].as_chunks::<3>().0;
+                for corners in corners {
+                    let corners = corners.map(|corner| &self.vertices[corner as usize]);
+                    let Some(flat) = flat_of(corners, look.both_sides) else { continue };
+                    if let Some(same) = found.iter_mut().find(|other| other.is_like(&flat)) {
+                        same.part = same.part.around(&flat.part);
+                        continue;
+                    }
+                    if found.len() == MOST_FLAT {
+                        return Vec::new();
+                    }
+                    found.push(flat);
+                }
+            }
+            let whole = |flat: &Flat| [flat.part.width, flat.part.height].iter().all(|side| *side > 1.0 - ALIKE);
+            if found.len() > 1 && !found.iter().all(whole) {
+                return Vec::new();
+            }
+            found
+        })
+    }
+
+    /// Says once that what's on it can't be pressed, if it's a panel.
+    pub(crate) fn warn_of_bends(&self, shown: &Picture) {
+        if self.flat().is_empty() && Panel::of(shown).is_some() && self.warned.set(()).is_ok() {
+            log::warn!("what's on a `Panel` can be pressed only where it's flat, and a model that shows one is bent");
+        }
+    }
+
     fn fewer(&self, places: &[Vec3], corners: &[u32], across: f32, only_shape: bool) -> Vec<u32> {
         let few = thinned(&self.vertices, places, corners, across, only_shape);
         if surface(places, &few) < surface(places, corners) * KEPT { corners.to_vec() } else { few }
@@ -549,6 +610,36 @@ impl Model {
     }
 }
 
+impl Flat {
+    fn is_like(&self, other: &Flat) -> bool {
+        let near = (self.across.length() + self.down.length()) * ALIKE;
+        let apart = [self.corner - other.corner, self.across - other.across, self.down - other.down];
+        (self.both_sides, self.mirrored) == (other.both_sides, other.mirrored)
+            && apart.iter().all(|apart| apart.length() <= near)
+    }
+}
+
+fn flat_of(corners: [&Vertex; 3], both_sides: bool) -> Option<Flat> {
+    let [first, second, third] = corners.map(|corner| (Vec3::from(corner.position), Vec2::from(corner.spot)));
+    let (one, other) = (second.1 - first.1, third.1 - first.1);
+    let area = one.perp_dot(other);
+    if area.abs() < f32::EPSILON {
+        return None;
+    }
+    let (along, beside) = (second.0 - first.0, third.0 - first.0);
+    let across = (along * other.y - beside * one.y) / area;
+    let down = (beside * one.x - along * other.x) / area;
+    let (low, high) = (first.1.min(second.1).min(third.1), first.1.max(second.1).max(third.1));
+    Some(Flat {
+        corner: first.0 - across * first.1.x - down * first.1.y,
+        across,
+        down,
+        part: Rect::new(low.x, low.y, high.x - low.x, high.y - low.y),
+        mirrored: area > 0.0,
+        both_sides,
+    })
+}
+
 fn around(places: impl Iterator<Item = Vec3>) -> (Vec3, Vec3) {
     places.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), place| (low.min(place), high.max(place)))
 }
@@ -589,6 +680,8 @@ impl From<Mesh> for Model {
             names: vec![String::new()],
             rest: Pose { joints: vec![Joint::STILL], shapes: Vec::new() },
             resting: OnceLock::new(),
+            flat: OnceLock::new(),
+            warned: OnceLock::new(),
             parents: vec![None],
             order: vec![0],
             bones: vec![Bone { node: 0, inverse: Mat4::IDENTITY }],

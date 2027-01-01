@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use guipui::element::TextContent;
 use guipui::geometry::{Point, Rect};
+use guipui::paint::canvas::Canvas;
 use guipui::paint::display::{Affected, DrawCommand, Layered};
 use guipui::paint::frost::Frost;
 use guipui::paint::image::{ImageId, ImageSource, Pixmap, snap};
@@ -19,22 +20,24 @@ use guipui::text::fonts::Fonts;
 
 use crate::atlas::{Atlas, AtlasEntry};
 
+/// What a renderer knows a texture by.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Picture {
+pub enum TextureKey {
     Texture(ImageId),
     Asset(Arc<str>),
     Tiled(Arc<str>),
+    /// Its id, revision, and how often it was painted.
     Canvas(u64, u64, u64),
-    /// What an element brought, drawn at this size.
-    Brought(u64, u32, u32),
+    /// A `Picture` that a host draws, at this size.
+    Picture(u64, u32, u32),
     /// An SVG too large to share a texture, drawn at this size.
     Svg(u64, u32, u32),
 }
 
-impl Picture {
+impl TextureKey {
     /// Whether its pixels come with the batch that shows it.
     pub fn is_drawn(&self) -> bool {
-        matches!(self, Picture::Canvas(..) | Picture::Svg(..))
+        matches!(self, TextureKey::Canvas(..) | TextureKey::Svg(..))
     }
 }
 
@@ -87,8 +90,10 @@ const BEYOND: i32 = 64;
 #[derive(Default)]
 pub struct Batch {
     pub step: Step,
-    pub picture: Option<Picture>,
+    pub picture: Option<TextureKey>,
     pub pixels: Option<Arc<Pixmap>>,
+    /// What has those, for sending only what was drawn since.
+    pub canvas: Option<Canvas>,
     pub positions: Vec<[f32; 3]>,
     pub locals: Vec<[f32; 2]>,
     pub rects: Vec<[f32; 4]>,
@@ -421,7 +426,7 @@ impl Builder<'_> {
         self.batches.push(batch);
     }
 
-    fn batch(&mut self, picture: Option<Picture>) -> &mut Batch {
+    fn batch(&mut self, picture: Option<TextureKey>) -> &mut Batch {
         let goes_on = |batch: &Batch| matches!(batch.step, Step::Draw) && batch.picture == picture;
         if !self.batches.last().is_some_and(goes_on) {
             self.batches.push(Batch { picture, ..Batch::default() });
@@ -429,7 +434,7 @@ impl Builder<'_> {
         self.batches.last_mut().expect("just pushed")
     }
 
-    fn push(&mut self, picture: Option<Picture>, quad: Quad) {
+    fn push(&mut self, picture: Option<TextureKey>, quad: Quad) {
         let placing = self.placing();
         let Placing { clip, transform, .. } = placing;
         let area = placing.cut(quad.area);
@@ -530,13 +535,13 @@ impl Builder<'_> {
         }
     }
 
-    fn textured(&mut self, picture: Option<Picture>, local: Rect, uv: [f32; 4], tint: [f32; 4]) {
+    fn textured(&mut self, picture: Option<TextureKey>, local: Rect, uv: [f32; 4], tint: [f32; 4]) {
         self.cut_textured(picture, local, uv, tint, None);
     }
 
     fn cut_textured(
         &mut self,
-        picture: Option<Picture>,
+        picture: Option<TextureKey>,
         local: Rect,
         uv: [f32; 4],
         tint: [f32; 4],
@@ -545,7 +550,7 @@ impl Builder<'_> {
         let stretch = self.placing().transform.even_stretch().unwrap_or(0.0);
         let (rect, radii) = shape.map_or((local, [0.0; 4]), |(rect, corners)| (rect, corners.array()));
         let mode = if picture.is_some() { 2.0 } else { 1.0 };
-        let multiplied = if matches!(picture, Some(Picture::Brought(..))) { 1.0 } else { 0.0 };
+        let multiplied = if matches!(picture, Some(TextureKey::Picture(..))) { 1.0 } else { 0.0 };
         let quad = Quad {
             area: local,
             rect,
@@ -614,7 +619,7 @@ impl Builder<'_> {
         Ok(())
     }
 
-    fn drawn(&mut self, picture: Picture, pixels: Arc<Pixmap>, local: Rect, shape: Shape) {
+    fn drawn(&mut self, picture: TextureKey, pixels: Arc<Pixmap>, local: Rect, shape: Shape) {
         let picture = Some(picture);
         self.cut_textured(picture.clone(), local, [0.0, 0.0, 1.0, 1.0], shape.tint, shape.cut);
         if let Some(batch) = self.batches.last_mut().filter(|batch| batch.picture == picture) {
@@ -639,7 +644,7 @@ impl Builder<'_> {
                 if wide.max(tall) > LARGE_SVG {
                     let fits = (LARGEST_LAYER as f32 / wide.max(tall) as f32).min(1.0);
                     let [across, down] = [wide, tall].map(|side| ((side as f32 * fits) as u32).max(1));
-                    self.drawn(Picture::Svg(svg.id(), across, down), svg.raster(across, down), local, shape);
+                    self.drawn(TextureKey::Svg(svg.id(), across, down), svg.raster(across, down), local, shape);
                     return Ok(());
                 }
                 let raster = svg.raster(wide, tall);
@@ -651,10 +656,22 @@ impl Builder<'_> {
                 self.cut_textured(None, area, uv, tint, cut);
             }
             ImageSource::Texture { id, .. } => {
-                self.cut_textured(Some(Picture::Texture(*id)), local, [0.0, 0.0, 1.0, 1.0], tint, cut)
+                self.cut_textured(Some(TextureKey::Texture(*id)), local, [0.0, 0.0, 1.0, 1.0], tint, cut)
             }
-            ImageSource::Brought { brought, .. } => {
-                let picture = Picture::Brought(brought.id(), width, height);
+            ImageSource::Picture { picture: shown, .. } => {
+                if let Some(canvas) = Canvas::of(shown) {
+                    // It may have been drawn on since the interface was made, as by a scene in the same frame.
+                    let revision = canvas.revision();
+                    let pixels = canvas.shown(wide, tall, self.scale * detail);
+                    let picture = TextureKey::Canvas(canvas.id(), revision, canvas.paints());
+                    self.drawn(picture.clone(), pixels, local, shape);
+                    if let Some(batch) = self.batches.last_mut().filter(|batch| batch.picture == Some(picture)) {
+                        batch.canvas = Some(canvas);
+                    }
+                    return Ok(());
+                }
+                let (width, height) = shown.pixels().unwrap_or((width, height));
+                let picture = TextureKey::Picture(shown.id(), width, height);
                 self.cut_textured(Some(picture), local, [0.0, 0.0, 1.0, 1.0], tint, cut)
             }
             ImageSource::Asset { path, .. } => match self.packed.get(path) {
@@ -667,16 +684,14 @@ impl Builder<'_> {
                     let uv = [entry.x as f32 / size, entry.y as f32 / size, right / size, bottom / size];
                     self.cut_textured(None, local, uv, tint, cut);
                 }
-                None => self.cut_textured(Some(Picture::Asset(path.clone())), local, [0.0, 0.0, 1.0, 1.0], tint, cut),
+                None => {
+                    self.cut_textured(Some(TextureKey::Asset(path.clone())), local, [0.0, 0.0, 1.0, 1.0], tint, cut)
+                }
             },
-            ImageSource::Canvas { canvas, revision } => {
-                let pixels = canvas.shown(wide, tall, self.scale * detail);
-                self.drawn(Picture::Canvas(canvas.id(), *revision, canvas.paints()), pixels, local, shape);
-            }
             ImageSource::Tiled { path, tile } => {
                 let repeats =
                     [0.0, 0.0, width as f32 / (tile.width * self.scale), height as f32 / (tile.height * self.scale)];
-                self.cut_textured(Some(Picture::Tiled(path.clone())), local, repeats, tint, cut)
+                self.cut_textured(Some(TextureKey::Tiled(path.clone())), local, repeats, tint, cut)
             }
         }
         Ok(())

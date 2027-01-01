@@ -84,6 +84,10 @@ let response = ui.perform(dial.id, &AccessAction::SetValue(90.0));
 A view of the phone's own, in a `native` element, is read by what made it. VoiceOver and TalkBack go over all of those before or after the
 interface, not at their place in it, so give each a `.label(..)`, which is read at its place.
 
+What's on a [`Panel`](guide.md#panels) is read within the element it's written in, and can be used whether a scene shows it or not. A scene says nothing by
+itself, so give what shows it a role and a label. Tab goes through a panel while it shows. The arrows don't go onto one or off it: give a shortcut, or a button beside the
+scene, that does with `ui.focus_key(..)`.
+
 ## Try it by hand
 
 - **macOS**: Command and F5 turns VoiceOver on. Control, Option and an arrow moves; with Space added it presses. Turn it
@@ -115,4 +119,3 @@ interface filling its window can do what `guipui-bevy-window` does in `answer_ac
 - `.selectable()` text is read, but its selection isn't given.
 - In a browser, moving through a long list doesn't scroll it. Its rows can be focused, which does.
 - On Android a heading is read as plain text, and a menu that's folded or open isn't said to be.
-- An element's place is where it's laid out, not where a motion or transform moves it.

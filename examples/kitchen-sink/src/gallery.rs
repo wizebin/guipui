@@ -484,13 +484,19 @@ pub const GROUPS: &[Group] = &[
                 models from creature,
                 "3D models",
                 "Animated creatures in a view of their own, with controls beside it and words over it.",
-                "3d three dimensions model rigged skeleton bones animation glb gltf mesh creature scene viewport wgpu"
+                "3d three dimensions model rigged skeleton bones animation glb gltf mesh creature scene wgpu"
             ),
             entry!(
                 worlds from world,
                 "3D worlds",
                 "Blocks, lamps, fog, shadows and a day going by, and pictures of models among the words.",
                 "3d three dimensions scene many models voxel terrain texture normal map lighting sun night shadow fog game camera"
+            ),
+            entry!(
+                studio from studio,
+                "A painter's room",
+                "A clumsy arm paints on an easel in 3D, and a computer in there with a real list, slider and button chooses the brush.",
+                "3d game panel screen computer terminal monitor interface in world texture render to paint canvas easel television diegetic"
             ),
             entry!(
                 backdrops from backdrop,

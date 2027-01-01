@@ -25,6 +25,8 @@ use crate::text::line::{Letter, TextLine};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextLayout {
+    /// Where `area` shows in the window. It's another size in what's zoomed.
+    pub shown: Rect,
     pub text: String,
     pub lines: Arc<[TextLine]>,
     pub area: Rect,
