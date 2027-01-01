@@ -5,7 +5,7 @@
 `cargo guipui` makes one that runs on a desk, in a browser and on phones, and follows the system's light and dark:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.14.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.15.0 cargo-guipui
 cargo guipui new todo
 ```
 
@@ -18,12 +18,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.14.0" }
-guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.14.0" }
-guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.14.0" }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
+guipui-widgets = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
 
 [dev-dependencies]
-guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.14.0", features = ["testing"] }
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0", features = ["testing"] }
 ```
 
 In a workspace, put these in `[workspace.dependencies]` and use `guipui.workspace = true` in each package, so there's one
@@ -37,7 +37,8 @@ If `cargo tree -d` lists `skrifa` more than once, `cargo update -p skrifa@<the n
 | A desktop application | `guipui`, `guipui-window`, and `guipui-widgets` for ready-made controls |
 | An application with a Bevy scene in it | `guipui`, `guipui-bevy-window`, `guipui-widgets` |
 | The interface of a Bevy game | `guipui`, `guipui-bevy` |
-| A game, or anything with 3D scenes | `guipui`, `guipui-window`, `guipui-model` |
+| A 2D game, a simulation, or drawings of your own | `guipui`, `guipui-window`, `guipui-2d` |
+| A 3D game, or anything with 3D scenes | `guipui`, `guipui-window`, `guipui-model` |
 | Something with sound | `guipui-sound` as well |
 | Something for phones or the web | the same, and [`cargo guipui`](mobile.md) to make, run and build it |
 | A Mac application, to open from Finder | the same, and [`cargo guipui build mac`](mac.md) |
@@ -435,6 +436,13 @@ A plain `click()` waits for good, as the canvas is what's under the pointer. To 
 | `Problem`, `Flaw` | `guipui::ui::review`, with the `testing` feature |
 | `Store` | `guipui_window::store` |
 | `Buzz`, `Showing`, `Frames`, `RawInput` | `guipui_window` |
+| `Input`, `Action`, `By`, `Moves`, and `Steps` for a game | `guipui_window::held` |
+| `RawKey`, `RawButton`, `RawTouch` | `guipui_window` |
+| `Live`, `run_live`, `live`, `Running` | `guipui_2d::live`, with the `live` feature |
+| `Frame`, `Draw` | `guipui_2d::frame` |
+| `Sheet`, `Cell`, `Frames` for a game, `sprite` | `guipui_2d::sheet` |
+| `circle`, `rect`, `line`, `polygon`, `area` | `guipui_2d::shape` |
+| `Camera` for a game, `Kept`, `Scene` for a game, `scene`, `drawn` | `guipui_2d::camera`, `guipui_2d::kept`, `guipui_2d::scene` |
 | `Sounds`, `Clip`, `Manner` | `guipui_sound` |
 | `Stage` | `guipui_model::stage` |
 | `Scene`, `Placed`, `Camera`, `Lens` | `guipui_model::scene` |
@@ -751,7 +759,31 @@ A colour with `with_alpha` fades one thing for nothing.
 
 ## Draw on the GPU
 
-For a 3D scene, or anything else drawn with wgpu, show a `viewport(id)` element and say what draws it:
+Sprites, circles, lines and the like are ready made: see [Making a game](#making-a-game), which is for a page's own drawings too. This is for
+wgpu itself.
+
+An element can bring what draws it, with nothing to register:
+
+```rust
+fn shade(level: &f32, gpu: &Gpu, place: &Place) -> bool {
+    let pipelines = gpu.shared(|device, _queue| Pipelines::new(device));
+    pipelines.draw(gpu, place.target, *level);
+    false
+}
+
+guipui_wgpu::draws::raw(0.5, shade).height(80)
+```
+
+- `place` has the `target`, of the format `draws::FORMAT` and with alpha multiplied into its colours, with its `width` and `height` in pixels, the `scale` of the screen, and the `time` for what goes
+  round and round. What's drawn is kept, and `shade` is called again only when the value it's given isn't equal to the last, or its size changes.
+- Returning true draws it again in the next frame, for something moving.
+- `gpu.shared(make)` is for what's made once for all such elements: pipelines, buffers, a `Stage`. It's
+  kept by its type, so give it one of your own: a struct round the `Stage`, as another library may keep a `Stage` too.
+- `brought(draws)`, with something of yours that's `Draws`, is for what changes by itself. Keep it, show it with `element::brought(&it)`, and call
+  `it.changed()`.
+- Without a GPU, and in Bevy, nothing is drawn. What's behind it in a `stack` shows.
+
+Or show a `viewport(id)` element and say in one place what draws each:
 
 ```rust
 struct Scene;
@@ -788,8 +820,15 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 
 ### 3D models
 
-`guipui-model` shows a model from a `.glb` file in a `viewport`, with a light, a shadow on the ground and its animations. Here is
-one by itself:
+`guipui-model` shows a model from a `.glb` file, with a light, a shadow on the ground and its animations. Here is one by itself, playing its
+first clip over and over:
+
+```rust
+// Kept in an `Arc`, and made once: Arc::new(Model::read(include_bytes!("dragon.glb"))?)
+guipui_model::element::model(&self.dragon, Some(0), View::default()).size(200, 200)
+```
+
+To go from one clip to another, have a `Player` in a `viewport`:
 
 ```rust
 let model = Model::read(include_bytes!("dragon.glb"))?;
@@ -900,7 +939,334 @@ A page of the web, a map or a camera is a view the phone, or the Mac, already ha
 
 ## Making a game
 
-A game drawn on the GPU goes on in `Viewport::draw`, which is called for each frame and has the time since the last. The application
+Or a simulation, or a drawing: anything that goes on by itself. `guipui-2d` with its `live` feature has a scene behind the interface, and calls
+you sixty times a second. This is all of one, with a picture that walks under the arrow keys:
+
+```rust
+use guipui::element::{Element, text};
+use guipui::geometry::Point;
+use guipui::ui::Ui;
+use guipui_2d::frame::Frame;
+use guipui_2d::live::{Live, run_live};
+use guipui_2d::sheet::{Sheet, sprite};
+use guipui_window::app::App;
+use guipui_window::held::Input;
+use guipui_window::{RunError, Window};
+
+struct Walk {
+    runner: Sheet,
+    place: Point,
+}
+
+impl App for Walk {
+    type Message = ();
+
+    fn view(&self) -> Element<()> {
+        text("Arrow keys, WASD or a controller").pad(16)
+    }
+
+    fn update(&mut self, _message: (), _ui: &mut Ui<()>) {}
+}
+
+impl Live for Walk {
+    fn step(&mut self, input: &Input) {
+        self.place += input.arrows() * 2.0;
+    }
+
+    fn draw(&self, frame: &mut Frame) {
+        frame.draw(sprite(self.runner.row(1).at(frame.time()), self.place).scaled(4.0));
+    }
+}
+
+fn main() -> Result<(), RunError> {
+    let runner = Sheet::read(include_bytes!("runner.png"), 32);
+    run_live(Window::default(), |_handle, _window| Walk { runner, place: Point::new(200.0, 200.0) })
+}
+```
+
+```toml
+guipui = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
+guipui-2d = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0", features = ["live"] }
+guipui-window = { git = "https://github.com/wizebin/guipui", tag = "v0.15.0" }
+```
+
+- `step` is the rules. It's a sixtieth of a second on every screen, or as `steps` says.
+- `draw` is the scene, from the back to the front. It's called for each frame, after the steps.
+- `view` is the interface over it, as in any application. It's asked after each frame too, so a score in it is always the score.
+- Everything else is `App`'s: `opened` for starting sounds, `closing` for saving, and the rest.
+- `goes_on` says when there are steps. `Moves::Never` is for a pause or the end: nothing happens then, and it costs nothing, but it's still drawn
+  again after a message. `Moves::OnInput` is for what moves only when someone does something, as a puzzle or a drawing.
+
+A scene that's only a part of a page, or several of them, is a `Scene` you keep. See [below](#a-scene-in-a-page).
+
+### What's drawn
+
+```rust
+frame.background(Color::srgb(0.1, 0.1, 0.2));
+frame.draw(rect(Rect::new(20.0, 20.0, 12.0, 80.0), Color::WHITE).rounded(6.0));
+frame.draw(circle((200.0, 120.0), 10.0, Color::WHITE));
+frame.draw(line([(0.0, 0.0), (80.0, 60.0), (160.0, 20.0)], 3.0, theme.accent));
+frame.draw(polygon([(300.0, 200.0), (340.0, 200.0), (320.0, 160.0)], theme.accent));
+frame.draw(area(&heights, frame.size().height, theme.accent));
+frame.draw(sprite(&self.coin, (240.0, 120.0)).scaled(3.0));
+```
+
+- A place is a `Point`, a pair, or a `glam::Vec2`. 0, 0 is the top left, `y` goes down, and a unit is a pixel of the interface, until a
+  [camera](#the-camera) says otherwise. `frame.size()` is how large the scene is.
+- What's drawn later is in front. `frame.layer(1)` puts what follows in front of every lower layer, whenever that's drawn. Layers are for
+  when that's easier than drawing in order, and begin at 0.
+- `circle`, `rect`, `line`, `polygon` and `area` are in `guipui_2d::shape`. `area` is what's between a line and a level: the ground, or what's under
+  a chart's line.
+- `.ring(2.0)` is only the edge of a circle or box. `.turned(angle)` turns a box or a sprite, in radians, clockwise. `line(..).closed()` goes back to its
+  start. `.adds()` on anything makes what's behind it brighter, for fire and sparks.
+- `Color::with_alpha` makes anything see-through.
+- `frame.clipped(area, |frame| ..)` shows nothing outside of an area.
+- Words are for `view`. `camera.on_screen(place, size, scale)` says where a place in the scene is on a screen of that size, for a label there. `scale` is
+  `ui.scale()`, and only matters to a camera of `whole_pixels`. `App::resized` tells you the size.
+- A `Point` has `unit`, `length`, `toward` and arithmetic. For more, use `glam` and the feature `glam` of `guipui`.
+
+A thing of your own is drawn the same way once it's `Draw`:
+
+```rust
+impl Draw for Walker {
+    fn draw(&self, frame: &mut Frame) {
+        frame.draw(sprite(WALK.at(frame.time()), self.place).standing().flipped(self.speed < 0.0));
+    }
+}
+```
+
+### Sprites
+
+A `Sheet` is a picture with smaller ones in rows and columns. `Sheet::read(bytes, 32)` has cells of 32 pixels, and `.cells(16, 32)` others.
+
+- `sheet.cell(column, row)` is one of them, `sheet.part(x, y, wide, tall)` any part of it, and `sheet.whole()` all.
+- `sheet.row(1)` is an animation: the cells of a row, without the empty ones at its end. `.per_second(12.0)` or `.lasting(0.5)` says how fast,
+  `.once()` stays at the last, and `.at(seconds)` gives the one to show. `Frames::new(cells)` is any others.
+- A sprite's place is its middle. `.standing()` has it between its feet. It's as large as its picture, unless `.scaled(3.0)`,
+  `.stretched(1.0, 0.5)`, or `.sized(40.0, 40.0)`.
+- `.flipped(true)` faces it the other way. `.tinted(color)` colours it, `.washed(color)` turns it towards a colour, as white for a moment when it's
+  hit, and `.opacity(0.5)` fades it.
+- Pixels stay sharp however large they are. One with an odd number of them has its middle in the middle of a pixel, so at their own size, or for what
+  moves by less than a pixel, use a camera of [whole pixels](#the-camera), which has each sprite begin at one. `.smooth()` on a sheet is for what's painted or photographed.
+- One that can't be read is pink and black squares, and the log says why. `Sheet::try_read` gives the error.
+
+Art that never changes can be read as it's first needed, and used from anywhere:
+
+```rust
+static PEOPLE: LazyLock<Sheet> = LazyLock::new(|| Sheet::read(include_bytes!("people.png"), 32));
+static RUN: LazyLock<Frames> = LazyLock::new(|| PEOPLE.row(1).lasting(0.6));
+```
+
+On the web, pictures in the program hold up the page. Put large ones in the folder `shipped`, and read them with `handle.load`.
+
+### What someone does
+
+`step` is given an `Input`, which says what's held and what just happened:
+
+```rust
+const JUMP: Action = Action::new(&[By::Place("Space"), By::Pad(PadButton::South)]);
+
+if input.just_pressed(&JUMP) && self.grounded {
+    self.speed.y = -8.0;
+}
+```
+
+- `is_down`, `just_pressed` and `just_let_go` take an `Action`, which lists all there is to do it by. However short a tap is, one step hears it.
+- `By::Place("KeyW")` is a key by where it is, whatever letters a keyboard has, by [a browser's name for
+  it](https://developer.mozilla.org/docs/Web/API/UI_Events/Keyboard_event_code_values). `By::Letter('p')` is one by what's on it, `By::Pad` a controller's button,
+  and `By::Mouse(RawButton::Left)` a mouse's, or a finger. `Action::from(vec![By::place(&name)])` is for one from your settings.
+- `input.arrows()` is which way the arrow keys, WASD or a controller point, no longer than 1.
+- `input.pointer()` is where the pointer is, and `camera.pointer(input)` where that is in the scene. Both are `None` until there's been one.
+  `input.wheel()` is how far the wheel turned.
+- `input.strokes()` is for drawing with: the lines drawn with the button or a finger since the last step. They begin where it was pressed, and have no
+  gaps. `input.trail()` is everywhere the pointer went, pressed or not.
+- What's pressed on a button of the interface is for that. While something in the interface has the focus, or a dialog or a menu is open, keys are for that too. The arrow
+  keys give nothing the focus while a game goes on, but a press on a button does, so give the buttons that stay over a game `.focusable(false)`,
+  and a shortcut each. Those of a [pause menu](#a-pause-menu) can have the focus, as they go away.
+- `Input` has the first finger on the game, and whatever any controller does. For several fingers, as for a stick and a button on the screen of a phone,
+  listen in `App::raw`. `input.pads()` has each controller by itself.
+- What's pressed during a pause is heard once it's let go of and pressed again, so the Space that chose "Go on" is no jump.
+
+### A pause menu
+
+```rust
+fn view(&self) -> Element<Msg> {
+    let menu = column()
+        .gap(12)
+        .pad(24)
+        .radius(12)
+        .background(self.theme.surface)
+        .focus_scope()
+        .on_back(Msg::Pause(false))
+        .child(button(&self.theme, "Go on", Tone::Primary).key("go-on").on_press(Msg::Pause(false)))
+        .child(button(&self.theme, "Start again", Tone::Plain).key("again").on_press(Msg::Again));
+    let over = column().fill().align(Align::Center).justify(Justify::Center).blocks_pointer(true).child(menu);
+    let pause = button(&self.theme, "Pause", Tone::Quiet)
+        .focusable(false)
+        .shortcut(Key::Escape, Msg::Pause(true))
+        .on_press(Msg::Pause(true));
+    stack().fill().child(row().pad(16).child(pause)).child(self.paused.then_some(over))
+}
+
+// In its `Live`:
+fn goes_on(&self) -> Moves {
+    if self.paused { Moves::Never } else { Moves::Always }
+}
+```
+
+With `focus_scope` the arrow keys and a controller move between its buttons, and the game has them back once it's gone. `on_back` closes it with
+Escape, or a controller's button for going back.
+
+### The camera
+
+`frame.camera(camera)` is how what's drawn after it is seen:
+
+```rust
+let camera = Camera::seeing(13.0).toward(self.player.place).within((0.0, 0.0), (96.0, 13.0));
+frame.camera(camera.slowed(0.4));
+frame.draw(&self.hills);
+frame.camera(camera);
+frame.draw(&self.ground);
+```
+
+- `Camera::seeing(13.0)` shows 13 units from top to bottom in any window. `Camera::zoomed(2.0)` has two pixels to a unit, and a large window
+  shows more.
+- `toward` has a place in the middle, `within` stops at the ends of a level, and `slowed` is for what's far behind.
+- `.whole_pixels(16.0)`, where a unit is 16 pixels of your art, keeps pixel art even and still as it scrolls. `Camera::default().whole_pixels(1.0)` is for a scene in the interface's own pixels. `sheet.per_unit(16.0)` has the sprites
+  be as large as that says.
+- `.y_up()` has `y` go up. Then `camera.way_of(input.arrows())` is which way the arrows point in the scene.
+- To have the interface at the size things are on the screen, set another camera, or `Camera::default()`.
+
+### What doesn't change
+
+A `Kept` is sent to the GPU once. Drawing it costs the same however much is in it, and about as much as ten sprites, so it's for the ground, and for maps made of tiles:
+
+```rust
+let map = Kept::new(|frame| {
+    for (place, tile) in &tiles {
+        frame.draw(sprite(&self.cells[*tile], *place));
+    }
+});
+frame.draw(&map);
+frame.draw(map.at((320.0, 0.0)));
+```
+
+Its places are in the scene, as it has no size of its own, and a `background` in it does nothing. Keep it in your state, and make another when what's in it changes. For a map that changes often, have one for each part of it.
+
+Ten thousand sprites that all move take a Mac's processor about 1 ms in each frame. Those of one sheet in a row are drawn together, so
+fewer sheets are faster.
+
+### A scene in a page
+
+```rust
+struct Arcade {
+    game: Game,
+    scene: Scene,
+    steps: Steps,
+}
+
+// In its `App`:
+fn view(&self) -> Element<Msg> {
+    column().gap(12).child(scene(&self.scene).key("game").size(640, 360).label("The game")).child(self.scores())
+}
+
+fn moves(&self) -> Moves {
+    if self.game.over { Moves::Never } else { Moves::Always }
+}
+
+fn frame(&mut self, seconds: f32, input: &mut Input, ui: &mut Ui<Msg>) -> bool {
+    input.place_in(ui.layout().find("game").map_or(Rect::ZERO, |node| node.rect));
+    self.steps.take(seconds, input, |input| self.game.step(input));
+    true
+}
+
+fn show(&mut self, ui: &mut Ui<Msg>) {
+    self.scene.draw(|frame| self.game.draw(frame));
+    ui.set_root(self.view());
+}
+```
+
+- It begins with `Scene::default()` and `Steps::per_second(60.0)`. The rules are a struct of their own, as the steps and the scene are borrowed while
+  it's called.
+- `App::show` is called as it opens, after each message, and after each `frame` that returns true, so the scene is never behind what's in `view`.
+- `App::moves` says when `App::frame` is called, before each frame of the window. `Steps` makes steps of one length of that.
+- To leave the interface as it is in a frame where only the scene changed, draw the scene in `frame` as well, and return false.
+- `input.place_in(..)` has the pointer's places be from the scene's corner. A press on the scene is for the scene even where the page scrolls, but the
+  wheel is for what scrolls. A finger that begins on it is
+  the scene's too, and scrolls nothing. Where it's only to look at, `.keeps_drags(false)` lets the page scroll from it.
+- `frame.size()` is how large the scene was last shown, so it's 0 the first time. Use a camera that's `seeing` so many units, or `drawn`, for what
+  rests.
+
+For a part of an interface that only draws itself, such as a waveform or a dial, `drawn` needs nothing kept:
+
+```rust
+fn waveform(samples: Arc<[f32]>) -> Element<Msg> {
+    drawn(samples, |frame, samples| {
+        let (size, step) = (frame.size(), frame.size().width / samples.len() as f32);
+        let points = samples.iter().enumerate().map(|(at, sample)| (at as f32 * step, size.height * (0.5 - sample * 0.5)));
+        frame.draw(line(points, 1.5, Color::WHITE));
+    })
+    .height(80)
+}
+```
+
+It's drawn again when what it's given or its size changes, or in the next frame if it calls `frame.again()`. The closure can't capture
+anything, so all it shows comes through what it's given. Without a GPU it shows nothing.
+
+`painted` does the same on the processor, and works everywhere: it's for what changes now and then. `strokes` is for lines alone, and works everywhere
+too. `drawn` is for what moves, or has a great deal in it. Each
+costs about 0.1 ms in each frame it moves, so have a hundred things that move in one of them and not in a hundred.
+
+### Test it
+
+```rust
+let mut bench = Bench::with_fonts(Size::new(960.0, 540.0), |_handle, _window| live(Game::new()));
+bench.hear(&RawInput::key(RawKey::Known(Key::Right), "ArrowRight", true));
+bench.draw(1.0 / 60.0);
+assert!(bench.app().player.place.x > 0.0);
+
+let at = Point::new(300.0, 200.0);
+bench.hear(&RawInput::Pointer { position: at });
+bench.hear(&RawInput::button(RawButton::Left, true, at));
+bench.hear(&RawInput::key(RawKey::Known(Key::Character('p')), "KeyP", true));
+bench.draw(0.5);
+bench.picture(2.0).save_png("game.png")?;
+```
+
+- `RawInput::touch(1, RawTouch::Down, at)` is a finger, and then `Move` and `Up`.
+- What's heard goes to the interface too, as in a window. A button or a key is held until the same with `false`.
+- `bench.draw(0.5)` is a frame as if that long had gone by, with thirty steps in it. The first after a rest has one.
+- `bench.run(0.5)` goes on for that long frame by frame, and what fades or moves in the interface does too.
+- `bench.app()` is borrowed until you let go of it, so use it in a line of its own. For a function of yours that's given the bench, its type is
+  `Bench<Running<Game>>`.
+- The picture is see-through where nothing was drawn. A window is black there.
+
+- It steps without a GPU too. `bench.draw` is then `None`, and the scene isn't in the picture.
+- `bench.pads(&[pad])` has a controller do something.
+
+### wgpu itself
+
+When one thing needs more than this has, only that has to be written with wgpu:
+
+```rust
+frame.draw(&self.behind);
+frame.raw(|gpu, pass, around| gpu.shared(Water::new).paint(pass, around.camera));
+frame.draw(&self.in_front);
+```
+
+- It draws in the same pass as everything else. `guipui_2d::raw` says what a pipeline for it needs: `FORMAT`, `DEPTH` and `SAMPLES`. There's a depth and a
+  stencil of its own for it.
+- All of a scene goes to the GPU at once, so two `raw`s that write into one buffer both draw what the last one wrote. Have all the models in one
+  `Stage`, or give each `raw` a buffer of its own.
+- `gpu.shared(make)` keeps one of a kind for as long as the GPU is the same, such as pipelines. `around.camera` is the camera as a matrix, and
+  `around.picture(&sheet)` a sheet as a texture.
+- A `Stage` of [`guipui-model`](#3d-models) can `prepare` and `paint` there. Make it `with_samples(device, queue, FORMAT, SAMPLES)`, in a struct of
+  your own for `shared`.
+- For a renderer of your own in place of all this, keep the application and its steps, and show a [`raw`](#draw-on-the-gpu) of `guipui_wgpu::draws`.
+
+### In 3D
+
+A game drawn with a `viewport` can go on in `Viewport::draw`, which is called for each frame and has the time since the last. The application
 shares the world with it, and is sent a message when the words over it have to change:
 
 ```rust
@@ -938,14 +1304,18 @@ fn viewports(&mut self) -> Vec<(ImageId, Box<dyn Viewport>)> {
 
 - `draw` returns whether to go on: with false it rests until something changes. A paused game that rests costs a phone nothing.
 - Send only what's new. A message for each frame has the whole interface made again each time.
-- Keep the rules in a part of their own that's given the seconds, such as `World` here. Steps of one length make them come out the same
-  on a slow screen and a fast one: add up the seconds, and take a step for each sixtieth.
+- Keep the rules in a part of their own that's given the seconds, such as `World` here. To have them go on before the interface is made, and
+  have `Input`, call them in `App::frame`, as [a scene in a page](#a-scene-in-a-page) does, and only draw here.
 - In a test, `bench.draw(1.0 / 60.0)` draws a frame, and the application hears what that sends. It's `None` where there's no GPU, as on many
   servers. From then on `bench.picture(2.0)`, of a `Bench::with_fonts`, has the scene in it with the words over it. For the rules alone,
   call `bench.app().world.borrow_mut().advance(0.5)`.
 - The first frame after a rest can have a tenth of a second in it. Where that would show as a jump, hold the first one to a sixtieth.
+
+### Good to know
+
 - A browser compiles code as it's first run, which can hold up a page. Do whatever is heavy once while loading, as with one
   step of the physics, and call `sounds.open()` in `App::opened`.
+- There are no random numbers in guipui. `fastrand` is a small crate for them, with its feature `js` for the web.
 - To look round with the mouse, ask for `Request::HoldPointer(true)` as the user presses. The pointer is hidden and stays put, and
   `App::raw` hears `RawInput::Moved` with how far the mouse went. It hears `Held(true)` once it's so, and `Held(false)` when it's over, as
   after Escape in a browser. Let go of it for a menu, and as Escape is pressed elsewhere.
@@ -1569,6 +1939,7 @@ column().on_key_change(|change: &KeyChange| Msg::Steer(change.key, change.down))
 ```
 
 - It hears keys while the focus is within the element, or nowhere.
+- For a game, [`Input`](#what-someone-does) is simpler.
 - Each key goes down once, however long it's held, and letters are in lower case.
 - Leaving the window lets go of everything, so nothing is stuck when it comes back.
 
@@ -1734,7 +2105,7 @@ builds the sample apps for the kind of processor the computer has, and shows wha
 The same application runs in a browser, on WebGPU or else WebGL:
 
 ```sh
-cargo install --git https://github.com/wizebin/guipui --tag v0.14.0 cargo-guipui
+cargo install --git https://github.com/wizebin/guipui --tag v0.15.0 cargo-guipui
 cargo guipui run web              # says where it is, as http://localhost:8000
 cargo guipui build web --release  # makes the page, for any server of files
 ```
@@ -1794,6 +2165,7 @@ Clone guipui beside the project and add this to the project's `.cargo/config.tom
 ```toml
 [patch."https://github.com/wizebin/guipui"]
 guipui = { path = "../guipui/crates/guipui" }
+guipui-2d = { path = "../guipui/crates/guipui-2d" }
 guipui-accesskit = { path = "../guipui/crates/guipui-accesskit" }
 guipui-bevy-window = { path = "../guipui/bevy/guipui-bevy-window" }
 guipui-bevy = { path = "../guipui/bevy/guipui-bevy" }

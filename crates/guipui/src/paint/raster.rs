@@ -937,6 +937,7 @@ impl Target<'_> {
                 Some(texture) => texture,
                 None => return,
             },
+            ImageSource::Brought { .. } => return,
             ImageSource::Canvas { canvas, .. } => {
                 raster = canvas.shown(across, down, self.scale * detail);
                 &raster

@@ -15,6 +15,16 @@ impl<M: Clone + 'static> Ui<M> {
         self.focus
     }
 
+    /// Whether keys are for the interface: something in it has the focus, or a dialog or a menu is open.
+    pub fn takes_keys(&mut self) -> bool {
+        self.refresh();
+        self.keys_are_taken()
+    }
+
+    pub(super) fn keys_are_taken(&self) -> bool {
+        self.focused_index().is_some() || self.scope().is_some() || self.layout.has(Mark::Dismisses)
+    }
+
     pub fn focused_key(&mut self) -> Option<String> {
         self.refresh();
         let focused = self.focus?;

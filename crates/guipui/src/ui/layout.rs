@@ -94,6 +94,7 @@ pub struct Props {
     pub states: Option<Box<StatePaint>>,
     pub focusable: bool,
     pub blocks_pointer: bool,
+    pub keeps_drags: bool,
     pub motion: Option<Motion>,
     pub transform: Option<Transform>,
     pub group: Option<Group>,
@@ -227,6 +228,17 @@ impl<M> Node<M> {
     }
 
     pub fn claims_pointer(&self) -> bool {
+        let hears =
+            self.handlers.as_ref().is_some_and(|handlers| handlers.scroll.is_some() || handlers.hover.is_some());
+        self.acts_on_press() || hears || self.blocks_pointer || self.selection_group || self.scroll.is_some()
+    }
+
+    pub fn is_brought(&self) -> bool {
+        matches!(self.props.content, Content::Image(ImageSource::Brought { .. }))
+    }
+
+    /// Whether a press on it, or on anything in it, does something.
+    pub fn acts_on_press(&self) -> bool {
         let handles = self.handlers.as_ref().is_some_and(|handlers| {
             handlers.press.is_some()
                 || handlers.pointer.is_some()
@@ -236,17 +248,10 @@ impl<M> Node<M> {
                 || handlers.pinch.is_some()
                 || !handlers.buttons.is_empty()
                 || handlers.track.is_some()
-                || handlers.scroll.is_some()
                 || handlers.cells.is_some()
                 || !handlers.swipes.is_empty()
-                || handlers.hover.is_some()
         });
-        handles
-            || self.focusable
-            || self.blocks_pointer
-            || self.selectable
-            || self.selection_group
-            || self.scroll.is_some()
+        handles || self.focusable || self.selectable
     }
 
     /// Whether there's anything of it to point at. What's clear and does nothing is looked through.

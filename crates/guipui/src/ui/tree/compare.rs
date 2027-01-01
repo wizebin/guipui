@@ -24,6 +24,7 @@ pub(super) fn props_of<M>(element: &Element<M>) -> Props {
         states: element.states.clone(),
         focusable: element.focusable,
         blocks_pointer: element.blocks_pointer,
+        keeps_drags: element.keeps_drags,
         motion: element.motion.clone(),
         transform: element.transform,
         group: element.group.clone(),
@@ -66,6 +67,7 @@ pub(super) fn same_props<M>(props: &Props, element: &Element<M>) -> bool {
         && props.states == element.states
         && props.focusable == element.focusable
         && props.blocks_pointer == element.blocks_pointer
+        && props.keeps_drags == element.keeps_drags
         && props.transform == element.transform
         && props.group == element.group
         && props.clips == element.clips

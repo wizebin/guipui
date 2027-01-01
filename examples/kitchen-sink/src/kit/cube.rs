@@ -53,7 +53,7 @@ impl Spin {
         let Some(from) = turning.held.replace(to) else { return };
         let by = Point::new((to.x - from.x) * pace, (to.y - from.y) * pace);
         turning.turn = turning.turn.then(Turn::across(by.x)).then(Turn::down(by.y));
-        turning.dragged = turning.dragged + by;
+        turning.dragged += by;
     }
 
     pub fn let_go(&self) {

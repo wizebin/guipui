@@ -40,7 +40,7 @@ pub fn demo(cx: &mut Cx) -> Element<Msg> {
         let pinch = *pinch;
         set.update(move |view| {
             view.zoomed(pinch.by, pinch.position);
-            view.corner = view.corner + pinch.moved;
+            view.corner += pinch.moved;
         })
     };
     let by = |factor: f32| view.update(move |view| view.zoomed(factor, Point::new(150.0, 100.0)));

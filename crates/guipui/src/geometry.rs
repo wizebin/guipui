@@ -16,6 +16,17 @@ impl Point {
     pub fn length(self) -> f32 {
         (self.x * self.x + self.y * self.y).sqrt()
     }
+
+    /// The same way, and 1 long. One that's no way at all stays so.
+    pub fn unit(self) -> Point {
+        let length = self.length();
+        if length > 0.0 { self * (1.0 / length) } else { Point::ZERO }
+    }
+
+    /// This far of the way to another, from 0 to 1.
+    pub fn toward(self, other: Point, part: f32) -> Point {
+        self + (other - self) * part
+    }
 }
 
 impl std::ops::Add for Point {
@@ -36,6 +47,64 @@ impl std::ops::Sub for Point {
     type Output = Point;
     fn sub(self, other: Point) -> Point {
         Point::new(self.x - other.x, self.y - other.y)
+    }
+}
+
+impl std::ops::AddAssign for Point {
+    fn add_assign(&mut self, other: Point) {
+        *self = *self + other;
+    }
+}
+
+impl std::ops::SubAssign for Point {
+    fn sub_assign(&mut self, other: Point) {
+        *self = *self - other;
+    }
+}
+
+impl std::ops::Neg for Point {
+    type Output = Point;
+    fn neg(self) -> Point {
+        Point::new(-self.x, -self.y)
+    }
+}
+
+impl From<(f32, f32)> for Point {
+    fn from((x, y): (f32, f32)) -> Point {
+        Point { x, y }
+    }
+}
+
+impl From<&(f32, f32)> for Point {
+    fn from(place: &(f32, f32)) -> Point {
+        Point::from(*place)
+    }
+}
+
+impl From<&Point> for Point {
+    fn from(place: &Point) -> Point {
+        *place
+    }
+}
+
+#[cfg(feature = "glam")]
+impl From<&glam::Vec2> for Point {
+    fn from(place: &glam::Vec2) -> Point {
+        Point::from(*place)
+    }
+}
+
+#[cfg(feature = "glam")]
+impl From<glam::Vec2> for Point {
+    fn from(place: glam::Vec2) -> Point {
+        Point::new(place.x, place.y)
+    }
+}
+
+#[cfg(feature = "glam")]
+impl From<Point> for glam::Vec2 {
+    fn from(place: Point) -> glam::Vec2 {
+        glam::Vec2::new(place.x, place.y)
     }
 }
 

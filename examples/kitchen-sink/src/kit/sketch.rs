@@ -33,7 +33,7 @@ impl Sketch {
 
     pub fn shift(&mut self, event: &PointerEvent) {
         if event.phase != PointerPhase::Down {
-            self.moved = self.moved + (event.local - self.grabbed);
+            self.moved += event.local - self.grabbed;
         }
         self.grabbed = event.local;
     }

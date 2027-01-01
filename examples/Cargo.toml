@@ -5,12 +5,13 @@ members = ["animator", "byte-explorer", "contacts", "disk-space", "home", "kitch
 [workspace.package]
 edition = "2024"
 rust-version = "1.92"
-version = "0.14.0"
+version = "0.15.0"
 license = "MIT"
 publish = false
 
 [workspace.dependencies]
 guipui = { path = "../crates/guipui" }
+guipui-2d = { path = "../crates/guipui-2d" }
 guipui-host = { path = "../crates/guipui-host" }
 guipui-model = { path = "../crates/guipui-model" }
 guipui-macros = { path = "../crates/guipui-macros" }

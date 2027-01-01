@@ -21,6 +21,7 @@ use crate::geometry::{Axis, Edge, Insets, Point, Rect, Size};
 use crate::group::Group;
 use crate::id::{NodeId, maker};
 use crate::native::{Data, Native};
+use crate::paint::brought::Brought;
 use crate::paint::canvas::{Canvas, Painter};
 use crate::paint::image::{ImageId, ImageSource, Svg};
 use crate::paint::shader::Effect;
@@ -304,7 +305,10 @@ pub struct Element<M> {
     pub(crate) children: Vec<Element<M>>,
     pub(crate) handlers: Option<Arc<Handlers<M>>>,
     pub(crate) focusable: bool,
+    /// What it was told, which goes before what it does.
+    told_focusable: Option<bool>,
     pub(crate) blocks_pointer: bool,
+    pub(crate) keeps_drags: bool,
     pub(crate) motion: Option<Motion>,
     pub(crate) transform: Option<Transform>,
     pub(crate) group: Option<Group>,
@@ -473,6 +477,11 @@ pub fn image<M>(id: ImageId, size: Size) -> Element<M> {
     Element::from_kind(Kind::Image(ImageSource::Texture { id, size }))
 }
 
+/// Room for what the host draws there, as `guipui_wgpu::draws` has it do. It has no size of its own.
+pub fn brought<M>(what: &Brought) -> Element<M> {
+    Element::from_kind(Kind::Image(ImageSource::Brought { brought: what.clone(), revision: what.revision() }))
+}
+
 /// Room for something the application draws there itself on the GPU.
 pub fn viewport<M: Clone>(id: ImageId) -> Element<M> {
     image(id, Size::ZERO).size(Length::Fill(1.0), Length::Fill(1.0))
@@ -534,7 +543,9 @@ impl<M> Element<M> {
             children: Vec::new(),
             handlers: None,
             focusable: false,
+            told_focusable: None,
             blocks_pointer: false,
+            keeps_drags: false,
             motion: None,
             transform: None,
             group: None,
@@ -638,7 +649,13 @@ impl<M: Clone> Element<M> {
     fn is_bare_of_all_but_paint(&self) -> bool {
         self.style == Style::default()
             && self.provides.is_empty()
-            && !(self.focusable || self.blocks_pointer || self.clips || self.selectable || self.bare || self.sticks)
+            && !(self.focusable
+                || self.blocks_pointer
+                || self.keeps_drags
+                || self.clips
+                || self.selectable
+                || self.bare
+                || self.sticks)
             && !(self.culls || self.selection_group || self.focus_scope || self.autofocus)
             && self.selection_column.is_none()
             && self.states.is_none()
@@ -681,6 +698,7 @@ impl<M: Clone> Element<M> {
             (Some(outer), Some(inner)) => Some(Box::new(outer.over(&inner))),
             (outer, inner) => outer.or(inner),
         };
+        let told_focusable = outer.told_focusable.or(self.told_focusable);
         Element {
             kind: self.kind,
             key: self.key,
@@ -691,8 +709,10 @@ impl<M: Clone> Element<M> {
             paint: outer.paint.over(&self.paint),
             states,
             handlers,
-            focusable: outer.focusable || self.focusable,
+            focusable: told_focusable.unwrap_or(outer.focusable || self.focusable),
+            told_focusable,
             blocks_pointer: outer.blocks_pointer || self.blocks_pointer,
+            keeps_drags: outer.keeps_drags || self.keeps_drags,
             motion: outer.motion.or(self.motion),
             transform: outer.transform.or(self.transform),
             group: outer.group.or(self.group),
@@ -876,7 +896,7 @@ impl<M: Clone> Element<M> {
     #[doc(alias("onclick", "click", "tap"))]
     pub fn on_press<Marker>(mut self, action: impl IntoAction<M, Marker>) -> Self {
         self.handlers_mut().press = Some(action.into_action());
-        self.focusable = true;
+        self.focusable = self.told_focusable.unwrap_or(true);
         self
     }
 
@@ -896,7 +916,7 @@ impl<M: Clone> Element<M> {
         text: impl Fn(&str) -> Done + Send + Sync + 'static,
     ) -> Self {
         self.handlers_mut().text = Some(Arc::new(move |typed| text(typed).into_action()));
-        self.focusable = true;
+        self.focusable = self.told_focusable.unwrap_or(true);
         self
     }
 
@@ -915,7 +935,7 @@ impl<M: Clone> Element<M> {
         told: impl Fn(Shortcut) -> Done + Send + Sync + 'static,
     ) -> Self {
         self.handlers_mut().shortcut = Some(Arc::new(move |pressed| told(*pressed).into_action()));
-        self.focusable = true;
+        self.focusable = self.told_focusable.unwrap_or(true);
         self
     }
 
@@ -1220,7 +1240,7 @@ impl<M: Clone> Element<M> {
     /// Makes this somewhere to type, for an editor of your own.
     pub fn text_entry(mut self, entry: TextEntry) -> Self {
         self.entry = Some(Box::new(entry));
-        self.focusable = true;
+        self.focusable = self.told_focusable.unwrap_or(true);
         self
     }
 
@@ -1607,9 +1627,10 @@ impl<M: Clone> Element<M> {
         self
     }
 
-    /// What can be pressed or typed in can have the focus already.
+    /// What can be pressed or typed in can have the focus already, unless this says not.
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
+        self.told_focusable = Some(focusable);
         self
     }
 
@@ -1622,6 +1643,13 @@ impl<M: Clone> Element<M> {
     #[doc(alias = "pointer-events")]
     pub fn blocks_pointer(mut self, blocks: bool) -> Self {
         self.blocks_pointer = blocks;
+        self
+    }
+
+    /// A finger that begins on it scrolls and swipes nothing around it, as on a drawing or a game in a page.
+    #[doc(alias = "touch-action")]
+    pub fn keeps_drags(mut self, keeps: bool) -> Self {
+        self.keeps_drags = keeps;
         self
     }
 
@@ -1992,7 +2020,9 @@ impl<M: Clone + Send + Sync + 'static> Element<M> {
             children: self.children.into_iter().map(|child| child.mapped(map)).collect(),
             handlers,
             focusable: self.focusable,
+            told_focusable: self.told_focusable,
             blocks_pointer: self.blocks_pointer,
+            keeps_drags: self.keeps_drags,
             motion: self.motion,
             transform: self.transform,
             group: self.group,

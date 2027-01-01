@@ -13,6 +13,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::message::MessageWriter;
 use bevy::ecs::prelude::*;
 use bevy::image::{Image, ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::log::warn_once;
 use bevy::math::UVec2;
 use bevy::mesh::{Indices, Mesh, Mesh2d, PrimitiveTopology};
 use bevy::prelude::{App, First, GlobalTransform, Plugin, PostUpdate, Transform, Visibility};
@@ -337,6 +338,12 @@ fn draw_surfaces(
                     .clone(),
                 None => blank.0.clone(),
             }
+        }
+        Some(Picture::Brought(..)) => {
+            warn_once!(
+                "An element that brings its own drawing isn't shown in Bevy. Draw it to an image, and show that."
+            );
+            blank.0.clone()
         }
         Some(Picture::Texture(id)) => textures.0.get(id).cloned().unwrap_or_else(|| blank.0.clone()),
         Some(picture @ Picture::Asset(path)) => {

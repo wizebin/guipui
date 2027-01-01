@@ -12,6 +12,7 @@ pub mod key_log;
 pub mod look;
 pub mod notes;
 pub mod pad;
+pub mod pond;
 pub mod popover;
 pub mod shaders;
 pub mod sketch;

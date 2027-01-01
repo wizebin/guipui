@@ -16,6 +16,7 @@ use guipui::ui::Ui;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::address::Address;
+use crate::held::{Input, Moves};
 use crate::link::Link;
 use crate::multi_window::Windows;
 use crate::pad::Pad;
@@ -56,6 +57,20 @@ pub trait App: 'static {
 
     /// Called once anything has happened, and as often as `tick` says. Returns whether to `show` what's new.
     fn idle(&mut self, _ui: &mut Ui<Self::Message>) -> bool {
+        false
+    }
+
+    /// When `frame` is called. Asked again each time anything happens, so a game that's over or paused costs nothing until
+    /// someone does something.
+    fn moves(&self) -> Moves {
+        Moves::Never
+    }
+
+    /// The main window is about to show another frame, this many seconds after the last, and no more than a tenth. After a
+    /// rest it's a sixtieth at most. Not called while nobody can see the window. Returns whether to `show` what's new: an
+    /// interface that stays as it was while a scene moves costs less if it isn't made again. `Steps` makes steps of one length
+    /// of it, and `input` is what's held.
+    fn frame(&mut self, _seconds: f32, _input: &mut Input, _ui: &mut Ui<Self::Message>) -> bool {
         false
     }
 
@@ -280,12 +295,20 @@ fn parts_from<Own: App>(
     let (preferred, padded, raw, windows) = (own(), own(), own(), own());
     #[cfg(feature = "tray")]
     let tray = own();
+    let (moving, framed) = (own(), own());
     let (linked, again, ticking, seeing, fitted) = (own(), own(), own(), own(), own());
     let opening = Rc::new(Opening { opened: Cell::new(false), first });
     let (idled, reopened, shown, sized) = (opening.clone(), opening.clone(), opening.clone(), opening.clone());
     let mut address = Address::default();
     let hooks = Hooks {
         each_frame: None,
+        moves: Some(Box::new(move || moving.borrow().moves())),
+        frame: Some(Box::new(move |ui, seconds, input| {
+            let mut app = framed.borrow_mut();
+            if app.frame(seconds, input, ui) {
+                app.show(ui);
+            }
+        })),
         idle: Some(Box::new(move |ui| {
             let mut app = idling.borrow_mut();
             let first = idled.open(&mut *app, ui);

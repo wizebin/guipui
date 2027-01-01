@@ -157,8 +157,15 @@ fn fragment(in: Varyings) -> @location(0) vec4<f32> {
         texel = textureSampleLevel(picture, picture_sampler, in.uv, 0.0);
     }
     var alpha = texel.a * in.fill.a;
-    if any(in.radii > vec4(0.0)) {
-        alpha *= coverage(rounded_rect_distance(in.local, in.rect, in.radii) * stretch_across(in, across, down));
+    var color = texel.rgb * in.fill.rgb * alpha;
+    if mode == 2u && in.params.y > 0.0 {
+        // Its alpha is multiplied in already, and what has none adds its light.
+        color = texel.rgb * in.fill.rgb * in.fill.a;
     }
-    return vec4(texel.rgb * in.fill.rgb * alpha, alpha);
+    if any(in.radii > vec4(0.0)) {
+        let covered = coverage(rounded_rect_distance(in.local, in.rect, in.radii) * stretch_across(in, across, down));
+        alpha *= covered;
+        color *= covered;
+    }
+    return vec4(color, alpha);
 }

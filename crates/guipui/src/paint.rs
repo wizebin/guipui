@@ -1,5 +1,6 @@
 //! `Color`, `Paint` and `Transform`: how an element looks.
 
+pub mod brought;
 pub mod canvas;
 pub mod display;
 pub mod frost;

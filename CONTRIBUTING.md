@@ -3,7 +3,7 @@
 ## Before sending a change
 
 ```sh
-cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --features guipui-2d/live
 cd examples
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```

@@ -2,6 +2,15 @@
 //! shake, so it's given even steps, and what they leave out is made up for a little at a time.
 
 const LEARNS: f32 = 0.1;
+/// As much as the first frame after a rest may have in it, or what moves would begin with a jump.
+const BEGINS: f32 = 1.0 / 60.0;
+
+/// Less than this is no rest: it's a slow screen, or the pointer moving now and then.
+const RESTS: f32 = 0.05;
+
+pub fn after_rest(seconds: f32, rested: bool) -> f32 {
+    if rested && seconds > RESTS { seconds.min(BEGINS) } else { seconds }
+}
 
 #[derive(Default)]
 pub struct Steps {

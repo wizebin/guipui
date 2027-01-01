@@ -16,6 +16,10 @@ bytemuck = "1"
 log = "0.4"
 pollster = "0.4"
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Without WebGPU or this, wgpu has nothing to draw with there.
+wgpu = { version = "27", features = ["webgl"] }
+
 [dev-dependencies]
 guipui = { path = "../guipui", features = ["testing"] }
 

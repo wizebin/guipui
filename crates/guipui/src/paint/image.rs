@@ -17,6 +17,7 @@ use resvg::usvg::filter::Kind;
 use resvg::usvg::roxmltree;
 
 use crate::geometry::{Rect, Size};
+use crate::paint::brought::Brought;
 use crate::paint::canvas::Canvas;
 use crate::paint::{Color, linear_to_srgb, srgb_to_linear};
 
@@ -39,6 +40,7 @@ pub enum ImageSource {
     Asset { path: Arc<str>, size: Size },
     Tiled { path: Arc<str>, tile: Size },
     Canvas { canvas: Canvas, revision: u64 },
+    Brought { brought: Brought, revision: u64 },
 }
 
 impl ImageSource {
@@ -46,7 +48,7 @@ impl ImageSource {
         match self {
             ImageSource::Svg(svg) => svg.size(),
             ImageSource::Texture { size, .. } | ImageSource::Asset { size, .. } => *size,
-            ImageSource::Tiled { .. } => Size::ZERO,
+            ImageSource::Tiled { .. } | ImageSource::Brought { .. } => Size::ZERO,
             ImageSource::Canvas { canvas, .. } => canvas.size(),
         }
     }
@@ -69,6 +71,10 @@ impl PartialEq for ImageSource {
                 ImageSource::Canvas { canvas, revision },
                 ImageSource::Canvas { canvas: other_canvas, revision: other_revision },
             ) => (canvas.id() == other_canvas.id() && revision == other_revision) || canvas.paints_alike(other_canvas),
+            (
+                ImageSource::Brought { brought, revision },
+                ImageSource::Brought { brought: other_brought, revision: other_revision },
+            ) => (brought == other_brought && revision == other_revision) || brought.is_alike(other_brought),
             _ => false,
         }
     }
@@ -81,6 +87,7 @@ impl std::fmt::Debug for ImageSource {
             ImageSource::Texture { id, size } => write!(formatter, "Texture({id:?}, {size:?})"),
             ImageSource::Asset { path, size } => write!(formatter, "Asset({path}, {size:?})"),
             ImageSource::Tiled { path, tile } => write!(formatter, "Tiled({path}, {tile:?})"),
+            ImageSource::Brought { brought, .. } => write!(formatter, "{brought:?}"),
             ImageSource::Canvas { canvas, revision } => write!(formatter, "Canvas({}, {revision})", canvas.id()),
         }
     }

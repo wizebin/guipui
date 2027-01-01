@@ -127,6 +127,12 @@ pub const GROUPS: &[Group] = &[
                 "custom canvas draw painter gauge dial knob path"
             ),
             entry!(
+                sprites from pond,
+                "Sprites and shapes",
+                "A pond drawn on the GPU by guipui-2d: fish from a sheet of pixel art, and weeds and bubbles as lines and circles.",
+                "custom 2d gpu game sprite sheet pixel art shapes circle line drawn scene"
+            ),
+            entry!(
                 pens from sketch,
                 "Pens, buttons and keys",
                 "A pen draws thicker as it presses harder. The middle button moves the drawing, a double click clears it, and the keys show while they're held.",

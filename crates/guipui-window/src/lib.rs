@@ -18,6 +18,7 @@ pub mod dialog;
 pub mod folder;
 #[cfg(not(target_arch = "wasm32"))]
 mod handover;
+pub mod held;
 mod host;
 mod input;
 pub mod link;
@@ -85,6 +86,7 @@ use crate::dialog::DialogAsked;
 use crate::handover::first;
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
 use crate::handover::{hand_over, listen};
+use crate::held::{Input, Moves};
 use crate::host::{Failed, Host};
 use crate::link::Link;
 #[cfg(not(target_arch = "wasm32"))]
@@ -634,6 +636,9 @@ impl ViewportFrame<'_> {
 /// What `App` is made with, as closures.
 pub struct Hooks<M: Clone + 'static> {
     pub each_frame: Option<EachFrame<M>>,
+    /// When frames follow one another, each with a call of `frame`. Asked again each time anything happens.
+    pub moves: Option<AskMoves>,
+    pub frame: Option<OnFrame<M>>,
     pub idle: Option<Between<M>>,
     /// Runs `idle` at least this often. Asked again each time anything
     /// happens. Without it, `idle` waits for something to happen or for a `Waker`.
@@ -662,6 +667,8 @@ impl<M: Clone + 'static> Default for Hooks<M> {
     fn default() -> Hooks<M> {
         Hooks {
             each_frame: None,
+            moves: None,
+            frame: None,
             idle: None,
             tick: None,
             incoming: None,
@@ -708,6 +715,12 @@ pub type OnShowing<M> = Box<dyn FnMut(&mut Ui<M>, Showing)>;
 pub type OnStarted<M> = Box<dyn FnMut(&mut Ui<M>, &Started)>;
 
 pub type Tick = Box<dyn FnMut() -> Option<Duration>>;
+
+/// Asked whether anything of the application's own is moving.
+pub type AskMoves = Box<dyn FnMut() -> Moves>;
+
+/// Given the seconds since the last frame.
+pub type OnFrame<M> = Box<dyn FnMut(&mut Ui<M>, f32, &mut Input)>;
 
 /// What the user is doing that would close the application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

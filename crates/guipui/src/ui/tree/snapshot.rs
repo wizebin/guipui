@@ -134,7 +134,7 @@ impl<M: Clone + 'static> Tree<M> {
         let child_clips = [clip, own].map(|clip| cut.map_or(clip, |cut| clip.intersect(&cut)));
         let mut moved = Point::ZERO;
         for (info, geometry) in scroll.into_iter().zip(node.scroll).chain(across.into_iter().zip(node.across)) {
-            moved = moved + info.axis.point((info.offset - geometry.base) as f32, 0.0);
+            moved += info.axis.point((info.offset - geometry.base) as f32, 0.0);
         }
         let strips = matches!(node.kind, Kind::Grid { .. }).then_some(scroll).flatten();
         let builds = builds_children(&node.kind);

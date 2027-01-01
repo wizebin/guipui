@@ -350,6 +350,11 @@ impl<M: Clone + 'static> Pane<M> {
         })
     }
 
+    /// Though nothing has changed in the interface.
+    pub fn draw_another(&mut self) {
+        self.again = true;
+    }
+
     pub fn redraw(&self) {
         if let Some(open) = &self.open {
             draw_next(&*open.window);
@@ -827,6 +832,7 @@ impl<M: Clone + 'static> Pane<M> {
                 for shown in &mut self.viewports {
                     moving |= shown.draw(renderer, &commands, scale, seconds);
                 }
+                moving |= renderer.draw_brought(&commands, scale, seconds);
                 let clear = Some(self.settings.background);
                 renderer.draw(&view, &Drawing { commands: &commands, fonts, width, height, scale, clear });
                 drop(drawing);

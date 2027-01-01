@@ -50,6 +50,7 @@ fn props_differ(kept: &Props, fresh: &Props) -> Difference {
             states,
             focusable,
             blocks_pointer,
+            keeps_drags,
             transform,
             group,
             clips,

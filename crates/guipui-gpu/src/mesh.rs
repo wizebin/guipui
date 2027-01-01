@@ -24,6 +24,8 @@ pub enum Picture {
     Asset(Arc<str>),
     Tiled(Arc<str>),
     Canvas(u64, u64, u64),
+    /// What an element brought, drawn at this size.
+    Brought(u64, u32, u32),
     /// An SVG too large to share a texture, drawn at this size.
     Svg(u64, u32, u32),
 }
@@ -542,10 +544,11 @@ impl Builder<'_> {
         let stretch = self.placing().transform.even_stretch().unwrap_or(0.0);
         let (rect, radii) = shape.map_or((local, [0.0; 4]), |(rect, corners)| (rect, corners.array()));
         let mode = if picture.is_some() { 2.0 } else { 1.0 };
+        let multiplied = if matches!(picture, Some(Picture::Brought(..))) { 1.0 } else { 0.0 };
         let quad = Quad {
             area: local,
             rect,
-            params: [0.0, 0.0, mode, stretch],
+            params: [0.0, multiplied, mode, stretch],
             fill: tint,
             borders: [[0.0; 4]; 4],
             uv,
@@ -642,6 +645,10 @@ impl Builder<'_> {
             }
             ImageSource::Texture { id, .. } => {
                 self.cut_textured(Some(Picture::Texture(*id)), local, [0.0, 0.0, 1.0, 1.0], tint, cut)
+            }
+            ImageSource::Brought { brought, .. } => {
+                let picture = Picture::Brought(brought.id(), width, height);
+                self.cut_textured(Some(picture), local, [0.0, 0.0, 1.0, 1.0], tint, cut)
             }
             ImageSource::Asset { path, .. } => match self.packed.get(path) {
                 Some(picture) => {

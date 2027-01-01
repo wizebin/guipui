@@ -12,6 +12,7 @@ publish.workspace = true
 cosmic-text = { version = "0.16", default-features = false, features = ["std", "swash"] }
 log = "0.4"
 gif = { version = "0.14", default-features = false, features = ["std"], optional = true }
+glam = { version = "0.30", optional = true }
 image-webp = { version = "0.2", optional = true }
 png = "0.18"
 resvg = { version = "0.49", default-features = false }
@@ -20,6 +21,8 @@ web-time = "1.1"
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"], optional = true }
 
 [features]
+# `glam::Vec2` and `Point` become each other.
+glam = ["dep:glam"]
 # JPEG, WebP and GIF files, besides PNG.
 pictures = ["dep:gif", "dep:image-webp", "dep:zune-jpeg"]
 # Helpers that drive a `Ui` like a player, for tests.

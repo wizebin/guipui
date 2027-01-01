@@ -209,6 +209,7 @@ struct Press {
     idle: f32,
     began: f64,
     exploring: bool,
+    kept: bool,
     asking: Asking,
 }
 
@@ -304,6 +305,7 @@ pub struct Ui<M> {
     now: f64,
     seen: HashMap<NodeId, Seen>,
     options: Options,
+    steered: bool,
     modifiers: Modifiers,
     told_hover: Option<NodeId>,
     told_focus: Option<NodeId>,
@@ -405,6 +407,7 @@ impl<M: Clone + 'static> Ui<M> {
             now: 0.0,
             seen: HashMap::new(),
             options: Options::default(),
+            steered: false,
             modifiers: Modifiers::NONE,
             told_hover: None,
             told_focus: None,
@@ -472,6 +475,13 @@ impl<M: Clone + 'static> Ui<M> {
     pub fn with_options(mut self, options: Options) -> Ui<M> {
         self.options = options;
         self
+    }
+
+    /// Has the arrow keys and a controller give nothing the focus while nothing has it, as when they steer a game behind the
+    /// interface. Tab and the pointer still do, and a dialog or a menu that's open is moved round in as ever.
+    /// A window of guipui's says this itself, by `App::moves`, so it's for a host of your own.
+    pub fn steers_something_else(&mut self, steers: bool) {
+        self.steered = steers;
     }
 
     pub fn set_options(&mut self, options: Options) {
@@ -1037,6 +1047,7 @@ impl<M: Clone + 'static> Ui<M> {
             Event::FilesOver { position } => self.files_at(position),
             Event::FilesLeft => self.files_moved(None),
             Event::FilesDropped { position, files } => self.files_dropped(position, &files),
+            Event::Nav(_) if self.steered && !self.keys_are_taken() => Response::ignored(),
             Event::Nav(direction) => self.navigate(direction),
             Event::Activate => self.activate_focus(),
             Event::Back if self.lifted.is_some() => self.put_back(),

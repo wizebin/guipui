@@ -34,7 +34,7 @@ It needs Rust 1.92 or later, and on Linux the headers of `libudev` for controlle
 It isn't on crates.io yet, so cargo gets it from here:
 
 ```sh
-cargo add --git https://github.com/wizebin/guipui --tag v0.14.0 guipui guipui-macros guipui-widgets guipui-window
+cargo add --git https://github.com/wizebin/guipui --tag v0.15.0 guipui guipui-macros guipui-widgets guipui-window
 ```
 
 ```rust
@@ -93,6 +93,7 @@ fn main() -> Result<(), RunError> {
 | `crates/guipui-window` | A window with a guipui interface in it on winit and `guipui-wgpu`, with no engine: the same `run(window, root, on_message)` as `guipui-bevy-window`, the same devices, clipboard, cursors and drawing only on change. With `software` set on the `Window` (or `GUIPUI_SOFTWARE`), or on a machine with no GPU, it draws with the CPU rasterizer and shows the result through softbuffer. The `tray` feature adds an icon in the menu bar, taskbar or panel. It runs in a browser too. `run_app` takes an `App`, with a method for each thing it might want to hear of, and gives it a `Handle` for sending it messages from any thread. `run_hooked` does the same with closures. |
 | `crates/guipui-accesskit` | Hands an interface to screen readers through AccessKit. Both window hosts use it already. |
 | `crates/guipui-model` | 3D scenes in a `viewport`, for games and the like: models from GLB files or made in code, animated, with light, shadows and fog. Only applications that depend on it get it. |
+| `crates/guipui-2d` | Sprites, shapes and cameras on the GPU, in an element or behind a whole interface, for games, simulations and drawings of your own. Only applications that depend on it get it. |
 | `crates/guipui-hotkeys` | Shortcuts that work whatever application is in front, on macOS, Windows and Linux with X11. Only applications that depend on it get it. |
 | `crates/guipui-sound` | Plays short sounds, and music made as it's heard, on every system and in a browser. It needs nothing else of guipui, so any application can use it. Only applications that depend on it get it, and on Linux they need the headers of ALSA. |
 | `crates/cargo-guipui` | `cargo guipui`: makes a project for iPhones, Android, the web and a Mac's `.app`, and runs and builds it there. |

@@ -1,0 +1,31 @@
+[package]
+name = "guipui-2d"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Sprites, shapes and games in guipui interfaces"
+publish.workspace = true
+
+[dependencies]
+guipui = { path = "../guipui", features = ["glam"] }
+guipui-wgpu = { path = "../guipui-wgpu" }
+guipui-window = { path = "../guipui-window", optional = true }
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+log = "0.4"
+wgpu = "27"
+
+[features]
+# `Live` and `run_live`, for what goes on by itself in a window of ours.
+live = ["dep:guipui-window"]
+# For a `Live` application with an icon in the tray.
+tray = ["live", "guipui-window/tray"]
+
+[dev-dependencies]
+guipui-model = { path = "../guipui-model" }
+guipui-window = { path = "../guipui-window", features = ["testing"] }
+
+[lints]
+workspace = true

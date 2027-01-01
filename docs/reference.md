@@ -269,7 +269,8 @@ a drawing, a chart, a thumbnail. It's drawn on the CPU and shown as a picture, s
   else. Shapes are antialiased and blend in linear light.
 - Follow the pointer over one with `.on_pointer(..)`, whose event carries where it is within the element.
 
-`strokes(all)` draws lines and curves on the GPU, for those that move or that there are many of. For drawing of your own there,
+`strokes(all)` draws lines and curves on the GPU, for those that move or that there are many of. `drawn(deps, draw)` of `guipui-2d` has
+sprites and shapes there as well, and its namesake in `guipui_wgpu::draws` whatever you draw with wgpu. Or
 `viewport(id)` shows what the application draws there itself: see the guide. `native(name, given)` has a view of the phone's or the Mac's own there:
 see [native.md](native.md#views-of-the-systems-own).
 

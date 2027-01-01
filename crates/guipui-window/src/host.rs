@@ -54,6 +54,7 @@ use crate::OnStarted;
 #[cfg(target_os = "android")]
 use crate::address::back;
 use crate::buzz::buzz as buzz_it;
+use crate::held::{Input, Moves, heed};
 use crate::input::{
     By, held_key, moved_by, named_key, other_button, placed, pressed_by, raw_input, taken, unmodified, wheel,
 };
@@ -81,6 +82,7 @@ use crate::reader::Asked as AccessAsked;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::screen::Screen;
 use crate::screen::{Graphics, draw_next, pixels_of};
+use crate::steps::after_rest;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::system::carry::paths::path_of;
 #[cfg(target_arch = "wasm32")]
@@ -113,8 +115,9 @@ use crate::web::typing::{follow, typed};
 #[cfg(target_arch = "wasm32")]
 use crate::web::{name_page, page_showing};
 use crate::{
-    Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnLink, OnMessage, OnPads, OnPreferences,
-    OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick, Wake, Window,
+    AskMoves, Between, CloseRequested, Closing, Dropped, EachFrame, Hooks, Incoming, OnFrame, OnLink, OnMessage,
+    OnPads, OnPreferences, OnResized, OnShowing, OnWindows, Raw, RawInput, RawTouch, Request, RunError, Showing, Tick,
+    Wake, Window,
 };
 
 const PROFILE: &str = "GUIPUI_PROFILE";
@@ -158,6 +161,11 @@ pub struct Host<M: Clone + 'static> {
     fonts: Fonts,
     on_message: OnMessage<M>,
     each_frame: Option<EachFrame<M>>,
+    moves: Option<AskMoves>,
+    on_frame: Option<OnFrame<M>>,
+    /// The last frame was one of several.
+    moved: bool,
+    input: Input,
     idle: Option<Between<M>>,
     tick: Option<Tick>,
     ticked: Instant,
@@ -252,6 +260,10 @@ impl<M: Clone + 'static> Host<M> {
             fonts,
             on_message,
             each_frame: hooks.each_frame,
+            moves: hooks.moves,
+            on_frame: hooks.frame,
+            moved: false,
+            input: Input::default(),
             idle: hooks.idle,
             tick: hooks.tick,
             ticked: Instant::now(),
@@ -335,6 +347,16 @@ impl<M: Clone + 'static> Host<M> {
     #[cfg(target_arch = "wasm32")]
     fn showing(&self) -> Showing {
         page_showing()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shows_main(&self) -> bool {
+        !self.main.covered && self.main.is_out()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn shows_main(&self) -> bool {
+        page_showing().seen
     }
 
     fn tell_showing(&mut self) {
@@ -1046,7 +1068,29 @@ impl<M: Clone + 'static> Host<M> {
         }
     }
 
+    /// An untouched stick can claim to be held hard over.
+    fn without_untouched(&self, pad: Pad) -> Pad {
+        let touched = |leans: [Lean; 2]| leans.iter().any(|lean| self.leans.contains_key(lean));
+        let left = if touched([Lean::LeftAcross, Lean::LeftUp]) { pad.left } else { Point::ZERO };
+        let right = if touched([Lean::RightAcross, Lean::RightUp]) { pad.right } else { Point::ZERO };
+        Pad { left, right, ..pad }
+    }
+
     fn tell_pads(&mut self) {
+        // One that's used for something in front of this isn't for this.
+        let now = self
+            .pads
+            .as_ref()
+            .map(|pads| if cfg!(target_arch = "wasm32") || self.main.focused { pads.connected() } else { Vec::new() });
+        let now = now.map(|pads| pads.into_iter().map(|pad| self.without_untouched(pad)).collect::<Vec<Pad>>());
+        if let Some(now) = now.filter(|now| now != self.input.connected()) {
+            let moves = self.moves();
+            let heeds = heed(&mut self.main.ui, &RawInput::Focus(true), moves);
+            self.input.hear_pads(&now, heeds);
+            if moves == Moves::Never {
+                self.input.rest();
+            }
+        }
         if let Some((on_pads, pads)) = self.on_pads.as_mut().zip(self.pads.as_ref()) {
             let now = pads.connected();
             if now != self.told_pads {
@@ -1140,7 +1184,8 @@ impl<M: Clone + 'static> Host<M> {
         if let Some(direction) = self.held.step(leant, seconds, pad.is_some()) {
             self.handle(at, Event::Nav(direction));
         }
-        if scroll.length() > STICK_SLACK {
+        let for_game = at == MAIN && self.moves() != Moves::Never && !self.main.ui.takes_keys();
+        if scroll.length() > STICK_SLACK && !for_game {
             self.pane(at)
                 .ui
                 .scroll_focused_by(Point::new(scroll.x * STICK_SCROLL * seconds, scroll.y * STICK_SCROLL * seconds));
@@ -1167,6 +1212,16 @@ impl<M: Clone + 'static> Host<M> {
         {
             resized(&mut self.main.ui, size);
         }
+        if at == MAIN {
+            let moves = self.goes_on();
+            let rested = !std::mem::replace(&mut self.moved, moves);
+            if moves && let Some(on_frame) = &mut self.on_frame {
+                self.input.ready(&mut self.main.ui);
+                on_frame(&mut self.main.ui, after_rest(seconds, rested), &mut self.input);
+                self.input.framed();
+                self.moved = self.goes_on();
+            }
+        }
         let messages = self.pane(at).ui.tick(seconds);
         self.deliver(messages);
         let always = at == MAIN && self.each_frame.is_some();
@@ -1174,6 +1229,17 @@ impl<M: Clone + 'static> Host<M> {
         pane.draw(&self.fonts, now, seconds, always);
         #[cfg(not(target_arch = "wasm32"))]
         self.recover(at);
+    }
+
+    fn moves(&mut self) -> Moves {
+        let moves = self.moves.as_mut().map_or(Moves::Never, |moves| moves());
+        // Asked last, as X11 is slow to say.
+        if moves == Moves::Never || !self.shows_main() { Moves::Never } else { moves }
+    }
+
+    fn goes_on(&mut self) -> bool {
+        let moves = self.moves();
+        self.input.goes_on(moves)
     }
 
     /// Wayland gives a window that's out of sight no frames, and what's timed in it still has to happen.
@@ -1491,8 +1557,15 @@ impl<M: Clone + 'static> ApplicationHandler for Host<M> {
             access.adapter.follow(&**window, &event);
         }
         let scale = pane.scale();
-        if at == MAIN
-            && let Some(input) = raw_input(&event, self.main.pointer, &self.main.fingers, scale)
+        let input = (at == MAIN).then(|| raw_input(&event, self.main.pointer, &self.main.fingers, scale)).flatten();
+        if let Some(input) = &input {
+            let moves = self.moves();
+            self.input.hear(input, heed(&mut self.main.ui, input, moves));
+            if moves == Moves::Never {
+                self.input.rest();
+            }
+        }
+        if let Some(input) = input
             && let Some(raw) = &mut self.raw
             && raw(&mut self.main.ui, &input)
         {
@@ -1753,6 +1826,11 @@ impl<M: Clone + 'static> ApplicationHandler for Host<M> {
             }
             self.ticked = self.ticked.min(now + every.max(SOONEST));
             waits.push(self.ticked.duration_since(now));
+        }
+        if self.goes_on() {
+            self.main.draw_another();
+        } else {
+            self.moved = false;
         }
         let panes = std::iter::once(&mut self.main).chain(&mut self.windows.panes);
         waits.extend(panes.filter_map(|pane| pane.draws_in(now)).filter(|wait| !wait.is_zero()));

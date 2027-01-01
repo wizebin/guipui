@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use guipui::event::Response;
+use guipui::event::{Event, KeyChange, PointerButton, PointerId, PointerKind, Response, steer};
 use guipui::file::File;
 use guipui::geometry::Size;
 use guipui::native::Data;
@@ -23,12 +23,18 @@ use guipui_wgpu::{Renderer, headless};
 use crate::app::{App, Handle, parts};
 #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
 use crate::dialog::DialogAsked;
+use crate::held::{Input, Moves, heed};
 use crate::link::Link;
 use crate::multi_window::Windows;
 use crate::native::{Answer, Called, Hears};
+use crate::pad::Pad;
 use crate::started::Started;
+use crate::steps::after_rest;
 use crate::viewport::Shown;
-use crate::{Asked, Closing, Parts, Request, Showing, VIEWPORT_FORMAT, Waker, Wakes, Window};
+use crate::{
+    Asked, Closing, Parts, RawButton, RawInput, RawKey, RawTouch, Request, Showing, VIEWPORT_FORMAT, Waker, Wakes,
+    Window,
+};
 
 const FRAME: f32 = 1.0 / 60.0;
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -78,6 +84,10 @@ pub struct Bench<Own: App> {
     told_size: Option<Size>,
     viewports: Vec<Shown>,
     renderer: Option<Renderer>,
+    moved: bool,
+    unseen: bool,
+    input: Input,
+    told_pads: Vec<Pad>,
     #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
     dialogs: VecDeque<DialogAsked>,
 }
@@ -121,6 +131,10 @@ impl<Own: App> Bench<Own> {
             told_size: None,
             viewports,
             renderer: None,
+            moved: false,
+            unseen: false,
+            input: Input::default(),
+            told_pads: Vec::new(),
             #[cfg(all(feature = "dialogs", not(target_arch = "wasm32")))]
             dialogs: VecDeque::new(),
         };
@@ -147,23 +161,51 @@ impl<Own: App> Bench<Own> {
         picture
     }
 
-    /// Has the main window's viewports draw one frame, this many seconds after the last, and the application hear what
-    /// they send. A window never has more than a tenth of a second in one frame. As there, one that isn't shown isn't drawn. Returns whether any goes on moving, or none where
-    /// there's no GPU, as on many servers that run tests.
+    /// Calls `App::frame` if anything moves, has the main window's scenes and viewports draw one frame, this many seconds after
+    /// the last, and the application hear what they send. A window never has more than a tenth of a second in one frame. As
+    /// there, one that isn't shown isn't drawn. Returns whether any goes on moving, or none where there's no GPU, as on many
+    /// servers that run tests.
     pub fn draw(&mut self, seconds: f32) -> Option<bool> {
+        let moves = self.frame(seconds);
         if self.renderer.is_none() {
             let (device, queue) = headless()?;
             self.renderer = Some(Renderer::new(device, queue, VIEWPORT_FORMAT));
         }
         let moving = self.draw_viewports(self.ui.scale(), seconds);
         self.settle();
-        Some(moving)
+        Some(moving || moves)
+    }
+
+    fn frame(&mut self, seconds: f32) -> bool {
+        let moves = self.goes_on();
+        let rested = !std::mem::replace(&mut self.moved, moves);
+        if moves && let Some(on_frame) = &mut self.parts.hooks.frame {
+            self.input.ready(&mut self.ui);
+            on_frame(&mut self.ui, after_rest(seconds, rested), &mut self.input);
+            self.input.framed();
+            self.settle();
+        }
+        self.moved = self.goes_on();
+        self.moved
+    }
+
+    fn moves(&mut self) -> Moves {
+        if self.unseen {
+            return Moves::Never;
+        }
+        self.parts.hooks.moves.as_mut().map_or(Moves::Never, |moves| moves())
+    }
+
+    fn goes_on(&mut self) -> bool {
+        let moves = self.moves();
+        self.input.goes_on(moves)
     }
 
     fn draw_viewports(&mut self, scale: f32, seconds: f32) -> bool {
         let Some(renderer) = &mut self.renderer else { return false };
         let commands = self.ui.display_list();
-        self.viewports.iter_mut().fold(false, |moving, shown| shown.draw(renderer, &commands, scale, seconds) | moving)
+        let moves = renderer.draw_brought(&commands, scale, seconds);
+        self.viewports.iter_mut().fold(moves, |moving, shown| shown.draw(renderer, &commands, scale, seconds) | moving)
     }
 
     /// The windows it has opened beside its main one, each with a `ui` of its own.
@@ -261,13 +303,64 @@ impl<Own: App> Bench<Own> {
         together(&all)
     }
 
-    /// Lets time go by for the interface, a frame at a time. What `Handle::send_after` and other threads do takes as long as
+    /// Lets time go by, a frame at a time, for the interface and for `App::frame`. It needs no GPU. What `Handle::send_after` and other threads do takes as long as
     /// it takes: `wait_until` waits for that.
     pub fn run(&mut self, seconds: f32) {
         for _ in 0..(seconds / FRAME).round() as usize {
+            self.frame(FRAME);
             let messages = self.ui.tick(FRAME);
             self.send(messages);
         }
+    }
+
+    /// Has it hear a key, a button, a wheel or a finger as its window would: `App::raw` first, and the interface if that doesn't
+    /// keep it. Returns whether it was kept.
+    pub fn hear(&mut self, input: &RawInput) -> bool {
+        let moves = self.moves();
+        self.input.hear(input, heed(&mut self.ui, input, moves));
+        if moves == Moves::Never {
+            self.input.rest();
+        }
+        let kept = self.parts.hooks.raw.as_mut().is_some_and(|raw| raw(&mut self.ui, input));
+        if !kept {
+            for event in events(input) {
+                let key = if let Event::Key(key) = event { Some(key) } else { None };
+                let taken = self.take(event);
+                if let Some(steered) = key.filter(|_| !taken).and_then(steer) {
+                    self.take(steered);
+                }
+            }
+        }
+        self.settle();
+        kept
+    }
+
+    /// Has these be the connected controllers, as they now are: `App::pads` first, and the interface if that doesn't keep them.
+    /// Returns whether they were kept. Leaning a stick moves no focus here, as it does in a window.
+    pub fn pads(&mut self, pads: &[Pad]) -> bool {
+        let moves = self.moves();
+        self.input.hear_pads(pads, heed(&mut self.ui, &RawInput::Focus(true), moves));
+        if moves == Moves::Never {
+            self.input.rest();
+        }
+        let before = std::mem::replace(&mut self.told_pads, pads.to_vec());
+        let kept = self.parts.hooks.pads.as_mut().is_some_and(|told| told(&mut self.ui, pads));
+        let of = |id: usize| before.iter().find(|pad| pad.id == id);
+        let pressed = pads.iter().flat_map(|pad| {
+            pad.buttons.iter().filter(|button| !of(pad.id).is_some_and(|before| before.is_down(**button)))
+        });
+        let events = pressed.filter(|_| !kept).filter_map(|button| (self.window.pad_events)(*button));
+        for event in events.collect::<Vec<_>>() {
+            self.take(event);
+        }
+        self.settle();
+        kept
+    }
+
+    fn take(&mut self, event: Event) -> bool {
+        let response = self.ui.handle(event);
+        response.messages.into_iter().for_each(|message| (self.parts.on_message)(&mut self.ui, message));
+        response.consumed
     }
 
     /// Waits for work on other threads. Panics if it hasn't come to that in ten seconds.
@@ -369,6 +462,7 @@ impl<Own: App> Bench<Own> {
 
     /// As when its window is hidden, covered or left, or comes back.
     pub fn showing(&mut self, showing: Showing) {
+        self.unseen = !showing.seen;
         if let Some(told) = &mut self.parts.hooks.showing {
             told(&mut self.ui, showing);
         }
@@ -384,12 +478,60 @@ impl<Own: App> Bench<Own> {
     }
 }
 
+/// What a window makes of it for the interface.
+fn events(input: &RawInput) -> Vec<Event> {
+    let kind = PointerKind::Mouse;
+    match *input {
+        RawInput::Pointer { position } => vec![Event::PointerMove { pointer: PointerId::MOUSE, position, kind }],
+        RawInput::Button { button: RawButton::Left, down: true, position } => {
+            vec![Event::PointerDown { pointer: PointerId::MOUSE, position, kind }]
+        }
+        RawInput::Button { button: RawButton::Left, down: false, position } => {
+            vec![Event::PointerUp { pointer: PointerId::MOUSE, position }]
+        }
+        RawInput::Button { button, down, position } => {
+            let button = match button {
+                RawButton::Left => PointerButton::Main,
+                RawButton::Right => PointerButton::Secondary,
+                RawButton::Middle => PointerButton::Middle,
+                RawButton::Back => PointerButton::Back,
+                RawButton::Forward => PointerButton::Forward,
+            };
+            let opens = down && button == PointerButton::Secondary;
+            let pressed = Event::Button { button, down, position, kind };
+            std::iter::once(pressed).chain(opens.then_some(Event::Secondary { position })).collect()
+        }
+        RawInput::Wheel { delta, position } => vec![Event::Notch { position, delta }],
+        RawInput::Key { key: RawKey::Known(key), down, repeat, ref text, .. } => {
+            let changed = (!repeat).then_some(Event::KeyChange(KeyChange { key, down }));
+            let does = match text {
+                Some(text) => Event::Text(text.clone()),
+                None => Event::Key(key),
+            };
+            changed.into_iter().chain(down.then_some(does)).collect()
+        }
+        RawInput::Touch { finger, phase, position } => {
+            let (pointer, kind) = (PointerId(finger + 1), PointerKind::Touch);
+            vec![match phase {
+                RawTouch::Down => Event::PointerDown { pointer, position, kind },
+                RawTouch::Move => Event::PointerMove { pointer, position, kind },
+                RawTouch::Up => Event::PointerUp { pointer, position },
+                RawTouch::Cancel => Event::PointerCancel { pointer },
+            }]
+        }
+        RawInput::Focus(false) => vec![Event::LetGo],
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::path::PathBuf;
     use std::time::Duration;
 
     use guipui::element::{Element, column, text, viewport};
+    use guipui::event::Key;
     #[cfg(feature = "dialogs")]
     use guipui::file::File;
     use guipui::geometry::Size;
@@ -400,10 +542,12 @@ mod tests {
     use crate::app::{App, Handle};
     #[cfg(feature = "dialogs")]
     use crate::dialog::{Dialog, Wants};
+    use crate::held::{Input, Moves};
     use crate::link::Link;
     use crate::multi_window::Windows;
+    use crate::pad::{Pad, PadButton};
     use crate::started::Started;
-    use crate::{Buzz, Closing, Request, Showing, Viewport, ViewportFrame, Window};
+    use crate::{Buzz, Closing, RawButton, RawInput, RawKey, Request, Showing, Viewport, ViewportFrame, Window};
 
     #[derive(Clone)]
     enum Msg {
@@ -723,5 +867,85 @@ mod tests {
         assert_eq!(picture.pixel(100, 150)[3], 0);
         assert_eq!(bench.draw(0.3), Some(false));
         assert_eq!(bench.app().heard, ["over"], "a picture lets no time go by");
+    }
+
+    /// Moves while it's told to, and jumps as Space is pressed or a controller's button is.
+    #[derive(Default)]
+    struct Ball {
+        rolls: bool,
+        seconds: Vec<f32>,
+        jumps: usize,
+        views: Cell<usize>,
+    }
+
+    impl App for Ball {
+        type Message = bool;
+
+        fn view(&self) -> Element<bool> {
+            self.views.set(self.views.get() + 1);
+            column().child(text("Roll").key("roll").on_press(true)).child(text("Stop").key("stop").on_press(false))
+        }
+
+        fn update(&mut self, rolls: bool, _ui: &mut Ui<bool>) {
+            self.rolls = rolls;
+        }
+
+        fn moves(&self) -> Moves {
+            if self.rolls { Moves::Always } else { Moves::Never }
+        }
+
+        fn frame(&mut self, seconds: f32, _input: &mut Input, _ui: &mut Ui<bool>) -> bool {
+            self.seconds.push(seconds);
+            false
+        }
+
+        fn raw(&mut self, input: &RawInput, _ui: &mut Ui<bool>) -> bool {
+            let jumps = matches!(input, RawInput::Key { place, down: true, .. } if place == "Space");
+            self.jumps += usize::from(jumps);
+            jumps
+        }
+
+        fn pads(&mut self, pads: &[Pad], _ui: &mut Ui<bool>) -> bool {
+            self.jumps += pads.iter().filter(|pad| pad.is_down(PadButton::South)).count();
+            self.rolls
+        }
+    }
+
+    #[test]
+    fn frames_are_told_of_only_while_it_moves_and_begin_without_a_jump() {
+        let mut bench = Bench::new(Size::new(300.0, 200.0), |_, _| Ball::default());
+        bench.run(1.0);
+        assert!(bench.app().seconds.is_empty());
+        bench.act(|ui| ui.click_key("roll"));
+        let views = bench.app().views.get();
+        bench.frame(0.1);
+        bench.frame(0.05);
+        assert_eq!(bench.app().seconds, [1.0 / 60.0, 0.05]);
+        assert_eq!(bench.app().views.get(), views);
+        bench.act(|ui| ui.click_key("stop"));
+        bench.run(1.0);
+        assert_eq!(bench.app().seconds.len(), 2);
+        bench.act(|ui| ui.click_key("roll"));
+        bench.run(0.5);
+        assert_eq!(bench.app().seconds.len(), 32);
+    }
+
+    #[test]
+    fn keys_and_controllers_are_heard_by_the_application_and_then_by_the_interface() {
+        let mut bench = Bench::new(Size::new(300.0, 200.0), |_, _| Ball::default());
+        let key = |key: Key, place: &str| RawInput::key(RawKey::Known(key), place, true);
+        assert!(bench.hear(&key(Key::Space, "Space")));
+        assert!(!bench.hear(&key(Key::Tab, "Tab")));
+        assert!(!bench.hear(&key(Key::Enter, "Enter")));
+        assert!(bench.app().rolls);
+        let south = Pad { buttons: vec![PadButton::South], ..Pad::default() };
+        assert!(bench.pads(&[south]));
+        assert_eq!(bench.app().jumps, 2);
+
+        let stop = bench.ui.layout().find("stop").unwrap().rect.center();
+        for down in [true, false] {
+            bench.hear(&RawInput::button(RawButton::Left, down, stop));
+        }
+        assert!(!bench.app().rolls);
     }
 }

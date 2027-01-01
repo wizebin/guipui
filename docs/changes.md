@@ -2,8 +2,29 @@
 
 Any version may break the last. This says what to change for each, then what's new.
 
-## Next
+## 0.15.0
 
+To change:
+
+- An element that's told `.focusable(false)` before `on_press` can no longer be reached by Tab. Take it out where you meant it to be.
+- `ImageSource`, and `Picture` of `guipui-gpu`, have `Brought` too, for a `match` on every kind. `Hooks` has `moves` and `frame`.
+- A host of your own on `guipui-wgpu` calls `renderer.draw_brought(..)` before it draws, or what brings its own drawing isn't shown.
+
+What's new:
+
+- **`guipui-2d`** is for games, simulations and drawings of your own: sprites from sheets of pixel art, circles, boxes, lines and polygons with
+  smooth edges, layers, and a camera, all on the GPU. `run_live` calls your `step` sixty times a second on every screen and draws
+  behind the interface, and `drawn` is a part of an interface that draws itself. See [the guide](guide.md#making-a-game).
+- **`Input`**, in `guipui_window::held`, says what's held and what was just pressed, by key, controller, mouse or finger. An `Action` is all there is to do
+  one thing by.
+- **`App::moves` and `App::frame`** are for what an application moves itself, before each frame. `Steps` makes steps of one length of it.
+- **`guipui_wgpu::draws`** has an element bring what draws it with wgpu, with nothing to register. `guipui_model::element::model` shows a model that way.
+- **Arrow keys and controllers** give nothing in the interface the focus while the application moves and nothing has it.
+- **`.focusable(false)`** is heeded whether it comes before `on_press` or after.
+- **`.keeps_drags(true)`** has a finger that begins on an element scroll and swipe nothing around it.
+- **`ui.takes_keys()`** says whether keys are for the interface, and **`ui.claims_press(point)`** whether a press is, where a scene is shown in it.
+- **`bench.hear(..)`** and **`bench.pads(..)`** have a test press keys and controllers as a window would.
+- **`Point`** can be made of a pair, and has `+=`, `-=`, `unit` and `toward`. The feature `glam` makes it of a `Vec2` and back.
 - **`bench.review_at([small, large])`** says what's wrong with how a page is laid out at each size: cut off, out of reach, overlapping, covered,
   too small for its words, without a name, or there at one size and not at another. `ui.review()` does it at the size it is, and
   `ui.in_view("key")` says whether something shows without scrolling. See [the guide](guide.md#looking-over-a-page).

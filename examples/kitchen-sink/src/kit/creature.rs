@@ -183,7 +183,7 @@ impl Creature {
                 keeping.gone += by.length();
                 let by = Point::new(by.x * PACE, by.y * PACE);
                 keeping.look(by);
-                keeping.dragged = keeping.dragged + by;
+                keeping.dragged += by;
             }
             PointerPhase::Up => {
                 keeping.held = None;

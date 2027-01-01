@@ -146,6 +146,10 @@ pub mod painting {
     pub mod builders;
     pub mod rsx;
 }
+pub mod sprites {
+    pub mod builders;
+    pub mod rsx;
+}
 pub mod pens {
     pub mod builders;
     pub mod rsx;

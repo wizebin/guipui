@@ -425,6 +425,7 @@ impl<M: Clone + 'static> Ui<M> {
             idle: 0.0,
             began: self.now,
             exploring: false,
+            kept: !mouse && self.is_kept_at(position),
             asking: if mouse { Asking::Not } else { Asking::Waits },
         };
         if let Some(index) = target.filter(|_| mouse && !captured && !selecting && thumb.is_none()) {
@@ -545,6 +546,9 @@ impl<M: Clone + 'static> Ui<M> {
         }
         self.presses[press_index].asking = Asking::Not;
         let press = &self.presses[press_index];
+        if press.kept {
+            return Response::consumed();
+        }
         let explores = !press.kind.is_precise() && self.explorable(target);
         if !explores && let Some(swiping) = self.swiper(target, press, travelled) {
             self.hover = None;
@@ -571,6 +575,17 @@ impl<M: Clone + 'static> Ui<M> {
         let press = &mut self.presses[press_index];
         (press.dragging, press.last) = (Some(track), position);
         self.drag_region(press_index, track, travelled)
+    }
+
+    fn is_kept_at(&self, position: Point) -> bool {
+        let front = self.hit(position, |node| node.claims_pointer() || node.is_brought() || node.keeps_drags);
+        successors(front, |index| self.layout.nodes[*index].parent).any(|index| self.layout.nodes[index].keeps_drags)
+    }
+
+    /// Whether what this pointer does is for something that scrolls or is swiped, and not for what it began on.
+    pub fn is_dragging(&self, pointer: PointerId) -> bool {
+        let drags = |press: &Press| press.pointer == pointer && (press.dragging.is_some() || press.swiping.is_some());
+        self.presses.iter().any(drags)
     }
 
     fn drag_region(&mut self, press_index: usize, track: Track, delta: Point) -> Response<M> {
@@ -803,6 +818,17 @@ impl<M: Clone + 'static> Ui<M> {
     /// open that a press outside of it closes, that's everywhere.
     pub fn claims(&mut self, point: Point) -> bool {
         self.is_open() || self.hit(point, Node::claims_pointer).is_some()
+    }
+
+    /// As `claims`, but a press on something that brings its own drawing is for that, whatever scrolls or is hovered around it.
+    pub fn claims_press(&mut self, point: Point) -> bool {
+        if self.is_open() {
+            return true;
+        }
+        let Some(front) = self.hit(point, |node| node.claims_pointer() || node.is_brought()) else { return false };
+        let nodes = &self.layout.nodes;
+        !nodes[front].is_brought()
+            || successors(Some(front), |index| nodes[*index].parent).any(|index| nodes[index].acts_on_press())
     }
 
     /// Whether anything has `on_dismiss`, as a menu does while it's open.

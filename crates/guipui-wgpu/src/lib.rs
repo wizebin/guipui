@@ -1,6 +1,7 @@
 //! Draws guipui display lists with wgpu alone.
 
 mod blur;
+pub mod draws;
 pub mod effects;
 
 use std::collections::HashMap;
@@ -16,6 +17,7 @@ use guipui_gpu::atlas::{ATLAS_LIMIT, ATLAS_SIZE, Atlas};
 use guipui_gpu::mesh::{AtlasFull, Batch, Overflow, Packed, Picture, Step, build};
 
 use crate::blur::{Blur, Blurring};
+use crate::draws::{Refreshed, Targets};
 use crate::effects::{Effects, Placed};
 
 const FIRST_BUFFER: u64 = 1 << 16;
@@ -96,6 +98,7 @@ pub struct Renderer {
     index_buffer: Kept,
     packed: Packed,
     effects: Option<Effects>,
+    targets: Targets,
     format: wgpu::TextureFormat,
 }
 
@@ -353,6 +356,7 @@ impl Renderer {
             index_buffer,
             packed: Packed::new(),
             effects: None,
+            targets: Targets::default(),
             format,
         }
     }
@@ -381,6 +385,19 @@ impl Renderer {
     fn show(&mut self, picture: Picture, view: wgpu::TextureView) {
         self.groups.remove(&Some(picture.clone()));
         self.pictures.insert(picture, view);
+    }
+
+    /// Draws what elements in these commands brought, this many seconds after the last frame, for `draw` to show. Returns
+    /// whether any of it goes on moving.
+    pub fn draw_brought(&mut self, commands: &[DrawCommand], scale: f32, seconds: f32) -> bool {
+        let Refreshed { shows, gone, moves } = self.targets.draw((&self.device, &self.queue), commands, scale, seconds);
+        for picture in gone {
+            self.pictures.remove(&picture);
+        }
+        for (picture, view) in shows {
+            self.show(picture, view);
+        }
+        moves
     }
 
     /// Lets go of a picture's memory. Whatever still shows it draws nothing there.
